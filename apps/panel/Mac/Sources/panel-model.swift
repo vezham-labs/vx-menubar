@@ -15,10 +15,12 @@ final class PanelModel: ObservableObject {
   private var suspensions = Set<Notification.Name>()
 
   let link: LinkModel
+  let shortcuts: ShortcutModel
   var openPreferences: () -> Void = {}
   private let defaults: UserDefaults
   private let preferences: Preferences<PanelOptions>
   private var shouldRestore = false
+  private var waitingForMenu = false
   @Published var options: PanelOptions {
     didSet {
       preferences.write(options)
@@ -29,9 +31,11 @@ final class PanelModel: ObservableObject {
   init(defaults: UserDefaults = .standard, launch: Bool = false) {
     self.defaults = defaults
     link = LinkModel(defaults: defaults)
+    shortcuts = ShortcutModel(defaults: defaults)
     preferences = Preferences(defaults: defaults, key: "panel.options")
     options = preferences.read(or: PanelOptions())
     shouldRestore = launch && options.startup == .restore
+    shortcuts.perform = { [weak self] action in self?.handleShortcut(action) }
     link.media = { [weak self] in self?.handleMedia($0, pressed: $1, remote: $2) ?? false }
     link.levels = { [weak self] in
       guard let self, let display = screens.first(where: { $0.id == CGMainDisplayID() }) else {
@@ -53,7 +57,8 @@ final class PanelModel: ObservableObject {
         display.change(control, amount)
       }
     }
-    if !launch || options.startup != .wait { refresh() }
+    waitingForMenu = launch && options.startup == .wait
+    if !waitingForMenu { refresh() }
     let workspace = NSWorkspace.shared.notificationCenter
     for (pause, resume) in [
       (NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification),
@@ -78,7 +83,7 @@ final class PanelModel: ObservableObject {
             guard let self else { return }
             self.suspensions.remove(pause)
             guard self.suspensions.isEmpty else { return }
-            self.refresh()
+            if !self.waitingForMenu { self.refresh() }
             for screen in self.screens { screen.resumeDimming() }
           }
         })
@@ -88,12 +93,14 @@ final class PanelModel: ObservableObject {
     ] {
       subscriptions.append(
         NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) {
-          [weak self] _ in Task { @MainActor in self?.refresh() }
+          [weak self] _ in
+          Task { @MainActor in if self?.waitingForMenu == false { self?.refresh() } }
         })
     }
   }
 
   func refresh() {
+    waitingForMenu = false
     guard suspensions.isEmpty else { return }
     error = nil
     refreshTask?.cancel()

@@ -4,43 +4,90 @@ import SwiftUI
 
 extension PanelModel {
   func handleMedia(_ key: Int, pressed: Bool, remote: Bool) -> Bool {
-    let screen: Screen
-    if !remote && [0, 1, 7].contains(key) {
-      let output = OutputAudio()
-      guard output.volume == nil, key != 7 || output.muted == nil,
-        let match = AudioRouting.match(output: output.name, monitors: screens.map(\.audioName))
-      else { return false }
-      screen = screens[match]
-    } else {
-      let id =
-        remote
-        ? CGMainDisplayID()
-        : NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.cgDirectDisplayID
-      guard let target = screens.first(where: { $0.id == id }) else { return false }
-      screen = target
+    let modifiers = remote ? NSEvent.ModifierFlags() : NSEvent.modifierFlags
+    let action: ShortcutAction
+    switch key {
+    case 2: action = modifiers.contains(.control) ? .contrastUp : .brightnessUp
+    case 3: action = modifiers.contains(.control) ? .contrastDown : .brightnessDown
+    case 0: action = .volumeUp
+    case 1: action = .volumeDown
+    case 7: action = .mute
+    default: return false
     }
-    let step = 1.0 / 16
-    let fine = !remote && NSEvent.modifierFlags.contains([.shift, .option])
-    let increment = (key == 2 || key == 0 ? step : -step) / (fine ? 4 : 1)
-    let control: Control =
-      switch key {
-      case 2, 3:
-        (!remote && !fine && NSEvent.modifierFlags.contains(.control)) ? .contrast : .brightness
-      case 7: .mute
-      default: .volume
+    if !remote && !(action.isVolume ? shortcuts.volumeKeys : shortcuts.brightnessKeys) {
+      return false
+    }
+    return adjust(
+      action, pressed: pressed, remote: remote, physicalKey: !remote,
+      reverseFine: modifiers.contains([.shift, .option]))
+  }
+
+  func handleShortcut(_ action: ShortcutAction) {
+    guard link.state != .controlling else { return }
+    _ = adjust(action, pressed: true, remote: false, physicalKey: false, reverseFine: false)
+  }
+
+  private func adjust(
+    _ action: ShortcutAction, pressed: Bool, remote: Bool, physicalKey: Bool, reverseFine: Bool
+  ) -> Bool {
+    let control = action.control
+    let fine =
+      !remote
+      && ((action.isVolume ? shortcuts.fineVolume : shortcuts.fineBrightness) != reverseFine)
+    let step = (action.increase ? 1.0 : -1.0) / (fine ? 64 : 16)
+    let target = action.target(options)
+    var targets: [Screen]
+    if remote {
+      targets = screens.filter { $0.id == CGMainDisplayID() }
+    } else {
+      var current: CGDirectDisplayID?
+      switch target {
+      case .pointer:
+        current =
+          NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.cgDirectDisplayID
+      case .focused:
+        current = KeyTarget.focusedDisplay() ?? CGMainDisplayID()
+      case .activeOutput:
+        let output = OutputAudio()
+        guard output.volume == nil, control != .mute || output.muted == nil else {
+          if physicalKey { return false }
+          return adjustOutput(control, step: step)
+        }
+        if let match = AudioRouting.match(output: output.name, monitors: screens.map(\.audioName)) {
+          current = screens[match].id
+        }
+      default: break
       }
-    if let value = screen.values[control] {
-      if pressed {
-        let next = control == .mute ? (value > 0 ? 0.0 : 1.0) : min(1, max(0, value + increment))
-        screen.change(control, next)
-        if let applied = screen.values[control] { hud.show(control, applied, screen.id) }
+      let candidates = screens.map {
+        KeyTarget.Candidate(
+          id: $0.id, group: $0.id, builtIn: $0.builtIn, enabled: $0.profile.keyboard)
       }
+      let selected = target.select(candidates, current: current)
+      targets = screens.filter { selected.contains($0.id) }
+    }
+    targets = targets.filter { $0.values[control] != nil }
+    if targets.isEmpty {
+      if remote, pressed, action.isVolume { return adjustOutput(control, step: step) }
+      return false
+    }
+    guard pressed else { return true }
+    for screen in targets {
+      guard let value = screen.values[control] else { continue }
+      let next = control == .mute ? (value > 0 ? 0.0 : 1.0) : min(1, max(0, value + step))
+      screen.change(control, next)
+      if let applied = screen.values[control] { hud.show(control, applied, screen.id) }
+    }
+    return true
+  }
+
+  private func adjustOutput(_ control: Control, step: Double) -> Bool {
+    audio = OutputAudio()
+    if control == .volume, let value = audio.volume {
+      volume(value + step)
       return true
     }
-    if remote && pressed {
-      audio = OutputAudio()
-      if control == .volume, let value = audio.volume { volume(value + increment) }
-      if control == .mute { mute() }
+    if control == .mute, audio.muted != nil {
+      mute()
       return true
     }
     return false

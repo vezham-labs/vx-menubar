@@ -11,6 +11,8 @@ struct PanelSettings: View {
         .tabItem { Label("General", systemImage: "gearshape") }
       DisplaySettings(model: model)
         .tabItem { Label("Displays", systemImage: "display.2") }
+      KeyboardSettings(shortcuts: model.shortcuts)
+        .tabItem { Label("Keyboard", systemImage: "keyboard") }
     }
     .frame(width: 600, height: 510)
   }
@@ -51,6 +53,20 @@ private struct GeneralSettings: View {
         } else {
           Text("Read the current levels without adjusting the displays.").supporting()
         }
+      }
+      Section("Keyboard targets") {
+        Picker("Brightness and contrast", selection: $model.options.brightnessTarget) {
+          ForEach(KeyTarget.allCases.filter { $0 != .activeOutput }, id: \.self) { item in
+            Text(item.rawValue).tag(item)
+          }
+        }
+        Picker("Monitor volume and mute", selection: $model.options.volumeTarget) {
+          ForEach(KeyTarget.allCases, id: \.self) { item in
+            Text(item.rawValue).tag(item)
+          }
+        }
+        Text("Active audio output leaves your Mac speakers and headphones under macOS control.")
+          .supporting()
       }
       Section("Brightness") {
         Toggle("Smooth brightness changes", isOn: $model.options.smoothBrightness)
@@ -107,6 +123,7 @@ private struct DisplayPreferences: View {
   var body: some View {
     Section {
       LabeledContent(screen.identity.name, value: screen.resolution)
+      Toggle("Respond to local keyboard controls", isOn: $screen.profile.keyboard)
       TextField("Display name", text: $screen.profile.name, prompt: Text(screen.identity.name))
       if !screen.builtIn {
         TextField(

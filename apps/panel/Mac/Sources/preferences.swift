@@ -11,6 +11,8 @@ struct PanelOptions: Codable, Equatable {
   var startup = StartupAction.read
   var smoothBrightness = true
   var restoreVolume = false
+  var brightnessTarget = KeyTarget.pointer
+  var volumeTarget = KeyTarget.activeOutput
 }
 
 struct DisplayProfile: Codable, Equatable {

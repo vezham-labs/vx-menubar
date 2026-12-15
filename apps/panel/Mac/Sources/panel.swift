@@ -21,6 +21,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     model.link.restoreMediaKeys()
+    model.shortcuts.activate()
     model.openPreferences = { [weak self] in self?.showPreferences() }
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     self.item = item
@@ -52,6 +53,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    model.shortcuts.deactivate()
     for screen in model.screens { screen.stop() }
   }
 

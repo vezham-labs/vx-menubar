@@ -168,7 +168,7 @@ private struct QuickControls: View {
           isOn: Binding(get: { link.mediaKeys }, set: { link.setMedia($0) }))
       }
       .help(
-        "Brightness follows the pointer. Volume follows your audio output. Disable competing shortcuts first."
+        "Choose keyboard targets in Preferences. Disable competing shortcuts first."
       )
     }
     if link.state == .idle && !link.notice.isEmpty {
