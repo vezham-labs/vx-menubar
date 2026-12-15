@@ -166,7 +166,7 @@ private struct QuickControls: View {
           isOn: Binding(get: { link.mediaKeys }, set: { link.setMedia($0) }))
       }
       .help(
-        "Use brightness and volume keys on the display under the pointer. Disable competing shortcuts in MonitorControl first."
+        "Brightness follows the pointer. Volume follows your audio output. Disable competing shortcuts first."
       )
     }
     if link.state == .idle && !link.notice.isEmpty {

@@ -48,6 +48,8 @@ final class Screen: ObservableObject, Identifiable {
   private var gammaFailed = false
   private var suspended = false
   @Published private var overlay: NSWindow?
+  var smoothBrightness = true
+  private var sound: MonitorSound?
   private var levels: [Control: Level] = [:]
   @Published private var pending: [Control: Task<Void, Never>] = [:]
   private let preference: BrightnessPreference
@@ -116,7 +118,7 @@ final class Screen: ObservableObject, Identifiable {
     if !suspended, softwareLevel < 1, overlay == nil, !gamma.isApplied {
       useOverlay(softwareLevel)
     }
-    if mode == .apple, let value = ApplePanel.brightness(id) {
+    if pending[.brightness] == nil, mode == .apple, let value = ApplePanel.brightness(id) {
       appleLevel = value
       if values[.brightness] != value { values[.brightness] = value }
     }
@@ -126,11 +128,19 @@ final class Screen: ObservableObject, Identifiable {
     // vx-bot/NOTE: A bus probe can finish after a drag. Keep the newer hardware position.
     let keepBrightness =
       pending[.brightness] != nil || (revision != nil && revision != brightnessRevision)
-    let brightness = levels[.brightness]
+    let previous = levels
     levels = capabilities
-    if keepBrightness { levels[.brightness] = brightness }
-    for key in [Control.contrast, .volume, .mute] where pending[key] == nil {
-      values[key] = levels[key].map { key == .mute ? ($0.current == 1 ? 1 : 0) : $0.fraction }
+    if keepBrightness { levels[.brightness] = previous[.brightness] }
+    if pending[.contrast] == nil {
+      values[.contrast] = levels[.contrast]?.fraction
+    } else {
+      levels[.contrast] = previous[.contrast]
+    }
+    if pending[.volume] == nil && pending[.mute] == nil {
+      refreshSound()
+    } else {
+      levels[.volume] = previous[.volume]
+      levels[.mute] = previous[.mute]
     }
     if !keepBrightness { selectMode() }
   }
@@ -170,7 +180,8 @@ final class Screen: ObservableObject, Identifiable {
 
   func suspendDimming() {
     suspended = true
-    pending.removeValue(forKey: .brightness)?.cancel()
+    for task in pending.values { task.cancel() }
+    pending.removeAll()
     _ = restoreSoftware()
   }
 
@@ -250,94 +261,153 @@ final class Screen: ObservableObject, Identifiable {
   }
 
   func stop() {
-    for task in pending.values { task.cancel() }
-    pending.removeAll()
     suspendDimming()
   }
 
-  private func requestBrightness(_ position: Double) {
-    guard pending[.brightness] == nil, let level = levels[.brightness] else { return }
-    let next = scale.levels(at: position)
-    if level.scaled(next.hardware) == level.current {
-      if !dim(next.software) { reflectBrightness(level) }
-      return
+  private var appliedBrightness: Double {
+    switch mode {
+    case .apple: return appleLevel ?? 1
+    case .gamma, .shade: return softwareLevel
+    case .ddc:
+      return scale.position(hardware: levels[.brightness]?.fraction ?? 0, software: softwareLevel)
     }
+  }
+
+  private func requestBrightness() {
+    brightnessRevision += 1
+    guard pending[.brightness] == nil else { return }
     pending[.brightness] = Task { [weak self] in await self?.writeBrightness() }
   }
 
-  private func reflectBrightness(_ level: Level) {
-    values[.brightness] = scale.position(hardware: level.fraction, software: softwareLevel)
-  }
-
-  // vx-bot/NOTE: Keep one write in flight. A drag can cross the threshold or reverse while
-  // the monitor responds. Always use the latest thumb position after awaiting the bus.
   private func writeBrightness() async {
     defer { if !Task.isCancelled { pending[.brightness] = nil } }
-    while !Task.isCancelled, let level = levels[.brightness], let position = values[.brightness] {
-      let next = scale.levels(at: position)
-      let target = level.scaled(next.hardware)
-      if level.current == target {
-        if !dim(next.software) { reflectBrightness(level) }
-        return
-      }
-      let prior = softwareLevel
-      if target > 0 && prior < 1 && !dim(1) {
-        reflectBrightness(level)
-        return
-      }
-      let success = await hardware.set(id, control: .brightness, value: target)
+    var position = appliedBrightness
+    while !Task.isCancelled, let target = values[.brightness] {
+      let step = BrightnessRamp.next(
+        from: position, to: target, boundary: isCombined ? scale.threshold : nil,
+        smooth: smoothBrightness && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+      let start = ContinuousClock.now
+      let success = await applyBrightness(step)
       guard !Task.isCancelled else { return }
-      guard success else {
-        if prior < 1 { dim(prior) }
-        reflectBrightness(level)
-        problem = "Monitor did not respond. Check DDC/CI and refresh."
+      if !success {
+        values[.brightness] = appliedBrightness
         return
       }
-      levels[.brightness] = Level(current: target, maximum: level.maximum)
+      position = step
+      if position == values[.brightness] { return }
+      try? await Task.sleep(until: start.advanced(by: .milliseconds(16)), clock: .continuous)
     }
   }
 
+  private func applyBrightness(_ position: Double) async -> Bool {
+    switch mode {
+    case .apple:
+      guard ApplePanel.set(id, to: position) else {
+        problem = "Brightness unavailable. Try software dimming."
+        return false
+      }
+      appleLevel = position
+      return true
+    case .gamma, .shade: return dim(position)
+    case .ddc:
+      guard let level = levels[.brightness] else { return false }
+      let next = scale.levels(at: position)
+      let raw = level.scaled(next.hardware)
+      if raw == level.current { return dim(next.software) }
+      let prior = softwareLevel
+      if prior < 1 && !dim(1) { return false }
+      guard await hardware.set(id, control: .brightness, value: raw) else {
+        guard !Task.isCancelled else { return false }
+        if prior < 1 { dim(prior) }
+        problem = "Monitor did not respond. Check DDC/CI and refresh."
+        return false
+      }
+      guard !Task.isCancelled else { return false }
+      levels[.brightness] = Level(current: raw, maximum: level.maximum)
+      // vx-bot/NOTE: A newer drag may have reversed while the monitor was responding.
+      if next.software < 1, (values[.brightness] ?? 1) < scale.threshold {
+        return dim(next.software)
+      }
+      return true
+    }
+  }
+
+  private func refreshSound() {
+    if let volume = levels[.volume] {
+      let state = MonitorSound(
+        volume: volume.fraction,
+        muted: levels[.mute].map { $0.current == 1 }, lastAudible: sound?.lastAudible ?? 0.0625)
+      sound = state
+      values[.volume] = state.muted ? 0 : state.volume
+      values[.mute] = state.muted ? 1 : 0
+    } else {
+      sound = nil
+      values[.volume] = nil
+      values[.mute] = levels[.mute].map { $0.current == 1 ? 1 : 0 }
+    }
+  }
+
+  private func requestSound(_ key: Control, _ value: Double) {
+    guard var state = sound else { return }
+    state.adjust(key, to: value, nativeMute: levels[.mute] != nil)
+    sound = state
+    values[.volume] = state.muted ? 0 : state.volume
+    values[.mute] = state.muted ? 1 : 0
+    guard pending[.volume] == nil else { return }
+    pending[.volume] = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(35))
+      guard let self, !Task.isCancelled else { return }
+      defer { if !Task.isCancelled { pending[.volume] = nil } }
+      while !Task.isCancelled, let volume = levels[.volume], let requested = sound {
+        let mute = levels[.mute]
+        let actual = MonitorSound(volume: volume.fraction, muted: mute.map { $0.current == 1 })
+        let changes = requested.writes(from: actual, nativeMute: mute != nil)
+        for (control, value) in changes {
+          guard !Task.isCancelled else { return }
+          if requested != sound { break }
+          guard await writeControl(control, value) else {
+            if !Task.isCancelled { refreshSound() }
+            return
+          }
+        }
+        if requested == sound { return }
+      }
+    }
+  }
+
+  private func writeControl(_ key: Control, _ value: Double) async -> Bool {
+    guard let level = levels[key] else { return false }
+    let target = key == .mute ? UInt16(value > 0 ? 1 : 2) : level.scaled(value)
+    let success = await hardware.set(id, control: key, value: target)
+    guard !Task.isCancelled else { return false }
+    if success {
+      levels[key] = Level(current: target, maximum: level.maximum)
+    } else {
+      problem = "Monitor did not respond. Check DDC/CI and refresh."
+    }
+    return success
+  }
+
   func change(_ key: Control, _ input: Double) {
-    guard !suspended, let previous = values[key], input.isFinite else { return }
+    guard !suspended, values[key] != nil, input.isFinite else { return }
     let value = max(0, min(1, input))
     problem = nil
     values[key] = value
     if key == .brightness {
-      switch mode {
-      case .apple:
-        if ApplePanel.set(id, to: value) {
-          appleLevel = value
-        } else {
-          values[key] = previous
-          problem = "Brightness unavailable. Try software dimming."
+      requestBrightness()
+    } else if (key == .volume || key == .mute) && sound != nil {
+      requestSound(key, value)
+    } else {
+      pending[key]?.cancel()
+      pending[key] = Task { [weak self] in
+        try? await Task.sleep(for: .milliseconds(45))
+        guard let self, !Task.isCancelled else { return }
+        let success = await writeControl(key, value)
+        guard !Task.isCancelled else { return }
+        pending[key] = nil
+        if !success, let level = levels[key] {
+          values[key] = key == .mute ? (level.current == 1 ? 1 : 0) : level.fraction
         }
-        return
-      case .gamma, .shade:
-        if !dim(value) { values[key] = previous }
-        return
-      case .ddc:
-        brightnessRevision += 1
-        requestBrightness(value)
-        return
-      }
-    }
-    guard let level = levels[key] else {
-      values[key] = previous
-      return
-    }
-    let target = key == .mute ? UInt16(value > 0 ? 1 : 2) : level.scaled(value)
-    pending[key]?.cancel()
-    pending[key] = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(45))
-      guard !Task.isCancelled, let self else { return }
-      let success = await hardware.set(id, control: key, value: target)
-      guard !Task.isCancelled else { return }
-      pending[key] = nil
-      if !success {
-        values[key] = key == .mute ? (level.current == 1 ? 1 : 0) : level.fraction
-        problem = "Monitor did not respond. Check DDC/CI and refresh."
-      } else {
-        levels[key] = Level(current: target, maximum: level.maximum)
       }
     }
   }

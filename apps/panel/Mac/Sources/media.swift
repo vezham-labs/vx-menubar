@@ -4,11 +4,21 @@ import SwiftUI
 
 extension PanelModel {
   func handleMedia(_ key: Int, pressed: Bool, remote: Bool) -> Bool {
-    let id =
-      remote
-      ? CGMainDisplayID()
-      : NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.cgDirectDisplayID
-    guard let id, let screen = screens.first(where: { $0.id == id }) else { return false }
+    let screen: Screen
+    if !remote && [0, 1, 7].contains(key) {
+      let output = OutputAudio()
+      guard output.volume == nil, key != 7 || output.muted == nil,
+        let match = AudioRouting.match(output: output.name, monitors: screens.map(\.name))
+      else { return false }
+      screen = screens[match]
+    } else {
+      let id =
+        remote
+        ? CGMainDisplayID()
+        : NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.cgDirectDisplayID
+      guard let target = screens.first(where: { $0.id == id }) else { return false }
+      screen = target
+    }
     let step = 1.0 / 16
     let fine = !remote && NSEvent.modifierFlags.contains([.shift, .option])
     let increment = (key == 2 || key == 0 ? step : -step) / (fine ? 4 : 1)
