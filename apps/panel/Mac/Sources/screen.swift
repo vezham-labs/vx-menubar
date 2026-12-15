@@ -1,6 +1,12 @@
 import AppKit
 import DisplayKit
 
+protocol MonitorWriter: Sendable {
+  func set(_ id: UInt32, control: Control, value: UInt16) async -> Bool
+}
+
+extension ExternalDisplays: MonitorWriter {}
+
 struct BrightnessPreference {
   fileprivate let key: String
   private let defaults: UserDefaults
@@ -58,7 +64,7 @@ final class Screen: ObservableObject, Identifiable {
   let builtIn: Bool
   @Published private(set) var resolution: String
   private var screen: NSScreen
-  private let hardware: ExternalDisplays
+  private let hardware: any MonitorWriter
   private let gamma: GammaDimming
   private var gammaFailed = false
   private var suspended = false
@@ -129,29 +135,44 @@ final class Screen: ObservableObject, Identifiable {
 
   private var appleLevel: Double?
 
-  init?(
-    screen: NSScreen, hardware: ExternalDisplays, defaults: UserDefaults = .standard,
+  convenience init?(
+    screen: NSScreen, hardware: any MonitorWriter, defaults: UserDefaults = .standard,
     displayID: CGDirectDisplayID? = nil, productName: String? = nil, duplicateSerial: Bool = false
   ) {
     guard let id = displayID ?? screen.cgDirectDisplayID else { return nil }
-    mirrored = Self.isMirrored(id)
-    groupID = Mirroring.group(for: id)
-    self.id = id
-    gamma = GammaDimming(display: id)
-    identity = ApplePanel.identity(id, name: productName ?? screen.localizedName)
-    builtIn = CGDisplayIsBuiltin(id) != 0
-    preference = BrightnessPreference(
+    let identity = ApplePanel.identity(id, name: productName ?? screen.localizedName)
+    let preference = BrightnessPreference(
       identity: identity, vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id),
       defaults: defaults, duplicateSerial: duplicateSerial)
+    let size = CGDisplayCopyDisplayMode(id)
+    self.init(
+      screen: screen, hardware: hardware, gamma: GammaDimming(display: id),
+      identity: identity, preference: preference, builtIn: CGDisplayIsBuiltin(id) != 0,
+      appleLevel: ApplePanel.brightness(id), mirrored: Self.isMirrored(id),
+      groupID: Mirroring.group(for: id),
+      resolution: "\(size?.pixelWidth ?? 0) × \(size?.pixelHeight ?? 0)")
+  }
+
+  init(
+    screen: NSScreen, hardware: any MonitorWriter, gamma: GammaDimming,
+    identity: ScreenIdentity, preference: BrightnessPreference, builtIn: Bool,
+    appleLevel: Double?, mirrored: Bool, groupID: CGDirectDisplayID, resolution: String
+  ) {
+    self.screen = screen
+    self.hardware = hardware
+    self.gamma = gamma
+    self.identity = identity
+    self.id = identity.id
+    self.preference = preference
+    self.builtIn = builtIn
+    self.appleLevel = appleLevel
+    self.mirrored = mirrored
+    self.groupID = groupID
+    self.resolution = resolution
     ddc = preference.store("ddc").read(or: DDCSettings())
     profile = preference.store("profile").read(or: DisplayProfile())
     saved = preference.store("levels").read(or: SavedLevels())
     scale = builtIn ? BrightnessScale(percent: 0) : preference.scale
-    let size = CGDisplayCopyDisplayMode(id)
-    resolution = "\(size?.pixelWidth ?? 0) × \(size?.pixelHeight ?? 0)"
-    self.screen = screen
-    self.hardware = hardware
-    appleLevel = ApplePanel.brightness(id)
     mode = .apple
     if appleLevel == nil || preferSoftware { mode = softwareMode }
     // vx-bot/NOTE: Wait for the initial DDC probe before accepting relative brightness changes.
