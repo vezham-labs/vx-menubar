@@ -1,0 +1,52 @@
+import DisplayKit
+import Foundation
+
+enum StartupAction: String, CaseIterable, Codable {
+  case read = "Read current levels"
+  case restore = "Restore saved levels"
+  case wait = "Wait until Panel opens"
+}
+
+struct PanelOptions: Codable, Equatable {
+  var startup = StartupAction.read
+  var smoothBrightness = true
+  var restoreVolume = false
+}
+
+struct DisplayProfile: Codable, Equatable {
+  var name = ""
+  var audioName = ""
+  var preferSoftware = false
+  var keyboard = true
+}
+
+struct SavedLevels: Codable, Equatable {
+  var brightness: Double?
+  var hardware: Double?
+  var software: Double?
+  var contrast: Double?
+  var audibleVolume: Double?
+  var muted: Bool?
+
+  func position(for scale: BrightnessScale) -> Double? {
+    guard let hardware, let software else { return nil }
+    return scale.position(hardware: hardware, software: software)
+  }
+}
+
+struct Preferences<Value: Codable> {
+  let defaults: UserDefaults
+  let key: String
+
+  func read(or fallback: Value) -> Value {
+    guard let data = defaults.data(forKey: key),
+      let value = try? JSONDecoder().decode(Value.self, from: data)
+    else { return fallback }
+    return value
+  }
+
+  func write(_ value: Value) {
+    guard let data = try? JSONEncoder().encode(value) else { return }
+    defaults.set(data, forKey: key)
+  }
+}

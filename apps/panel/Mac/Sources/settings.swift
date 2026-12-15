@@ -1,0 +1,143 @@
+import DisplayKit
+import ServiceManagement
+import SwiftUI
+
+struct PanelSettings: View {
+  @ObservedObject var model: PanelModel
+
+  var body: some View {
+    TabView {
+      GeneralSettings(model: model)
+        .tabItem { Label("General", systemImage: "gearshape") }
+      DisplaySettings(model: model)
+        .tabItem { Label("Displays", systemImage: "display.2") }
+    }
+    .frame(width: 600, height: 510)
+  }
+}
+
+private struct GeneralSettings: View {
+  @ObservedObject var model: PanelModel
+  @State private var status = SMAppService.mainApp.status
+  @State private var issue: String?
+  @State private var changing = false
+
+  var body: some View {
+    Form {
+      Section("Startup") {
+        Toggle(
+          "Open Panel at login",
+          isOn: Binding(
+            get: { status == .enabled || status == .requiresApproval },
+            set: updateLogin)
+        )
+        .disabled(changing)
+        if status == .requiresApproval {
+          Button("Review in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+        }
+        if let issue { Text(issue).font(.caption).foregroundStyle(.red) }
+        Picker("When Panel starts", selection: $model.options.startup) {
+          ForEach(StartupAction.allCases, id: \.self) { choice in
+            Text(choice.rawValue).tag(choice)
+          }
+        }
+        if model.options.startup == .restore {
+          Toggle("Include monitor volume and mute", isOn: $model.options.restoreVolume)
+          Text(
+            "Panel reapplies the brightness, dimming and contrast you last set here for each connected display."
+          ).supporting()
+        } else if model.options.startup == .wait {
+          Text("Panel waits to check displays until you first open the menu.").supporting()
+        } else {
+          Text("Read the current levels without adjusting the displays.").supporting()
+        }
+      }
+      Section("Brightness") {
+        Toggle("Smooth brightness changes", isOn: $model.options.smoothBrightness)
+        Text("Reduce Motion in macOS takes precedence.").supporting()
+      }
+    }
+    .formStyle(.grouped)
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
+    { _ in
+      status = SMAppService.mainApp.status
+    }
+  }
+
+  private func updateLogin(_ enabled: Bool) {
+    changing = true
+    issue = nil
+    Task { @MainActor in
+      let service = SMAppService.mainApp
+      do {
+        if enabled { try service.register() } else { try await service.unregister() }
+      } catch { issue = error.localizedDescription }
+      status = service.status
+      changing = false
+    }
+  }
+}
+
+private struct DisplaySettings: View {
+  @ObservedObject var model: PanelModel
+  @State private var selected: CGDirectDisplayID?
+
+  var body: some View {
+    Form {
+      if let first = model.screens.first {
+        let current = model.screens.first(where: { $0.id == selected }) ?? first
+        Picker("Display", selection: Binding(get: { current.id }, set: { selected = $0 })) {
+          ForEach(Array(model.screens.enumerated()), id: \.element.id) { index, display in
+            Text("\(index + 1). \(display.name)").tag(display.id)
+          }
+        }
+        DisplayPreferences(screen: current).id(current.id)
+      } else {
+        ContentUnavailableView("No displays available", systemImage: "display")
+      }
+      Button("Refresh Displays", action: model.refresh).disabled(model.probing)
+    }
+    .formStyle(.grouped)
+  }
+}
+
+private struct DisplayPreferences: View {
+  @ObservedObject var screen: Screen
+
+  var body: some View {
+    Section {
+      LabeledContent(screen.identity.name, value: screen.resolution)
+      TextField("Display name", text: $screen.profile.name, prompt: Text(screen.identity.name))
+      if !screen.builtIn {
+        TextField(
+          "Audio output name", text: $screen.profile.audioName, prompt: Text(screen.identity.name))
+      }
+    }
+    Section("Brightness") {
+      LabeledContent("Control", value: screen.modeLabel)
+      if screen.hardwareMode != nil {
+        Toggle(
+          "Software only",
+          isOn: Binding(
+            get: { screen.preferSoftware },
+            set: { value in
+              screen.preferSoftware = value
+              screen.selectMode()
+              screen.updateNative()
+            })
+        ).disabled(screen.hasPending)
+      }
+      if screen.mode == .ddc && !screen.builtIn {
+        Picker(
+          "Dimming threshold",
+          selection: Binding(get: { screen.switchPoint }, set: screen.setSwitchPoint)
+        ) {
+          Text("Hardware only").tag(0)
+          ForEach(BrightnessScale.percentages, id: \.self) { value in
+            Text("\(value)%").tag(value)
+          }
+        }.disabled(screen.hasPending)
+      }
+    }
+  }
+}

@@ -14,7 +14,8 @@ final class LinkModel: ObservableObject {
   @Published var code = ""
   @Published var edge = Edge.full
   @Published var notice = ""
-  @Published var mediaKeys = false
+  @Published private(set) var mediaKeys = false
+  private let defaults: UserDefaults
   @Published var remote: [Control: Double] = [:]
   var levels: () -> Message? = { nil }
   var adjust: (Control, Double) -> Void = { _, _ in }
@@ -31,7 +32,8 @@ final class LinkModel: ObservableObject {
   private var outbound: Bool { state == .linked || state == .controlling }
   private var trusted: Bool { AXIsProcessTrusted() }
 
-  init() {
+  init(defaults: UserDefaults = .standard) {
+    self.defaults = defaults
     channel.onReady = { [weak self] in self?.ready() }
     channel.onMessage = { [weak self] in self?.receive($0) }
     channel.onClose = { [weak self] in self?.stop($0) }
@@ -78,6 +80,11 @@ final class LinkModel: ObservableObject {
     mediaKeys = enabled
     notice = ""
     configureTap()
+    if mediaKeys == enabled { defaults.set(enabled, forKey: "panel.mediaKeys") }
+  }
+
+  func restoreMediaKeys() {
+    if defaults.bool(forKey: "panel.mediaKeys") { setMedia(true) }
   }
 
   private func configureTap() {

@@ -18,6 +18,10 @@ struct BrightnessPreference {
     self.defaults = defaults
   }
 
+  func store<T: Codable>(_ field: String) -> Preferences<T> {
+    Preferences(defaults: defaults, key: "\(key).\(field)")
+  }
+
   var scale: BrightnessScale {
     get {
       guard let percent = defaults.object(forKey: key) as? Int else { return BrightnessScale() }
@@ -39,7 +43,11 @@ final class Screen: ObservableObject, Identifiable {
   }
   nonisolated let id: CGDirectDisplayID
   let identity: ScreenIdentity
-  let name: String
+  var name: String {
+    profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      ? identity.name : profile.name
+  }
+  var audioName: String { profile.audioName.isEmpty ? identity.name : profile.audioName }
   let builtIn: Bool
   @Published private(set) var resolution: String
   private var screen: NSScreen
@@ -67,7 +75,16 @@ final class Screen: ObservableObject, Identifiable {
   @Published var mode: Mode
   @Published var values: [Control: Double] = [:]
   @Published var problem: String?
-  @Published var preferSoftware = false
+  @Published var profile: DisplayProfile {
+    didSet { preference.store("profile").write(profile) }
+  }
+  private var saved: SavedLevels {
+    didSet { preference.store("levels").write(saved) }
+  }
+  var preferSoftware: Bool {
+    get { profile.preferSoftware }
+    set { profile.preferSoftware = newValue }
+  }
   var hasPending: Bool { values[.brightness] == nil || !pending.isEmpty }
   var hardwareMode: Mode? {
     appleLevel != nil ? .apple : (levels[.brightness] == nil ? nil : .ddc)
@@ -86,12 +103,13 @@ final class Screen: ObservableObject, Identifiable {
     guard let id = screen.cgDirectDisplayID else { return nil }
     self.id = id
     gamma = GammaDimming(display: id)
-    name = screen.localizedName
-    identity = ApplePanel.identity(id, name: name)
+    identity = ApplePanel.identity(id, name: screen.localizedName)
     builtIn = CGDisplayIsBuiltin(id) != 0
     preference = BrightnessPreference(
       identity: identity, vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id),
       defaults: defaults)
+    profile = preference.store("profile").read(or: DisplayProfile())
+    saved = preference.store("levels").read(or: SavedLevels())
     scale = builtIn ? BrightnessScale(percent: 0) : preference.scale
     let size = CGDisplayCopyDisplayMode(id)
     resolution = "\(size?.pixelWidth ?? 0) × \(size?.pixelHeight ?? 0)"
@@ -99,9 +117,11 @@ final class Screen: ObservableObject, Identifiable {
     self.hardware = hardware
     appleLevel = ApplePanel.brightness(id)
     mode = .apple
-    if appleLevel == nil { mode = softwareMode }
+    if appleLevel == nil || preferSoftware { mode = softwareMode }
     // vx-bot/NOTE: Wait for the initial DDC probe before accepting relative brightness changes.
-    if let appleLevel {
+    if preferSoftware {
+      values[.brightness] = 1
+    } else if let appleLevel {
       values[.brightness] = appleLevel
     } else if builtIn {
       values[.brightness] = 1
@@ -145,6 +165,34 @@ final class Screen: ObservableObject, Identifiable {
     if !keepBrightness { selectMode() }
   }
 
+  func restoreLevels(includeVolume: Bool) {
+    guard !hasPending else { return }
+    let level: Double?
+    switch mode {
+    case .apple: level = saved.brightness
+    case .ddc: level = saved.position(for: scale)
+    case .gamma, .shade:
+      level = preferSoftware || hardwareMode == nil && saved.hardware == nil ? saved.software : nil
+    }
+    if let level { change(.brightness, level) }
+    if let contrast = saved.contrast { change(.contrast, contrast) }
+    if includeVolume, let volume = saved.audibleVolume {
+      change(.volume, volume)
+      if saved.muted == true { change(.mute, 1) }
+    }
+  }
+
+  private func rememberBrightness() {
+    var updated = saved
+    switch mode {
+    case .apple: updated.brightness = appleLevel
+    case .ddc: updated.hardware = levels[.brightness]?.fraction
+    case .gamma, .shade: updated.hardware = nil
+    }
+    updated.software = softwareLevel
+    saved = updated
+  }
+
   func setSwitchPoint(_ percent: Int) {
     guard mode == .ddc, !builtIn, !hasPending, let level = levels[.brightness] else { return }
     let updated = BrightnessScale(percent: percent)
@@ -152,6 +200,7 @@ final class Screen: ObservableObject, Identifiable {
     if updated.percent == 0 && !dim(1) { return }
     scale = updated
     preference.scale = updated
+    rememberBrightness()
     // vx-bot/NOTE: Moving the boundary moves the thumb, leaving the physical output alone.
     values[.brightness] = scale.position(hardware: level.fraction, software: softwareLevel)
   }
@@ -294,7 +343,10 @@ final class Screen: ObservableObject, Identifiable {
         return
       }
       position = step
-      if position == values[.brightness] { return }
+      if position == values[.brightness] {
+        rememberBrightness()
+        return
+      }
       try? await Task.sleep(until: start.advanced(by: .milliseconds(16)), clock: .continuous)
     }
   }
@@ -336,7 +388,8 @@ final class Screen: ObservableObject, Identifiable {
     if let volume = levels[.volume] {
       let state = MonitorSound(
         volume: volume.fraction,
-        muted: levels[.mute].map { $0.current == 1 }, lastAudible: sound?.lastAudible ?? 0.0625)
+        muted: levels[.mute].map { $0.current == 1 },
+        lastAudible: sound?.lastAudible ?? saved.audibleVolume ?? 0.0625)
       sound = state
       values[.volume] = state.muted ? 0 : state.volume
       values[.mute] = state.muted ? 1 : 0
@@ -370,7 +423,13 @@ final class Screen: ObservableObject, Identifiable {
             return
           }
         }
-        if requested == sound { return }
+        if requested == sound {
+          var updated = saved
+          updated.audibleVolume = requested.lastAudible
+          updated.muted = requested.muted
+          saved = updated
+          return
+        }
       }
     }
   }
@@ -405,6 +464,7 @@ final class Screen: ObservableObject, Identifiable {
         let success = await writeControl(key, value)
         guard !Task.isCancelled else { return }
         pending[key] = nil
+        if success && key == .contrast { saved.contrast = value }
         if !success, let level = levels[key] {
           values[key] = key == .mute ? (level.current == 1 ? 1 : 0) : level.fraction
         }

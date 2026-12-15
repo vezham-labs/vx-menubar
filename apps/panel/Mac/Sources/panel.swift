@@ -13,12 +13,15 @@ struct PanelApp: App {
 
 @MainActor
 final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate {
-  private let model = PanelModel()
+  private let model = PanelModel(launch: true)
+  private var preferencesWindow: NSWindow?
   private var item: NSStatusItem?
   private var state: AnyCancellable?
   private var window: ControlWindow?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    model.link.restoreMediaKeys()
+    model.openPreferences = { [weak self] in self?.showPreferences() }
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     self.item = item
     guard let button = item.button else { return }
@@ -30,6 +33,22 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
       button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "Panel")
       button?.toolTip = state == .idle ? "Vezham Panel" : "Panel • Link enabled"
     }
+  }
+
+  private func showPreferences() {
+    window?.close()
+    if preferencesWindow == nil {
+      let controller = NSHostingController(rootView: PanelSettings(model: model))
+      let settings = NSWindow(contentViewController: controller)
+      settings.styleMask = [.titled, .closable, .miniaturizable]
+      settings.title = "Panel Settings"
+      settings.isReleasedWhenClosed = false
+      settings.setFrameAutosaveName("Panel Settings")
+      settings.center()
+      preferencesWindow = settings
+    }
+    NSApp.activate(ignoringOtherApps: true)
+    preferencesWindow?.makeKeyAndOrderFront(nil)
   }
 
   func applicationWillTerminate(_ notification: Notification) {

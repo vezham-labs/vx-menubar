@@ -8,7 +8,7 @@ extension PanelModel {
     if !remote && [0, 1, 7].contains(key) {
       let output = OutputAudio()
       guard output.volume == nil, key != 7 || output.muted == nil,
-        let match = AudioRouting.match(output: output.name, monitors: screens.map(\.name))
+        let match = AudioRouting.match(output: output.name, monitors: screens.map(\.audioName))
       else { return false }
       screen = screens[match]
     } else {

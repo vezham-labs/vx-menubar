@@ -54,6 +54,8 @@ struct PanelView: View {
 
   private var footer: some View {
     Menu {
+      Button("Preferences…", action: model.openPreferences).keyboardShortcut(",")
+      Divider()
       Button("Display Settings…") { openSettings("Displays") }
       Button("Sound Settings…") { openSettings("Sound") }
       Button("Refresh Devices", action: model.refresh).keyboardShortcut("r")
@@ -84,7 +86,7 @@ struct PanelView: View {
   private var screenCards: some View {
     VStack(spacing: 12) {
       ForEach(model.screens) { display in
-        DisplayCard(screen: display, title: model.screens.count == 1 ? "Display" : display.name)
+        DisplayCard(screen: display, single: model.screens.count == 1)
       }
     }
   }
@@ -193,7 +195,8 @@ private struct QuickControls: View {
 
 private struct DisplayCard: View {
   @ObservedObject var screen: Screen
-  let title: String
+  let single: Bool
+  private var title: String { single && screen.profile.name.isEmpty ? "Display" : screen.name }
 
   var body: some View {
     LevelModule(

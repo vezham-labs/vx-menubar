@@ -14,9 +14,24 @@ final class PanelModel: ObservableObject {
   private var subscriptions: [NSObjectProtocol] = []
   private var suspensions = Set<Notification.Name>()
 
-  let link = LinkModel()
+  let link: LinkModel
+  var openPreferences: () -> Void = {}
+  private let defaults: UserDefaults
+  private let preferences: Preferences<PanelOptions>
+  private var shouldRestore = false
+  @Published var options: PanelOptions {
+    didSet {
+      preferences.write(options)
+      for screen in screens { screen.smoothBrightness = options.smoothBrightness }
+    }
+  }
   let hud = LevelHUD()
-  init() {
+  init(defaults: UserDefaults = .standard, launch: Bool = false) {
+    self.defaults = defaults
+    link = LinkModel(defaults: defaults)
+    preferences = Preferences(defaults: defaults, key: "panel.options")
+    options = preferences.read(or: PanelOptions())
+    shouldRestore = launch && options.startup == .restore
     link.media = { [weak self] in self?.handleMedia($0, pressed: $1, remote: $2) ?? false }
     link.levels = { [weak self] in
       guard let self, let display = screens.first(where: { $0.id == CGMainDisplayID() }) else {
@@ -38,7 +53,7 @@ final class PanelModel: ObservableObject {
         display.change(control, amount)
       }
     }
-    refresh()
+    if !launch || options.startup != .wait { refresh() }
     let workspace = NSWorkspace.shared.notificationCenter
     for (pause, resume) in [
       (NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification),
@@ -84,7 +99,9 @@ final class PanelModel: ObservableObject {
     refreshTask?.cancel()
     let old = screens
     let next = NSScreen.screens.compactMap { source -> Screen? in
-      guard let candidate = Screen(screen: source, hardware: bus) else { return nil }
+      guard let candidate = Screen(screen: source, hardware: bus, defaults: defaults) else {
+        return nil
+      }
       if let current = old.first(where: { $0.identity == candidate.identity }) {
         current.attach(source, resolution: candidate.resolution)
         current.updateNative()
@@ -94,6 +111,7 @@ final class PanelModel: ObservableObject {
     }
     for removed in old where !next.contains(where: { $0 === removed }) { removed.stop() }
     screens = next
+    for screen in next { screen.smoothBrightness = options.smoothBrightness }
     audio = OutputAudio()
     let external = screens.filter { !$0.builtIn }.map(\.identity)
     probing = !external.isEmpty
@@ -105,6 +123,10 @@ final class PanelModel: ObservableObject {
       guard !Task.isCancelled, let self else { return }
       for (screen, revision) in zip(screens, revisions) {
         screen.configure(capabilities[screen.id] ?? [:], probedAt: revision)
+      }
+      if shouldRestore {
+        shouldRestore = false
+        for screen in screens { screen.restoreLevels(includeVolume: options.restoreVolume) }
       }
       probing = false
     }
