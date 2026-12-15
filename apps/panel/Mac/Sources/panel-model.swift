@@ -27,6 +27,17 @@ final class PanelModel: ObservableObject {
       for screen in screens { screen.smoothBrightness = options.smoothBrightness }
     }
   }
+  var menuIconVisible: Bool {
+    let systemSlider = options.showSystemAudio && audio.volume != nil
+    let displaySlider = screens.contains { display in
+      if options.displayFilter == .external && display.builtIn { return false }
+      return display.visibleControls.contains { $0 != .mute }
+    }
+    return options.menuIcon.visible(
+      linked: link.state != .idle, waiting: waitingForMenu,
+      external: screens.contains { !$0.builtIn }, sliders: systemSlider || displaySlider)
+  }
+
   let hud = LevelHUD()
   init(defaults: UserDefaults = .standard, launch: Bool = false) {
     self.defaults = defaults

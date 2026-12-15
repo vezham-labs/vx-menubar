@@ -13,6 +13,30 @@ enum DisplayListFilter: String, CaseIterable, Codable {
   case current = "Display under pointer"
 }
 
+enum MenuIcon: String, CaseIterable, Codable {
+  case always = "Always"
+  case external = "With an external display"
+  case sliders = "When sliders are available"
+  case hidden = "Hidden"
+
+  func visible(linked: Bool, waiting: Bool, external: Bool, sliders: Bool) -> Bool {
+    // vx-bot/NOTE: Keep an active Link session visible and reachable.
+    if linked { return true }
+    switch self {
+    case .always: return true
+    case .external: return waiting || external
+    case .sliders: return waiting || sliders
+    case .hidden: return false
+    }
+  }
+}
+
+enum MenuFooter: String, CaseIterable, Codable {
+  case text = "Text"
+  case icon = "Icon"
+  case hidden = "Hidden"
+}
+
 enum IndicatorStyle: String, CaseIterable, Codable {
   case panel = "Panel"
   case system = "macOS (Experimental)"
@@ -38,6 +62,8 @@ struct PanelOptions: Codable, Equatable {
   var brightnessTarget = KeyTarget.pointer
   var volumeTarget = KeyTarget.activeOutput
   var sliders = SliderOptions()
+  var menuIcon = MenuIcon.always
+  var footer = MenuFooter.text
   var displayFilter = DisplayListFilter.all
   var showSystemAudio = true
   var indicator = IndicatorStyle.panel

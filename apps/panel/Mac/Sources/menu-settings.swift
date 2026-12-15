@@ -7,6 +7,18 @@ struct MenuSettings: View {
   var body: some View {
     Form {
       Section("Menu") {
+        Picker("Menu bar icon", selection: $model.options.menuIcon) {
+          ForEach(MenuIcon.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+        }
+        Picker("Settings button", selection: $model.options.footer) {
+          ForEach(MenuFooter.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+        }
+        if model.options.menuIcon != .always || model.options.footer == .hidden {
+          Text(
+            "Right-click the menu bar icon or open Panel again from Finder to return to Preferences. The icon stays visible during Link sessions."
+          ).supporting()
+          Button("Quit Panel") { NSApp.terminate(nil) }
+        }
         Picker("Displays", selection: $model.options.displayFilter) {
           ForEach(DisplayListFilter.allCases, id: \.self) { item in
             Text(item.rawValue).tag(item)

@@ -15,7 +15,7 @@ Click the three vertical sliders in the menu bar. Panel has no Dock window. The 
 
 ## Displays
 
-Panel uses native, untinted Clear Liquid Glass for its tiles and footer. macOS handles appearance, accessibility settings and interaction feedback. A single native ultra-thin material sits behind the controls and narrows around the footer. Panel scales the material independently for a subtler blur, leaving the glass and its highlights at their native size. With Reduce Transparency or Increase Contrast enabled, Panel switches to Regular Liquid Glass and removes the extra background. The shadow stays at 6%. Clicks pass through the outer margin. Click **Link** for pairing and **Back to Panel** to return. Open **Panel Settings** at the bottom to refresh devices, open system settings or quit.
+Panel uses native, untinted Clear Liquid Glass for its tiles and footer. macOS handles appearance, accessibility settings and interaction feedback. A single native ultra-thin material sits behind the controls and narrows around the footer. Panel scales the material independently for a subtler blur, leaving the glass and its highlights at their native size. With Reduce Transparency or Increase Contrast enabled, Panel switches to Regular Liquid Glass and removes the extra background. The shadow stays at 6%. Clicks pass through the outer margin. Click **Link** for pairing and **Back to Panel** to return. Open **Panel Settings** at the bottom for preferences, mirroring, device refresh, system settings and Quit.
 
 Hover over Sound or Display to reveal the slider handle and options chevron. Click the heading or round button for options. On monitors with several sliders, hover over the individual track. The handle stays visible during a drag, including when you move outside the track. Keyboard or accessibility focus also reveals it. Click or drag to adjust. You can also press Tab to focus a slider and use the arrow keys to adjust it. Hold Option and Shift with an arrow key for finer steps. Hover over the track to see the percentage. Click the audio icon on the left to mute or unmute when supported.
 
@@ -24,12 +24,47 @@ Each screen has its own **Display** control and independent brightness slider. C
 - **Apple** uses DisplayServices on compatible displays.
 - **DDC/CI** combines hardware brightness and software dimming on supported external monitors. From 100% down to 50%, the slider lowers the backlight to its minimum. Below 50%, Panel holds the backlight there and dims the image with gamma. Moving the slider up restores the original colors before increasing hardware brightness. Media keys and Link use the same range.
 - In the display menu, choose **Dimming threshold** to set the handoff for that monitor from 10% to 90% in 5% steps. Changing the percentage moves the slider to reflect the same output. **Hardware only** disables the extra range. **Remove dimming** returns to the threshold. **Use software only** leaves the backlight at its current setting. The built-in Apple display keeps its native brightness range.
-- **Monitor controls** use DDC/CI on supported Apple silicon connections. Turn on DDC/CI in the monitor's on-screen menu. Contrast, speaker volume and mute appear when supported. Connections through some HDMI ports or docks do not pass DDC commands. Try a direct USB-C to DisplayPort cable.
+- **Monitor controls** use DDC/CI on supported Apple silicon and Intel connections. Turn on DDC/CI in the monitor's on-screen menu. Contrast, speaker volume and mute appear when supported. Connections through some HDMI ports or docks do not pass DDC commands. Try a direct USB-C to DisplayPort cable.
 - **Software (Gamma)** scales the original RGB curves on each supported display. This leaves the backlight unchanged and avoids a full-screen window. Panel checks the result and restores its adjustment at full brightness, on **Remove dimming**, when switching to hardware, before sleep and on normal quit. Other apps’ color adjustments take precedence.
 - **Software (Overlay)** is the fallback for virtual or mirrored displays and for unavailable or conflicting gamma controls. The click-through shade can darken screenshots and shared screens. Choose **Remove dimming** to clear it. Hardware brightness stays preferred when available.
-- Audio controls for the default Mac output appear when macOS reports writable volume or mute controls.
+- **Sound** controls the current Mac audio output when macOS exposes volume or mute. On a monitor with its own volume control, Panel remembers the audible level when you mute. If the monitor lacks a mute command, Panel can use zero volume where supported.
 
-**Media Keys** toggles brightness and volume shortcuts and is off at launch. Disable competing key handlers before using Panel's media keys. Allow Panel in System Settings → Privacy & Security → Accessibility. Brightness and supported monitor volume keys follow the pointer. Hold Control with a brightness key to adjust supported contrast, or Option and Shift for smaller steps. Regular macOS output controls remain available when the monitor has no volume controls.
+## Preferences
+
+Choose **Panel Settings → Preferences…**. Settings apply to this Mac. Each display has its own calibration, dimming threshold and visibility settings.
+
+### General
+
+- **Read current levels** is the default. **Restore saved levels** reapplies the brightness, dimming and contrast last set in Panel. Restoring monitor audio requires a separate opt-in. **Wait until Panel opens** defers display checks until you first open the menu.
+- **Open Panel at login** uses macOS Login Items. If approval is required, follow **Review in Login Items…**. Keep the app at a stable location.
+- Brightness and contrast keys follow the pointer by default. Volume and mute follow the active audio output. Panel leaves standard writable outputs such as headphones under macOS control and matches a monitor by its audio output name. An ambiguous name never selects a monitor.
+- Other targets include the focused window, all displays, built-in only and external displays. Switch off **Smooth brightness changes** for immediate adjustments. macOS Reduce Motion also disables smoothing.
+
+### Displays
+
+Select a display to rename it, set its audio output name, hide individual controls, or exclude it from local keyboard adjustments or level indicators. The audio name should match the device in System Settings → Sound. Monitors with a unique serial retain settings across ports. When serials are missing or duplicated, keep each monitor connected to the same port.
+
+Software dimming normally keeps 15% of the original image signal at zero. **Allow full black at zero** can make the display completely dark. Set up a working brightness shortcut before using this option. Raise the brightness to recover. Panel skips restoring full black at startup. **Always use an overlay for software dimming** can help with incompatible gamma controls, but the shade may appear in screenshots or shared screens.
+
+**Calibrate DDC/CI Controls…** lets you disable individual commands, adjust limits and response curves, reverse direction, and set 1–5 read attempts with a 10–200 ms reply delay. Start with the standard codes. If your monitor documents alternate codes, you can assign up to four per control. Panel reads the first and writes each selected code. **Restore Defaults** resets the draft. **Apply** saves it and probes the display again.
+
+Before enabling **Write only**, verify that the monitor accepts the command but cannot report its level. Provide the maximum and current raw value, or the current mute state. The displayed values are estimates. Panel skips startup restoration for those controls. A failed brightness read on its own selects software dimming.
+
+### Keyboard
+
+**Media Keys** starts off and remembers your choice. Allow Panel in System Settings → Privacy & Security → Accessibility and disable competing handlers. Choose media keys, global shortcuts, both or neither separately for brightness and audio. Hold Control with a brightness key to adjust contrast. Option and Shift together reverse the selected step size.
+
+Custom shortcuts and optional F14/F15 brightness keys work independently of the **Media Keys** switch. Use **Record** to assign a shortcut, Escape to cancel or Delete to clear it. Dedicated built-in and external brightness shortcuts override the general target.
+
+### Menu
+
+Show the menu bar icon always, only with external displays, only when sliders are available, or hide it. The icon stays visible during Link sessions. Set the settings button to text, an icon, or hidden. Right-click the menu bar icon or open Panel again from Finder to return to Preferences.
+
+Filter the display list, hide system sound, or enable slider percentages, quarter marks, snapping and scrolling. For keyboard feedback, choose Panel, Off or **macOS (Experimental)**. Panel is the default. The experimental indicator uses the private OSDUIHelper service and can vary across macOS releases. **Show backlight and dimming on separate scales** changes how the combined range appears in keyboard feedback.
+
+## Mirroring
+
+Use **Panel Settings → Mirror Displays** or Command with Brightness Down when brightness media keys are enabled. This mirrors eligible physical displays from the main screen for the current session. **Stop Mirroring** attempts to restore the previous positions and modes if Panel started mirroring and the same displays remain connected. Hardware controls stay separate. Pointer and focused-window targeting apply to the mirror group. Software overlays affect the whole group, with the strongest requested dimming applied once.
 
 ## Link two Macs
 
@@ -67,4 +102,4 @@ Before distributing a build, check DDC reads and writes on the actual monitor an
 
 ## Credits
 
-The Apple silicon DDC implementation draws on [MonitorControl](https://github.com/MonitorControl/MonitorControl) at `7cfe645`. Its [MIT notice](./Mac/Resources/MonitorControl-License.txt) ships inside Panel. See the repository [license](../../LICENSE).
+The DDC implementations and optional macOS indicator draw on [MonitorControl](https://github.com/MonitorControl/MonitorControl) at `7cfe645`. Its [MIT notice](./Mac/Resources/MonitorControl-License.txt) ships inside Panel. See the repository [license](../../LICENSE).

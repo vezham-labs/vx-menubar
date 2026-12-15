@@ -17,6 +17,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   private var preferencesWindow: NSWindow?
   private var item: NSStatusItem?
   private var state: AnyCancellable?
+  private var visibility: AnyCancellable?
   private var window: ControlWindow?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -28,16 +29,36 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     guard let button = item.button else { return }
     button.target = self
     button.action = #selector(togglePanel)
-    button.sendAction(on: [.leftMouseDown])
+    button.sendAction(on: [.leftMouseDown, .rightMouseDown])
     state = model.link.$state.sink { [weak button] state in
       let name = state == .idle ? "slider.vertical.3" : "link.circle.fill"
       button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "Panel")
       button?.toolTip = state == .idle ? "Vezham Panel" : "Panel • Link enabled"
     }
+    let changes = model.$screens.map { screens in
+      Publishers.MergeMany(screens.map(\.objectWillChange))
+    }.switchToLatest()
+    visibility = model.objectWillChange.merge(with: model.link.objectWillChange, changes)
+      .receive(on: RunLoop.main)
+      .sink { [weak self] in self?.updateVisibility() }
+    updateVisibility()
+  }
+
+  private func updateVisibility() {
+    guard let item else { return }
+    let visible = window != nil || model.menuIconVisible
+    if item.isVisible != visible { item.isVisible = visible }
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
+    showPreferences()
+    return false
   }
 
   private func showPreferences() {
     window?.close()
+    if model.screens.isEmpty { model.refresh() }
     if preferencesWindow == nil {
       let controller = NSHostingController(rootView: PanelSettings(model: model))
       let settings = NSWindow(contentViewController: controller)
@@ -58,6 +79,10 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   @objc private func togglePanel() {
+    if NSApp.currentEvent?.type == .rightMouseDown {
+      showPreferences()
+      return
+    }
     if let window {
       window.close()
       return
@@ -79,6 +104,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     window?.delegate = nil
     window = nil
     item?.button?.highlight(false)
+    updateVisibility()
   }
 }
 

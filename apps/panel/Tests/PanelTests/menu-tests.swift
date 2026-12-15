@@ -25,3 +25,21 @@ import Testing
   #expect(IndicatorReading(value: 0.3, scale: nil).amount == 0.3)
   #expect(IndicatorReading(value: 0.3, scale: BrightnessScale(percent: 0)).phase == nil)
 }
+
+@Test func iconVisibilityKeepsLinkAndDeferredDiscoveryReachable() {
+  func shown(
+    _ option: MenuIcon, linked: Bool = false, waiting: Bool = false,
+    external: Bool = false, sliders: Bool = false
+  ) -> Bool {
+    option.visible(linked: linked, waiting: waiting, external: external, sliders: sliders)
+  }
+  #expect(shown(.always))
+  #expect(!shown(.external, sliders: true))
+  #expect(shown(.external, external: true))
+  #expect(shown(.external, waiting: true))
+  #expect(!shown(.sliders, external: true))
+  #expect(shown(.sliders, sliders: true))
+  #expect(shown(.sliders, waiting: true))
+  #expect(!shown(.hidden, external: true, sliders: true))
+  for mode in MenuIcon.allCases { #expect(shown(mode, linked: true)) }
+}

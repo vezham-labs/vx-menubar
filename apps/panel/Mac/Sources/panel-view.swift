@@ -40,7 +40,7 @@ struct PanelView: View {
                 .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
             }
             .buttonStyle(.plain).capsuleControl().keyboardShortcut("[")
-          } else {
+          } else if model.options.footer != .hidden {
             footer
           }
         }
@@ -55,6 +55,12 @@ struct PanelView: View {
     }
     .environment(\.sliderOptions, model.options.sliders)
     .background { PanelBackdrop(footerSize: footerSize) }
+    .onChange(of: !model.showLink && model.options.footer == .hidden) { _, hidden in
+      if hidden {
+        footerSize = .zero
+        footerSizeChanged(.zero)
+      }
+    }
     .task {
       model.refresh()
       while !Task.isCancelled {
@@ -80,11 +86,16 @@ struct PanelView: View {
     } label: {
       HStack(spacing: 5) {
         if model.probing { ProgressView().controlSize(.mini) }
-        Text("Panel Settings").font(.system(size: 12, weight: .medium))
+        if model.options.footer == .icon {
+          Image(systemName: "gearshape").font(.system(size: 13))
+        } else {
+          Text("Panel Settings").font(.system(size: 12, weight: .medium))
+        }
       }
       .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
     }
     .moduleMenu().capsuleControl()
+    .accessibilityLabel("Panel Settings").help("Panel Settings")
     .padding(.top, 4)
   }
 
@@ -221,15 +232,19 @@ private struct QuickControls: View {
   }
 }
 
+extension Screen {
+  var visibleControls: [Control] {
+    Control.allCases.filter {
+      !profile.hidden.contains($0) && ($0 == .brightness || values[$0] != nil)
+    }
+  }
+}
+
 private struct DisplayCard: View {
   @ObservedObject var screen: Screen
   let single: Bool
   private var title: String { single && screen.profile.name.isEmpty ? "Display" : screen.name }
-  private var visible: [Control] {
-    Control.allCases.filter {
-      !screen.profile.hidden.contains($0) && ($0 == .brightness || screen.values[$0] != nil)
-    }
-  }
+  private var visible: [Control] { screen.visibleControls }
 
   var body: some View {
     if !visible.isEmpty {
