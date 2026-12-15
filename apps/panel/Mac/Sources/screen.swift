@@ -2,17 +2,24 @@ import AppKit
 import DisplayKit
 
 struct BrightnessPreference {
-  private let key: String
+  fileprivate let key: String
   private let defaults: UserDefaults
 
-  init(identity: ScreenIdentity, vendor: UInt32, model: UInt32, defaults: UserDefaults) {
+  init(
+    identity: ScreenIdentity, vendor: UInt32, model: UInt32, defaults: UserDefaults,
+    duplicateSerial: Bool = false
+  ) {
+    // vx-bot/NOTE: Some monitors report the same factory serial. Keep using the port
+    // even after one disconnects so its calibration never reaches the other unit.
+    let duplicateKey = "panel.duplicate.\(vendor).\(model).\(identity.serial)"
+    if duplicateSerial && identity.serial != 0 { defaults.set(true, forKey: duplicateKey) }
     let device: String
-    if identity.serial != 0 {
+    if identity.serial != 0 && !defaults.bool(forKey: duplicateKey) {
       device = "serial-\(identity.serial)"
     } else if let location = identity.location, !location.isEmpty {
-      device = "port-\(location)"
+      device = "serial-\(identity.serial)-port-\(location)"
     } else {
-      device = "display-\(identity.id)"
+      device = "serial-\(identity.serial)-display-\(identity.id)"
     }
     key = "brightness.switchPoint.\(vendor).\(model).\(device)"
     self.defaults = defaults
@@ -124,7 +131,7 @@ final class Screen: ObservableObject, Identifiable {
 
   init?(
     screen: NSScreen, hardware: ExternalDisplays, defaults: UserDefaults = .standard,
-    displayID: CGDirectDisplayID? = nil, productName: String? = nil
+    displayID: CGDirectDisplayID? = nil, productName: String? = nil, duplicateSerial: Bool = false
   ) {
     guard let id = displayID ?? screen.cgDirectDisplayID else { return nil }
     mirrored = Self.isMirrored(id)
@@ -135,7 +142,7 @@ final class Screen: ObservableObject, Identifiable {
     builtIn = CGDisplayIsBuiltin(id) != 0
     preference = BrightnessPreference(
       identity: identity, vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id),
-      defaults: defaults)
+      defaults: defaults, duplicateSerial: duplicateSerial)
     ddc = preference.store("ddc").read(or: DDCSettings())
     profile = preference.store("profile").read(or: DisplayProfile())
     saved = preference.store("levels").read(or: SavedLevels())
@@ -155,6 +162,10 @@ final class Screen: ObservableObject, Identifiable {
     } else if builtIn {
       values[.brightness] = 1
     }
+  }
+
+  func canReuse(for other: Screen) -> Bool {
+    identity == other.identity && preference.key == other.preference.key
   }
 
   func attach(_ updated: NSScreen, resolution: String) {
@@ -436,7 +447,7 @@ final class Screen: ObservableObject, Identifiable {
 
   private func refreshSound() {
     if let volume = levels[.volume],
-      levels[.mute] != nil || volume.minimum == 0 && ddc[.mute].enabled
+      levels[.mute] != nil || volume.scaled(0) == 0 && ddc[.mute].enabled
     {
       let state = MonitorSound(
         volume: volume.fraction,

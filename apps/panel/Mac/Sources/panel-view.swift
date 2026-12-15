@@ -22,7 +22,14 @@ struct PanelView: View {
             AudioCard(model: model)
           }
           displayList
-          if let error = model.error { Text(error).font(.callout).panelCard() }
+          if let error = model.error {
+            HStack {
+              Text(error).font(.callout)
+              Spacer()
+              Button("Dismiss", systemImage: "xmark.circle.fill") { model.error = nil }
+                .labelStyle(.iconOnly).buttonStyle(.borderless)
+            }.panelCard()
+          }
         }
         Group {
           if model.showLink {

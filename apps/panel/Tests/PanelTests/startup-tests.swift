@@ -45,6 +45,8 @@ import Testing
   #expect(saved.audioRestore(hasVolume: true, hasMute: false).isEmpty)
   #expect(saved.audioRestore(hasVolume: false, hasMute: true).map(\.0) == [.mute])
   #expect(saved.audioRestore(hasVolume: true, hasMute: true).map(\.1) == [0.9, 1.0])
+  saved.muted = false
+  #expect(saved.audioRestore(hasVolume: false, hasMute: true).isEmpty)
   saved.muted = nil
   #expect(saved.audioRestore(hasVolume: true, hasMute: false).map(\.0) == [.volume])
 }

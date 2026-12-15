@@ -19,6 +19,7 @@ final class LinkModel: ObservableObject {
   @Published var remote: [Control: Double] = [:]
   var levels: () -> Message? = { nil }
   var adjust: (Control, Double) -> Void = { _, _ in }
+  var canMirror: () -> Bool = { false }
   var mirror: () -> Void = {}
   var media: (Int, Bool, Bool) -> Bool = { _, _, _ in false }
   private let channel = Channel()
@@ -224,6 +225,7 @@ final class LinkModel: ObservableObject {
       if mediaKeys, key == 3,
         ns.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
       {
+        guard canMirror() else { return false }
         if pressed && ns.data1 & 1 == 0 {
           Task { @MainActor [weak self] in self?.mirror() }
         }

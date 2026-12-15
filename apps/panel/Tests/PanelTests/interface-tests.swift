@@ -13,6 +13,43 @@ import Testing
     #expect(model.screens.map(\.id) == ids)
   }
 
+  @Test func settingsAndCalibrationLayout() throws {
+    _ = NSApplication.shared
+    let suite = "app.vezham.panel.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = PanelModel(defaults: defaults)
+    let display = try #require(model.screens.first)
+    let settings = NSHostingView(rootView: PanelSettings(model: model))
+    #expect(settings.fittingSize == CGSize(width: 600, height: 510))
+    let calibration = NSHostingView(rootView: MonitorCalibration(screen: display, refresh: {}))
+    #expect(calibration.fittingSize == CGSize(width: 500, height: 550))
+    #expect(!model.link.mediaKeys)
+    #expect(model.options.startup == .read)
+  }
+
+  @Test func mirrorShortcutRespectsBrightnessKeysAndKeepsFailuresVisible() throws {
+    _ = NSApplication.shared
+    let suite = "app.vezham.panel.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = PanelModel(defaults: defaults)
+    let original = model.screens
+    let screen = try #require(original.first { !$0.identity.isVirtual })
+    model.screens = [screen]
+    #expect(!model.link.canMirror())
+    model.screens = [screen, screen]
+    #expect(model.link.canMirror())
+    for mode in [ShortcutMode.custom, .off] {
+      model.shortcuts.options.brightness = mode
+      #expect(!model.link.canMirror())
+    }
+    model.screens = original
+    model.error = "Mirroring unavailable"
+    model.refresh()
+    #expect(model.error == "Mirroring unavailable")
+  }
+
   @Test func menuLayouts() async throws {
     _ = NSApplication.shared
     let model = PanelModel()

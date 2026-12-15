@@ -66,6 +66,8 @@ struct SavedLevels: Codable, Equatable {
   func audioRestore(hasVolume: Bool, hasMute: Bool) -> [(Control, Double)] {
     // vx-bot/NOTE: Leave volume untouched if the display cannot honor a saved mute.
     if muted == true && !hasMute { return [] }
+    // vx-bot/NOTE: Losing the volume read must not unmute at an unknown level.
+    if muted == false && audibleVolume != nil && !hasVolume { return [] }
     var result = [(Control, Double)]()
     if hasVolume, let audibleVolume { result.append((.volume, audibleVolume)) }
     if hasMute, let muted { result.append((.mute, muted ? 1 : 0)) }

@@ -36,6 +36,10 @@ final class PanelModel: ObservableObject {
     options = preferences.read(or: PanelOptions())
     shouldRestore = launch && options.startup == .restore
     shortcuts.perform = { [weak self] action in self?.handleShortcut(action) }
+    link.canMirror = { [weak self] in
+      guard let self, shortcuts.brightnessKeys else { return false }
+      return screens.lazy.filter { !$0.identity.isVirtual }.prefix(2).count == 2
+    }
     link.mirror = { [weak self] in self?.toggleMirroring() }
     link.media = { [weak self] in self?.handleMedia($0, pressed: $1, remote: $2) ?? false }
     link.levels = { [weak self] in
@@ -103,18 +107,24 @@ final class PanelModel: ObservableObject {
   func refresh() {
     waitingForMenu = false
     guard suspensions.isEmpty else { return }
-    error = nil
     refreshTask?.cancel()
     let old = screens
-    let next = Mirroring.displays().compactMap { source -> Screen? in
+    let displays = Mirroring.displays()
+    let peers = Dictionary(grouping: displays) { source in
+      let id = source.displayID
+      return [CGDisplayVendorNumber(id), CGDisplayModelNumber(id), CGDisplaySerialNumber(id)]
+    }
+    let duplicates = Set(peers.values.filter { $0.count > 1 }.flatMap { $0.map(\.displayID) })
+    let next = displays.compactMap { source -> Screen? in
       guard
         let candidate = Screen(
           screen: source.host, hardware: bus, defaults: defaults,
-          displayID: source.displayID, productName: source.name)
+          displayID: source.displayID, productName: source.name,
+          duplicateSerial: duplicates.contains(source.displayID))
       else {
         return nil
       }
-      if let current = old.first(where: { $0.identity == candidate.identity }) {
+      if let current = old.first(where: { $0.canReuse(for: candidate) }) {
         current.attach(source.host, resolution: candidate.resolution)
         current.updateNative()
         return current
@@ -149,6 +159,7 @@ final class PanelModel: ObservableObject {
   func toggleMirroring() {
     do {
       try Mirroring.toggle()
+      error = nil
       refresh()
     } catch {
       self.error = error.localizedDescription
