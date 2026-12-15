@@ -126,7 +126,9 @@ final class PanelModel: ObservableObject {
       try? await Task.sleep(for: .milliseconds(250))
       guard !Task.isCancelled else { return }
       let revisions = self?.screens.map(\.brightnessRevision) ?? []
-      let capabilities = await bus.probe(external)
+      let calibration = Dictionary(
+        uniqueKeysWithValues: self?.screens.map { ($0.id, $0.ddc) } ?? [])
+      let capabilities = await bus.probe(external, settings: calibration)
       guard !Task.isCancelled, let self else { return }
       for (screen, revision) in zip(screens, revisions) {
         screen.configure(capabilities[screen.id] ?? [:], probedAt: revision)

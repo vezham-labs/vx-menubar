@@ -42,6 +42,22 @@ struct GammaTests {
     #expect(display.writes == 3)
   }
 
+  @Test func optionalBlackCanBeRestoredButNeverAdoptedAsBaseline() {
+    let display = TestDisplay()
+    let gamma = display.controller()
+    #expect(gamma.set(0, allowBlack: true))
+    #expect(display.current.red.allSatisfy { $0 == 0 })
+    #expect(gamma.isApplied && gamma.isAvailable)
+    let other = display.controller()
+    #expect(!other.isAvailable)
+    #expect(!other.set(0.5))
+    #expect(gamma.set(0.5, allowBlack: true))
+    #expect(display.current.red.last == 0.5)
+    #expect(gamma.set(0, allowBlack: true))
+    #expect(gamma.restore())
+    #expect(display.current == display.original)
+  }
+
   @Test func failedOrInvalidInputDoesNotDim() {
     let display = TestDisplay()
     let gamma = display.controller()

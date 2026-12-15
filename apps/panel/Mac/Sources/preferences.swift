@@ -20,6 +20,8 @@ struct DisplayProfile: Codable, Equatable {
   var audioName = ""
   var preferSoftware = false
   var keyboard = true
+  var forceOverlay = false
+  var allowBlack = false
 }
 
 struct SavedLevels: Codable, Equatable {

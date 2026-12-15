@@ -58,6 +58,8 @@ final class Screen: ObservableObject, Identifiable {
   @Published private var overlay: NSWindow?
   var smoothBrightness = true
   private var sound: MonitorSound?
+  @Published private(set) var ddc: DDCSettings
+  @Published private var applyingCalibration = false
   private var levels: [Control: Level] = [:]
   @Published private var pending: [Control: Task<Void, Never>] = [:]
   private let preference: BrightnessPreference
@@ -76,7 +78,15 @@ final class Screen: ObservableObject, Identifiable {
   @Published var values: [Control: Double] = [:]
   @Published var problem: String?
   @Published var profile: DisplayProfile {
-    didSet { preference.store("profile").write(profile) }
+    didSet {
+      preference.store("profile").write(profile)
+      if oldValue.forceOverlay != profile.forceOverlay || oldValue.allowBlack != profile.allowBlack
+      {
+        gammaFailed = false
+        if mode.software { mode = softwareMode }
+        if !suspended && softwareLevel < 1 { dim(softwareLevel) }
+      }
+    }
   }
   private var saved: SavedLevels {
     didSet { preference.store("levels").write(saved) }
@@ -85,13 +95,13 @@ final class Screen: ObservableObject, Identifiable {
     get { profile.preferSoftware }
     set { profile.preferSoftware = newValue }
   }
-  var hasPending: Bool { values[.brightness] == nil || !pending.isEmpty }
+  var hasPending: Bool { applyingCalibration || values[.brightness] == nil || !pending.isEmpty }
   var hardwareMode: Mode? {
     appleLevel != nil ? .apple : (levels[.brightness] == nil ? nil : .ddc)
   }
 
   private var softwareMode: Mode {
-    guard !gammaFailed, !identity.isVirtual, CGDisplayIsInMirrorSet(id) == 0,
+    guard !profile.forceOverlay, !gammaFailed, !identity.isVirtual, CGDisplayIsInMirrorSet(id) == 0,
       gamma.isAvailable
     else { return .shade }
     return .gamma
@@ -108,6 +118,7 @@ final class Screen: ObservableObject, Identifiable {
     preference = BrightnessPreference(
       identity: identity, vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id),
       defaults: defaults)
+    ddc = preference.store("ddc").read(or: DDCSettings())
     profile = preference.store("profile").read(or: DisplayProfile())
     saved = preference.store("levels").read(or: SavedLevels())
     scale = builtIn ? BrightnessScale(percent: 0) : preference.scale
@@ -144,10 +155,21 @@ final class Screen: ObservableObject, Identifiable {
     }
   }
 
+  func reading(_ key: Control) -> Level? { levels[key] }
+
+  func applyCalibration(_ settings: DDCSettings) {
+    guard !hasPending, Control.allCases.allSatisfy({ settings.validationError(for: $0) == nil })
+    else { return }
+    applyingCalibration = true
+    ddc = settings
+    preference.store("ddc").write(settings)
+  }
+
   func configure(_ capabilities: [Control: Level], probedAt revision: Int? = nil) {
     // vx-bot/NOTE: A bus probe can finish after a drag. Keep the newer hardware position.
     let keepBrightness =
       pending[.brightness] != nil || (revision != nil && revision != brightnessRevision)
+    applyingCalibration = false
     let previous = levels
     levels = capabilities
     if keepBrightness { levels[.brightness] = previous[.brightness] }
@@ -174,9 +196,16 @@ final class Screen: ObservableObject, Identifiable {
     case .gamma, .shade:
       level = preferSoftware || hardwareMode == nil && saved.hardware == nil ? saved.software : nil
     }
-    if let level { change(.brightness, level) }
-    if let contrast = saved.contrast { change(.contrast, contrast) }
-    if includeVolume, let volume = saved.audibleVolume {
+    // vx-bot/NOTE: Never restore a black screen automatically at launch.
+    if let level, levels[.brightness]?.isAssumed != true, level > 0 || !profile.allowBlack {
+      change(.brightness, level)
+    }
+    if let contrast = saved.contrast, levels[.contrast]?.isAssumed != true {
+      change(.contrast, contrast)
+    }
+    if includeVolume, let volume = saved.audibleVolume, levels[.volume]?.isAssumed != true,
+      levels[.mute]?.isAssumed != true
+    {
       change(.volume, volume)
       if saved.muted == true { change(.mute, 1) }
     }
@@ -210,7 +239,7 @@ final class Screen: ObservableObject, Identifiable {
     let target = preferSoftware ? softwareMode : (hardwareMode ?? softwareMode)
     if target == mode && mode.software && values[.brightness] != nil { return }
     if target == .ddc, let level = levels[.brightness] {
-      if level.current > 0 || switchPoint == 0 {
+      if level.fraction > 0 || switchPoint == 0 {
         guard dim(1) else { return }
       }
       mode = .ddc
@@ -263,8 +292,10 @@ final class Screen: ObservableObject, Identifiable {
       }
       return true
     }
-    let useGamma = !gammaFailed && !identity.isVirtual && CGDisplayIsInMirrorSet(id) == 0
-    if useGamma && gamma.set(value) {
+    let useGamma =
+      !profile.forceOverlay && !gammaFailed && !identity.isVirtual
+      && CGDisplayIsInMirrorSet(id) == 0
+    if useGamma && gamma.set(value, allowBlack: profile.allowBlack) {
       clearOverlay()
       if mode.software { mode = .gamma }
     } else if !useOverlay(value) {
@@ -298,7 +329,7 @@ final class Screen: ObservableObject, Identifiable {
       ]
       overlay = window
     }
-    overlay?.alphaValue = 0.85 * (1 - value)
+    overlay?.alphaValue = (profile.allowBlack ? 1 : 0.85) * (1 - value)
     overlay?.orderFrontRegardless()
     return true
   }
@@ -375,7 +406,7 @@ final class Screen: ObservableObject, Identifiable {
         return false
       }
       guard !Task.isCancelled else { return false }
-      levels[.brightness] = Level(current: raw, maximum: level.maximum)
+      levels[.brightness] = level.replacing(current: raw)
       // vx-bot/NOTE: A newer drag may have reversed while the monitor was responding.
       if next.software < 1, (values[.brightness] ?? 1) < scale.threshold {
         return dim(next.software)
@@ -385,7 +416,9 @@ final class Screen: ObservableObject, Identifiable {
   }
 
   private func refreshSound() {
-    if let volume = levels[.volume] {
+    if let volume = levels[.volume],
+      levels[.mute] != nil || volume.minimum == 0 && ddc[.mute].enabled
+    {
       let state = MonitorSound(
         volume: volume.fraction,
         muted: levels[.mute].map { $0.current == 1 },
@@ -395,7 +428,7 @@ final class Screen: ObservableObject, Identifiable {
       values[.mute] = state.muted ? 1 : 0
     } else {
       sound = nil
-      values[.volume] = nil
+      values[.volume] = levels[.volume]?.fraction
       values[.mute] = levels[.mute].map { $0.current == 1 ? 1 : 0 }
     }
   }
@@ -440,7 +473,7 @@ final class Screen: ObservableObject, Identifiable {
     let success = await hardware.set(id, control: key, value: target)
     guard !Task.isCancelled else { return false }
     if success {
-      levels[key] = Level(current: target, maximum: level.maximum)
+      levels[key] = level.replacing(current: target)
     } else {
       problem = "Monitor did not respond. Check DDC/CI and refresh."
     }
@@ -448,7 +481,7 @@ final class Screen: ObservableObject, Identifiable {
   }
 
   func change(_ key: Control, _ input: Double) {
-    guard !suspended, values[key] != nil, input.isFinite else { return }
+    guard !suspended, !applyingCalibration, values[key] != nil, input.isFinite else { return }
     let value = max(0, min(1, input))
     problem = nil
     values[key] = value

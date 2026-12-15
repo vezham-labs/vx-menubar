@@ -107,7 +107,7 @@ private struct DisplaySettings: View {
             Text("\(index + 1). \(display.name)").tag(display.id)
           }
         }
-        DisplayPreferences(screen: current).id(current.id)
+        DisplayPreferences(screen: current, refresh: model.refresh).id(current.id)
       } else {
         ContentUnavailableView("No displays available", systemImage: "display")
       }
@@ -119,6 +119,8 @@ private struct DisplaySettings: View {
 
 private struct DisplayPreferences: View {
   @ObservedObject var screen: Screen
+  let refresh: () -> Void
+  @State private var calibrating = false
 
   var body: some View {
     Section {
@@ -130,8 +132,30 @@ private struct DisplayPreferences: View {
           "Audio output name", text: $screen.profile.audioName, prompt: Text(screen.identity.name))
       }
     }
+    if !screen.builtIn && !screen.identity.isVirtual {
+      Section("Monitor hardware") {
+        Button("Calibrate DDC/CI Controls…") { calibrating = true }
+          .disabled(screen.hasPending)
+          .sheet(isPresented: $calibrating) { MonitorCalibration(screen: screen, refresh: refresh) }
+        if Control.allCases.contains(where: { screen.reading($0)?.isAssumed == true }) {
+          Text("Write-only control values are estimates.").supporting()
+        }
+      }
+    }
     Section("Brightness") {
       LabeledContent("Control", value: screen.modeLabel)
+      Toggle("Always use an overlay for software dimming", isOn: $screen.profile.forceOverlay)
+        .disabled(screen.hasPending)
+      if screen.profile.forceOverlay {
+        Text("The overlay can appear in screenshots and screen sharing.").supporting()
+      }
+      Toggle("Allow full black at zero", isOn: $screen.profile.allowBlack).disabled(
+        screen.hasPending)
+      if screen.profile.allowBlack {
+        Text(
+          "At zero the image disappears. Raise brightness to see it again. Panel never restores full black at launch."
+        ).supporting()
+      }
       if screen.hardwareMode != nil {
         Toggle(
           "Software only",

@@ -21,21 +21,27 @@ struct GammaTable: Equatable {
       green.removeSubrange(Int(count)...)
       blue.removeSubrange(Int(count)...)
     }
-    guard
-      [red, green, blue].allSatisfy({ channel in
-        channel.allSatisfy { (0...1).contains($0) } && channel.contains { $0 > 0 }
-      })
-    else { return nil }
-    return Self(red: red, green: green, blue: blue)
+    // vx-bot/NOTE: An owned black curve must remain readable so it can be restored.
+    let table = Self(red: red, green: green, blue: blue)
+    return table.validBaseline || table.isBlack ? table : nil
   }
 
   func write(_ id: CGDirectDisplayID) -> Bool {
     CGSetDisplayTransferByTable(id, UInt32(red.count), red, green, blue) == .success
   }
 
-  func dimmed(to brightness: Double) -> Self {
-    // vx-bot/NOTE: Keep the same 15% floor as the window shade, even at the bottom of the slider.
-    let gain = CGGammaValue(0.15 + 0.85 * brightness)
+  var validBaseline: Bool {
+    [red, green, blue].allSatisfy {
+      $0.allSatisfy { (0...1).contains($0) } && $0.contains { $0 > 0 }
+    }
+  }
+
+  private var isBlack: Bool {
+    [red, green, blue].allSatisfy { $0.allSatisfy { $0 == 0 } }
+  }
+
+  func dimmed(to brightness: Double, allowBlack: Bool = false) -> Self {
+    let gain = CGGammaValue(allowBlack ? brightness : 0.15 + 0.85 * brightness)
     return Self(
       red: red.map { $0 * gain }, green: green.map { $0 * gain }, blue: blue.map { $0 * gain })
   }
@@ -86,14 +92,14 @@ public final class GammaDimming {
     self.write = write
   }
 
-  public var isAvailable: Bool { read() != nil }
+  public var isAvailable: Bool { session != nil || read()?.validBaseline == true }
 
   public var isApplied: Bool {
     guard let session else { return false }
     return read() == session.applied
   }
 
-  public func set(_ brightness: Double) -> Bool {
+  public func set(_ brightness: Double, allowBlack: Bool = false) -> Bool {
     guard brightness.isFinite, (0...1).contains(brightness) else { return false }
     if brightness == 1 { return restore() }
     guard let current = read() else { return false }
@@ -103,7 +109,8 @@ public final class GammaDimming {
       return false
     }
     let original = session?.original ?? current
-    let target = original.dimmed(to: brightness)
+    guard original.validBaseline else { return false }
+    let target = original.dimmed(to: brightness, allowBlack: allowBlack)
     guard write(target) else { return false }
     let actual = read()
     // vx-bot/NOTE: Even an imprecise write may have darkened the screen. Keep its
