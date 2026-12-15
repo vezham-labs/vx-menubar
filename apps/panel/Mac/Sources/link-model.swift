@@ -19,6 +19,7 @@ final class LinkModel: ObservableObject {
   @Published var remote: [Control: Double] = [:]
   var levels: () -> Message? = { nil }
   var adjust: (Control, Double) -> Void = { _, _ in }
+  var mirror: () -> Void = {}
   var media: (Int, Bool, Bool) -> Bool = { _, _, _ in false }
   private let channel = Channel()
   private let tap = EventTap()
@@ -218,6 +219,14 @@ final class LinkModel: ObservableObject {
       guard [0, 1, 2, 3, 7].contains(key) else { return false }
       if active {
         if pressed { channel.send(.media(key)) }
+        return true
+      }
+      if mediaKeys, key == 3,
+        ns.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
+      {
+        if pressed && ns.data1 & 1 == 0 {
+          Task { @MainActor [weak self] in self?.mirror() }
+        }
         return true
       }
       return mediaKeys && media(key, pressed, false)

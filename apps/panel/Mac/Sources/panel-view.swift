@@ -58,6 +58,10 @@ struct PanelView: View {
       Divider()
       Button("Display Settings…") { openSettings("Displays") }
       Button("Sound Settings…") { openSettings("Sound") }
+      Button(
+        Mirroring.isMirrored ? "Stop Mirroring" : "Mirror Displays", action: model.toggleMirroring
+      )
+      .disabled(!Mirroring.canToggle)
       Button("Refresh Devices", action: model.refresh).keyboardShortcut("r")
       Divider()
       Button("Quit Panel") { NSApp.terminate(nil) }.keyboardShortcut("q")

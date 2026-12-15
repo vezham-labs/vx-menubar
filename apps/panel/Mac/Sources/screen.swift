@@ -55,7 +55,13 @@ final class Screen: ObservableObject, Identifiable {
   private let gamma: GammaDimming
   private var gammaFailed = false
   private var suspended = false
-  @Published private var overlay: NSWindow?
+  @Published private(set) var usingOverlay = false
+  private var mirrored: Bool
+  private var groupID: CGDirectDisplayID
+  private static func isMirrored(_ id: CGDirectDisplayID) -> Bool {
+    CGDisplayIsInMirrorSet(id) != 0 || CGDisplayIsInHWMirrorSet(id) != 0
+      || Mirroring.group(for: id) != id
+  }
   var smoothBrightness = true
   private var sound: MonitorSound?
   @Published private(set) var ddc: DDCSettings
@@ -68,7 +74,6 @@ final class Screen: ObservableObject, Identifiable {
   private(set) var brightnessRevision = 0
   var switchPoint: Int { scale.percent }
   var isCombined: Bool { mode == .ddc && !builtIn && switchPoint > 0 }
-  var usingOverlay: Bool { overlay != nil }
   var modeLabel: String {
     guard isCombined else { return mode.rawValue }
     if softwareLevel < 1 { return usingOverlay ? "DDC/CI + Overlay" : "DDC/CI + Gamma" }
@@ -84,7 +89,15 @@ final class Screen: ObservableObject, Identifiable {
       {
         gammaFailed = false
         if mode.software { mode = softwareMode }
-        if !suspended && softwareLevel < 1 { dim(softwareLevel) }
+        if !suspended && softwareLevel < 1 {
+          // vx-bot/NOTE: Changing the floor should never black out a visible display.
+          let gain = oldValue.allowBlack ? softwareLevel : 0.15 + 0.85 * softwareLevel
+          let next = profile.allowBlack ? gain : max(0, (gain - 0.15) / 0.85)
+          if dim(next) {
+            values[.brightness] = appliedBrightness
+            rememberBrightness()
+          }
+        }
       }
     }
   }
@@ -101,7 +114,7 @@ final class Screen: ObservableObject, Identifiable {
   }
 
   private var softwareMode: Mode {
-    guard !profile.forceOverlay, !gammaFailed, !identity.isVirtual, CGDisplayIsInMirrorSet(id) == 0,
+    guard !profile.forceOverlay, !gammaFailed, !identity.isVirtual, !mirrored,
       gamma.isAvailable
     else { return .shade }
     return .gamma
@@ -109,11 +122,16 @@ final class Screen: ObservableObject, Identifiable {
 
   private var appleLevel: Double?
 
-  init?(screen: NSScreen, hardware: ExternalDisplays, defaults: UserDefaults = .standard) {
-    guard let id = screen.cgDirectDisplayID else { return nil }
+  init?(
+    screen: NSScreen, hardware: ExternalDisplays, defaults: UserDefaults = .standard,
+    displayID: CGDirectDisplayID? = nil, productName: String? = nil
+  ) {
+    guard let id = displayID ?? screen.cgDirectDisplayID else { return nil }
+    mirrored = Self.isMirrored(id)
+    groupID = Mirroring.group(for: id)
     self.id = id
     gamma = GammaDimming(display: id)
-    identity = ApplePanel.identity(id, name: screen.localizedName)
+    identity = ApplePanel.identity(id, name: productName ?? screen.localizedName)
     builtIn = CGDisplayIsBuiltin(id) != 0
     preference = BrightnessPreference(
       identity: identity, vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id),
@@ -142,11 +160,21 @@ final class Screen: ObservableObject, Identifiable {
   func attach(_ updated: NSScreen, resolution: String) {
     if self.resolution != resolution { self.resolution = resolution }
     screen = updated
-    overlay?.setFrame(updated.frame, display: true)
+    let nextGroup = Mirroring.group(for: id)
+    let nextMirror = Self.isMirrored(id)
+    if nextMirror != mirrored || nextGroup != groupID {
+      mirrored = nextMirror
+      groupID = nextGroup
+      gammaFailed = false
+      if !suspended && softwareLevel < 1 { dim(softwareLevel) }
+      if mode.software { mode = softwareMode }
+    } else if usingOverlay {
+      updateShade(softwareLevel)
+    }
   }
 
   func updateNative() {
-    if !suspended, softwareLevel < 1, overlay == nil, !gamma.isApplied {
+    if !suspended, softwareLevel < 1, !usingOverlay, !gamma.isApplied {
       useOverlay(softwareLevel)
     }
     if pending[.brightness] == nil, mode == .apple, let value = ApplePanel.brightness(id) {
@@ -203,11 +231,10 @@ final class Screen: ObservableObject, Identifiable {
     if let contrast = saved.contrast, levels[.contrast]?.isAssumed != true {
       change(.contrast, contrast)
     }
-    if includeVolume, let volume = saved.audibleVolume, levels[.volume]?.isAssumed != true,
-      levels[.mute]?.isAssumed != true
-    {
-      change(.volume, volume)
-      if saved.muted == true { change(.mute, 1) }
+    if includeVolume, levels[.volume]?.isAssumed != true, levels[.mute]?.isAssumed != true {
+      let actions = saved.audioRestore(
+        hasVolume: values[.volume] != nil, hasMute: values[.mute] != nil)
+      for (control, amount) in actions { change(control, amount) }
     }
   }
 
@@ -258,6 +285,7 @@ final class Screen: ObservableObject, Identifiable {
 
   func suspendDimming() {
     suspended = true
+    if pending[.brightness] != nil { values[.brightness] = appliedBrightness }
     for task in pending.values { task.cancel() }
     pending.removeAll()
     _ = restoreSoftware()
@@ -294,7 +322,7 @@ final class Screen: ObservableObject, Identifiable {
     }
     let useGamma =
       !profile.forceOverlay && !gammaFailed && !identity.isVirtual
-      && CGDisplayIsInMirrorSet(id) == 0
+      && !mirrored
     if useGamma && gamma.set(value, allowBlack: profile.allowBlack) {
       clearOverlay()
       if mode.software { mode = .gamma }
@@ -314,30 +342,21 @@ final class Screen: ObservableObject, Identifiable {
     }
     gammaFailed = true
     if mode.software { mode = .shade }
-    if overlay == nil {
-      let window = NSWindow(
-        contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
-      window.backgroundColor = .black
-      window.ignoresMouseEvents = true
-      window.isOpaque = false
-      window.hasShadow = false
-      window.isReleasedWhenClosed = false
-      window.hidesOnDeactivate = false
-      window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue - 1)
-      window.collectionBehavior = [
-        .canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle,
-      ]
-      overlay = window
-    }
-    overlay?.alphaValue = (profile.allowBlack ? 1 : 0.85) * (1 - value)
-    overlay?.orderFrontRegardless()
+    usingOverlay = true
+    updateShade(value)
     return true
   }
 
+  private func updateShade(_ value: Double) {
+    ShadeCoordinator.shared.update(
+      owner: id, group: groupID, host: screen,
+      opacity: (profile.allowBlack ? 1 : 0.85) * (1 - value))
+  }
+
   private func clearOverlay() {
-    guard let overlay else { return }
-    overlay.orderOut(nil)
-    self.overlay = nil
+    guard usingOverlay else { return }
+    ShadeCoordinator.shared.remove(owner: id)
+    usingOverlay = false
   }
 
   func stop() {
@@ -497,7 +516,16 @@ final class Screen: ObservableObject, Identifiable {
         let success = await writeControl(key, value)
         guard !Task.isCancelled else { return }
         pending[key] = nil
-        if success && key == .contrast { saved.contrast = value }
+        if success {
+          switch key {
+          case .contrast: saved.contrast = value
+          case .volume:
+            saved.audibleVolume = value
+            if levels[.mute] == nil { saved.muted = nil }
+          case .mute: saved.muted = value > 0
+          case .brightness: break
+          }
+        }
         if !success, let level = levels[key] {
           values[key] = key == .mute ? (level.current == 1 ? 1 : 0) : level.fraction
         }

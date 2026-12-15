@@ -9,7 +9,7 @@ import Testing
   @Test func displayIDsMatchAppKit() {
     _ = NSApplication.shared
     let model = PanelModel()
-    let ids = NSScreen.screens.compactMap(\.cgDirectDisplayID)
+    let ids = Mirroring.displays().map(\.displayID)
     #expect(model.screens.map(\.id) == ids)
   }
 

@@ -37,3 +37,14 @@ import Testing
   config.write(options)
   #expect(config.read(or: PanelOptions()) == options)
 }
+
+@Test func mutedMonitorNeverRestoresAudibleVolumeWithoutMute() {
+  var saved = SavedLevels()
+  saved.muted = true
+  saved.audibleVolume = 0.9
+  #expect(saved.audioRestore(hasVolume: true, hasMute: false).isEmpty)
+  #expect(saved.audioRestore(hasVolume: false, hasMute: true).map(\.0) == [.mute])
+  #expect(saved.audioRestore(hasVolume: true, hasMute: true).map(\.1) == [0.9, 1.0])
+  saved.muted = nil
+  #expect(saved.audioRestore(hasVolume: true, hasMute: false).map(\.0) == [.volume])
+}

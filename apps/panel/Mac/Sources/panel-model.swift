@@ -36,6 +36,7 @@ final class PanelModel: ObservableObject {
     options = preferences.read(or: PanelOptions())
     shouldRestore = launch && options.startup == .restore
     shortcuts.perform = { [weak self] action in self?.handleShortcut(action) }
+    link.mirror = { [weak self] in self?.toggleMirroring() }
     link.media = { [weak self] in self?.handleMedia($0, pressed: $1, remote: $2) ?? false }
     link.levels = { [weak self] in
       guard let self, let display = screens.first(where: { $0.id == CGMainDisplayID() }) else {
@@ -105,12 +106,16 @@ final class PanelModel: ObservableObject {
     error = nil
     refreshTask?.cancel()
     let old = screens
-    let next = NSScreen.screens.compactMap { source -> Screen? in
-      guard let candidate = Screen(screen: source, hardware: bus, defaults: defaults) else {
+    let next = Mirroring.displays().compactMap { source -> Screen? in
+      guard
+        let candidate = Screen(
+          screen: source.host, hardware: bus, defaults: defaults,
+          displayID: source.displayID, productName: source.name)
+      else {
         return nil
       }
       if let current = old.first(where: { $0.identity == candidate.identity }) {
-        current.attach(source, resolution: candidate.resolution)
+        current.attach(source.host, resolution: candidate.resolution)
         current.updateNative()
         return current
       }
@@ -138,6 +143,15 @@ final class PanelModel: ObservableObject {
         for screen in screens { screen.restoreLevels(includeVolume: options.restoreVolume) }
       }
       probing = false
+    }
+  }
+
+  func toggleMirroring() {
+    do {
+      try Mirroring.toggle()
+      refresh()
+    } catch {
+      self.error = error.localizedDescription
     }
   }
 

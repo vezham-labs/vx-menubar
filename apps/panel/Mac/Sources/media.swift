@@ -60,7 +60,8 @@ extension PanelModel {
       }
       let candidates = screens.map {
         KeyTarget.Candidate(
-          id: $0.id, group: $0.id, builtIn: $0.builtIn, enabled: $0.profile.keyboard)
+          id: $0.id, group: Mirroring.group(for: $0.id), builtIn: $0.builtIn,
+          enabled: $0.profile.keyboard)
       }
       let selected = target.select(candidates, current: current)
       targets = screens.filter { selected.contains($0.id) }
@@ -75,7 +76,9 @@ extension PanelModel {
       guard let value = screen.values[control] else { continue }
       let next = control == .mute ? (value > 0 ? 0.0 : 1.0) : min(1, max(0, value + step))
       screen.change(control, next)
-      if let applied = screen.values[control] { hud.show(control, applied, screen.id) }
+      if let applied = screen.values[control] {
+        hud.show(control, applied, Mirroring.group(for: screen.id))
+      }
     }
     return true
   }

@@ -32,6 +32,15 @@ struct SavedLevels: Codable, Equatable {
   var audibleVolume: Double?
   var muted: Bool?
 
+  func audioRestore(hasVolume: Bool, hasMute: Bool) -> [(Control, Double)] {
+    // vx-bot/NOTE: Leave volume untouched if the display cannot honor a saved mute.
+    if muted == true && !hasMute { return [] }
+    var result = [(Control, Double)]()
+    if hasVolume, let audibleVolume { result.append((.volume, audibleVolume)) }
+    if hasMute, let muted { result.append((.mute, muted ? 1 : 0)) }
+    return result
+  }
+
   func position(for scale: BrightnessScale) -> Double? {
     guard let hardware, let software else { return nil }
     return scale.position(hardware: hardware, software: software)
