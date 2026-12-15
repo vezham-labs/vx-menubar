@@ -83,6 +83,7 @@ struct ControlSlider: View {
 
 extension EnvironmentValues {
   @Entry var levelModuleHovered = false
+  @Entry var sliderOptions = SliderOptions()
 
   var panelMaterial: PanelMaterial {
     PanelMaterial(
@@ -95,6 +96,7 @@ struct LevelSlider: View {
   let amount: Double
   let change: @MainActor (Double) -> Void
 
+  @Environment(\.sliderOptions) private var options
   @Environment(\.levelModuleHovered) private var moduleHovered
   @Environment(\.layoutDirection) private var direction
   @State private var interaction = SliderInteraction()
@@ -112,39 +114,61 @@ struct LevelSlider: View {
   var body: some View {
     let thumb = interaction.thumb(
       accessibilityFocused: accessibilityFocused, moduleHovered: moduleHovered)
-    Slider(value: Binding(get: { amount }, set: change), in: 0...1) {
-      Text(name)
-    } onEditingChanged: { editing in
-      interaction.editingChanged(editing, keyboard: keyboardEvent)
+    HStack(spacing: 6) {
+      Slider(
+        value: Binding(get: { amount }, set: { change(keyboardEvent ? $0 : options.drag($0)) }),
+        in: 0...1
+      ) {
+        Text(name)
+      } ticks: {
+        if options.ticks {
+          SliderTick(0.25)
+          SliderTick(0.50)
+          SliderTick(0.75)
+        }
+      } onEditingChanged: { editing in
+        interaction.editingChanged(editing, keyboard: keyboardEvent)
+      }
+      .labelsHidden()
+      .controlSize(.small)
+      .sliderThumbVisibility(thumb)
+      .tint(Color(nsColor: .textColor))
+      .focusable(interactions: .edit)
+      .focused($focused)
+      .accessibilityFocused($accessibilityFocused)
+      .focusEffectDisabled(!interaction.keyboardFocused && !accessibilityFocused)
+      .onChange(of: focused) { _, focused in
+        interaction.keyboardFocused = focused && (keyboardEvent || !interaction.hovering)
+      }
+      .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+        guard press.modifiers.intersection([.command, .control]).isEmpty else { return .ignored }
+        interaction.keyboardFocused = true
+        let forward: KeyEquivalent = direction == .leftToRight ? .rightArrow : .leftArrow
+        let increase = press.key == .upArrow || press.key == forward
+        let step = press.modifiers.contains([.option, .shift]) ? 1.0 / 64 : 1.0 / 16
+        let next = min(1, max(0, amount + (increase ? step : -step)))
+        if amount != next { change(next) }
+        return .handled
+      }
+      .frame(height: 26)
+      .contentShape(Rectangle())
+      .onHover { interaction.hovering = $0 }
+      .transaction(value: thumb) { transaction in
+        if reduceMotion { transaction.disablesAnimations = true }
+      }
+      .help("\(name) \(amount.formatted(.percent.precision(.fractionLength(0))))")
+      .overlay {
+        if options.wheel {
+          SliderWheel { delta in change(min(1, max(0, amount + delta))) }
+            .accessibilityHidden(true)
+        }
+      }
+      if options.percentage {
+        Text(amount, format: .percent.precision(.fractionLength(0)))
+          .font(.caption.monospacedDigit()).frame(width: 36, alignment: .trailing)
+          .accessibilityHidden(true)
+      }
     }
-    .labelsHidden()
-    .controlSize(.small)
-    .sliderThumbVisibility(thumb)
-    .tint(Color(nsColor: .textColor))
-    .focusable(interactions: .edit)
-    .focused($focused)
-    .accessibilityFocused($accessibilityFocused)
-    .focusEffectDisabled(!interaction.keyboardFocused && !accessibilityFocused)
-    .onChange(of: focused) { _, focused in
-      interaction.keyboardFocused = focused && (keyboardEvent || !interaction.hovering)
-    }
-    .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
-      guard press.modifiers.intersection([.command, .control]).isEmpty else { return .ignored }
-      interaction.keyboardFocused = true
-      let forward: KeyEquivalent = direction == .leftToRight ? .rightArrow : .leftArrow
-      let increase = press.key == .upArrow || press.key == forward
-      let step = press.modifiers.contains([.option, .shift]) ? 1.0 / 64 : 1.0 / 16
-      let next = min(1, max(0, amount + (increase ? step : -step)))
-      if amount != next { change(next) }
-      return .handled
-    }
-    .frame(height: 26)
-    .contentShape(Rectangle())
-    .onHover { interaction.hovering = $0 }
-    .transaction(value: thumb) { transaction in
-      if reduceMotion { transaction.disablesAnimations = true }
-    }
-    .help("\(name) \(amount.formatted(.percent.precision(.fractionLength(0))))")
   }
 }
 

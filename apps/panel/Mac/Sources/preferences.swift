@@ -7,12 +7,41 @@ enum StartupAction: String, CaseIterable, Codable {
   case wait = "Wait until Panel opens"
 }
 
+enum DisplayListFilter: String, CaseIterable, Codable {
+  case all = "All displays"
+  case external = "External displays"
+  case current = "Display under pointer"
+}
+
+enum IndicatorStyle: String, CaseIterable, Codable {
+  case panel = "Panel"
+  case system = "macOS (Experimental)"
+  case hidden = "Off"
+}
+
+struct SliderOptions: Codable, Equatable {
+  var percentage = false
+  var ticks = false
+  var snap = false
+  var wheel = false
+
+  func drag(_ value: Double) -> Double {
+    let nearest = (value * 4).rounded() / 4
+    return snap && abs(nearest - value) <= 0.03 ? nearest : value
+  }
+}
+
 struct PanelOptions: Codable, Equatable {
   var startup = StartupAction.read
   var smoothBrightness = true
   var restoreVolume = false
   var brightnessTarget = KeyTarget.pointer
   var volumeTarget = KeyTarget.activeOutput
+  var sliders = SliderOptions()
+  var displayFilter = DisplayListFilter.all
+  var showSystemAudio = true
+  var indicator = IndicatorStyle.panel
+  var separateScale = false
 }
 
 struct DisplayProfile: Codable, Equatable {
@@ -22,6 +51,8 @@ struct DisplayProfile: Codable, Equatable {
   var keyboard = true
   var forceOverlay = false
   var allowBlack = false
+  var hidden = Set<Control>()
+  var hideIndicator = false
 }
 
 struct SavedLevels: Codable, Equatable {

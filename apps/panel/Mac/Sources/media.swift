@@ -76,8 +76,11 @@ extension PanelModel {
       guard let value = screen.values[control] else { continue }
       let next = control == .mute ? (value > 0 ? 0.0 : 1.0) : min(1, max(0, value + step))
       screen.change(control, next)
-      if let applied = screen.values[control] {
-        hud.show(control, applied, Mirroring.group(for: screen.id))
+      if !screen.profile.hideIndicator, let applied = screen.values[control] {
+        hud.show(
+          control, applied, Mirroring.group(for: screen.id), style: options.indicator,
+          scale: control == .brightness && options.separateScale && screen.isCombined
+            ? screen.scale : nil)
       }
     }
     return true
@@ -99,11 +102,29 @@ extension PanelModel {
 
 @MainActor
 final class LevelHUD {
-  private var panel: NSPanel?
-  private var dismiss: Task<Void, Never>?
-  func show(_ key: Control, _ value: Double, _ id: CGDirectDisplayID) {
+  private let system = SystemIndicator()
+  private var panels: [CGDirectDisplayID: NSPanel] = [:]
+  private var dismiss: [CGDirectDisplayID: Task<Void, Never>] = [:]
+
+  func show(
+    _ key: Control, _ value: Double, _ id: CGDirectDisplayID, style: IndicatorStyle,
+    scale: BrightnessScale?
+  ) {
+    let reading = IndicatorReading(value: value, scale: scale)
+    switch style {
+    case .hidden: break
+    case .panel: present(key, reading, id)
+    case .system:
+      system.show(key, value: reading.amount, display: id) { [weak self] in
+        self?.present(key, reading, id)
+      }
+    }
+  }
+
+  private func present(_ key: Control, _ reading: IndicatorReading, _ id: CGDirectDisplayID) {
+    let value = reading.amount
     guard let screen = NSScreen.screens.first(where: { $0.cgDirectDisplayID == id }) else { return }
-    dismiss?.cancel()
+    dismiss[id]?.cancel()
     let icon =
       switch key {
       case .brightness: "sun.max.fill"
@@ -114,10 +135,11 @@ final class LevelHUD {
     let frame = NSRect(
       x: screen.frame.midX - 125, y: screen.visibleFrame.minY + 56, width: 250, height: 46)
     let window =
-      panel
+      panels[id]
       ?? NSPanel(
         contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
         defer: false)
+    window.isReleasedWhenClosed = false
     window.backgroundColor = .clear
     window.isOpaque = false
     window.level = .popUpMenu
@@ -126,6 +148,7 @@ final class LevelHUD {
     window.contentView = NSHostingView(
       rootView: HStack(spacing: 10) {
         Image(systemName: icon)
+        if let phase = reading.phase { Text(phase).font(.caption) }
         if key == .mute {
           Text(value == 1 ? "Muted" : "Unmuted")
         } else {
@@ -135,11 +158,12 @@ final class LevelHUD {
       }.padding(.horizontal, 16).frame(width: 250, height: 46).glassEffect(.regular, in: .capsule))
     window.setFrame(frame, display: true)
     window.orderFrontRegardless()
-    panel = window
-    dismiss = Task { [weak self] in
+    panels[id] = window
+    dismiss[id] = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(1000))
       guard !Task.isCancelled else { return }
-      self?.panel?.orderOut(nil)
+      self?.panels.removeValue(forKey: id)?.close()
+      self?.dismiss[id] = nil
     }
   }
 }

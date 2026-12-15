@@ -16,7 +16,11 @@ struct PanelView: View {
           LinkView(link: model.link)
         } else {
           QuickControls(link: model.link, showLink: $model.showLink)
-          if model.audio.volume != nil || model.audio.muted != nil { AudioCard(model: model) }
+          if model.options.showSystemAudio
+            && (model.audio.volume != nil || model.audio.muted != nil)
+          {
+            AudioCard(model: model)
+          }
           displayList
           if let error = model.error { Text(error).font(.callout).panelCard() }
         }
@@ -42,6 +46,7 @@ struct PanelView: View {
       }
       .frame(width: 292).padding(Self.inset)
     }
+    .environment(\.sliderOptions, model.options.sliders)
     .background { PanelBackdrop(footerSize: footerSize) }
     .task {
       model.refresh()
@@ -87,10 +92,22 @@ struct PanelView: View {
     }
   }
 
+  private var listedScreens: [Screen] {
+    switch model.options.displayFilter {
+    case .all: return model.screens
+    case .external: return model.screens.filter { !$0.builtIn }
+    case .current:
+      let id =
+        NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.cgDirectDisplayID
+        ?? CGMainDisplayID()
+      return model.screens.filter { Mirroring.group(for: $0.id) == Mirroring.group(for: id) }
+    }
+  }
+
   private var screenCards: some View {
     VStack(spacing: 12) {
-      ForEach(model.screens) { display in
-        DisplayCard(screen: display, single: model.screens.count == 1)
+      ForEach(listedScreens) { display in
+        DisplayCard(screen: display, single: listedScreens.count == 1)
       }
     }
   }
@@ -201,53 +218,69 @@ private struct DisplayCard: View {
   @ObservedObject var screen: Screen
   let single: Bool
   private var title: String { single && screen.profile.name.isEmpty ? "Display" : screen.name }
+  private var visible: [Control] {
+    Control.allCases.filter {
+      !screen.profile.hidden.contains($0) && ($0 == .brightness || screen.values[$0] != nil)
+    }
+  }
 
   var body: some View {
-    LevelModule(
-      title: title,
-      details: "\(screen.name) • \(screen.resolution)",
-      optionsDisabled: screen.hasPending,
-      singleLevel: screen.values[.contrast] == nil && screen.values[.volume] == nil
-    ) {
-      options
-    } content: {
-      HStack(spacing: 10) {
-        if let value = screen.values[.brightness] {
-          ControlSlider(key: .brightness, value: value) { screen.change(.brightness, $0) }
-        } else {
-          Text("Checking brightness…").font(.caption).foregroundStyle(.secondary)
-          Spacer()
+    if !visible.isEmpty {
+      LevelModule(
+        title: title,
+        details: "\(screen.name) • \(screen.resolution)",
+        optionsDisabled: screen.hasPending,
+        singleLevel: visible.count == 1 && !screen.mode.software
+      ) {
+        options
+      } content: {
+        HStack(spacing: 10) {
+          if !visible.contains(.brightness) {
+            if let key = visible.first, key != .mute, let value = screen.values[key] {
+              ControlSlider(key: key, value: value) { screen.change(key, $0) }
+            } else {
+              Spacer()
+            }
+          } else if let value = screen.values[.brightness] {
+            ControlSlider(key: .brightness, value: value) { screen.change(.brightness, $0) }
+          } else {
+            Text("Checking brightness…").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+          }
+          Menu {
+            options
+          } label: {
+            Disc(icon: screen.builtIn ? "laptopcomputer" : "display", active: !screen.mode.software)
+          }
+          .moduleMenu().disabled(screen.hasPending)
+          .accessibilityLabel("Display options for \(screen.name)")
+          .help("\(screen.name) • \(screen.modeLabel)")
         }
-        Menu {
-          options
-        } label: {
-          Disc(icon: screen.builtIn ? "laptopcomputer" : "display", active: !screen.mode.software)
+        if visible.contains(.brightness) && (screen.mode.software || screen.usingOverlay) {
+          Text(
+            screen.mode == .gamma
+              ? (screen.preferSoftware || screen.identity.isVirtual || screen.builtIn
+                || !screen.ddc[.brightness].enabled
+                ? "Gamma dimming leaves the backlight unchanged."
+                : "DDC/CI unavailable. Using gamma dimming.")
+              : "Using an overlay. Screenshots and screen sharing may appear darker."
+          )
+          .supporting().padding(.vertical, 6)
         }
-        .moduleMenu().disabled(screen.hasPending)
-        .accessibilityLabel("Display options for \(screen.name)")
-        .help("\(screen.name) • \(screen.modeLabel)")
-      }
-      if screen.mode.software {
-        Text(
-          screen.mode == .gamma
-            ? "Gamma dimming leaves the backlight unchanged."
-            : "Using an overlay. Screenshots and screen sharing may appear darker."
-        )
-        .supporting().padding(.vertical, 6)
-      }
-      ForEach([Control.contrast, .volume], id: \.self) { key in
-        if let value = screen.values[key] {
-          ControlSlider(key: key, value: value) { screen.change(key, $0) }
+        ForEach(visible.dropFirst().filter { $0 != .mute }, id: \.self) { key in
+          if let value = screen.values[key] {
+            ControlSlider(key: key, value: value) { screen.change(key, $0) }
+          }
         }
+        if visible.contains(.mute), let muted = screen.values[.mute] {
+          Toggle(
+            "Mute monitor",
+            isOn: Binding(get: { muted == 1 }, set: { screen.change(.mute, $0 ? 1 : 0) })
+          )
+          .toggleStyle(.switch).controlSize(.small).padding(.vertical, 5)
+        }
+        if let message = screen.problem { Text(message).font(.caption).foregroundStyle(.orange) }
       }
-      if let muted = screen.values[.mute] {
-        Toggle(
-          "Mute monitor",
-          isOn: Binding(get: { muted == 1 }, set: { screen.change(.mute, $0 ? 1 : 0) })
-        )
-        .toggleStyle(.switch).controlSize(.small).padding(.vertical, 5)
-      }
-      if let message = screen.problem { Text(message).font(.caption).foregroundStyle(.orange) }
     }
   }
 

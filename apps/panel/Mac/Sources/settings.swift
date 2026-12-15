@@ -13,6 +13,8 @@ struct PanelSettings: View {
         .tabItem { Label("Displays", systemImage: "display.2") }
       KeyboardSettings(shortcuts: model.shortcuts)
         .tabItem { Label("Keyboard", systemImage: "keyboard") }
+      MenuSettings(model: model)
+        .tabItem { Label("Menu", systemImage: "slider.horizontal.3") }
     }
     .frame(width: 600, height: 510)
   }
@@ -126,10 +128,27 @@ private struct DisplayPreferences: View {
     Section {
       LabeledContent(screen.identity.name, value: screen.resolution)
       Toggle("Respond to local keyboard controls", isOn: $screen.profile.keyboard)
+      Toggle("Hide level indicator on this display", isOn: $screen.profile.hideIndicator)
       TextField("Display name", text: $screen.profile.name, prompt: Text(screen.identity.name))
       if !screen.builtIn {
         TextField(
           "Audio output name", text: $screen.profile.audioName, prompt: Text(screen.identity.name))
+      }
+    }
+    Section("Show in Panel") {
+      ForEach(Control.allCases.filter { $0 == .brightness || screen.values[$0] != nil }, id: \.self)
+      { key in
+        Toggle(
+          key.title,
+          isOn: Binding(
+            get: { !screen.profile.hidden.contains(key) },
+            set: { visible in
+              if visible {
+                screen.profile.hidden.remove(key)
+              } else {
+                screen.profile.hidden.insert(key)
+              }
+            }))
       }
     }
     if !screen.builtIn && !screen.identity.isVirtual {
