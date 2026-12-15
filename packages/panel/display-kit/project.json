@@ -1,0 +1,55 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "display-kit",
+  "projectType": "library",
+  "sourceRoot": "packages/panel/display-kit/Sources",
+  "tags": ["type:lib", "platform:macos"],
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "packages/panel/display-kit",
+        "command": "bash ../../../vx/bin/swift/task.sh build",
+        "forwardAllArgs": false
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "packages/panel/display-kit",
+        "command": "bash ../../../vx/bin/swift/task.sh test",
+        "forwardAllArgs": false,
+        "args": ""
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "packages/panel/display-kit",
+        "command": "bash ../../../vx/bin/swift/task.sh lint",
+        "forwardAllArgs": false
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "packages/panel/display-kit",
+        "command": "bash ../../../vx/bin/swift/task.sh typecheck",
+        "forwardAllArgs": false
+      }
+    },
+    "format": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "packages/panel/display-kit",
+        "command": "bash ../../../vx/bin/swift/task.sh format",
+        "forwardAllArgs": false
+      }
+    }
+  }
+}

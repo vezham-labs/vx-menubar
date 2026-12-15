@@ -1,0 +1,141 @@
+import AppKit
+import Combine
+import SwiftUI
+
+@main
+struct PanelApp: App {
+  @NSApplicationDelegateAdaptor(StatusController.self) private var controller
+
+  var body: some Scene {
+    Settings { EmptyView() }
+  }
+}
+
+@MainActor
+final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate {
+  private let model = PanelModel()
+  private var item: NSStatusItem?
+  private var state: AnyCancellable?
+  private var window: ControlWindow?
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    self.item = item
+    guard let button = item.button else { return }
+    button.target = self
+    button.action = #selector(togglePanel)
+    button.sendAction(on: [.leftMouseDown])
+    state = model.link.$state.sink { [weak button] state in
+      let name = state == .idle ? "slider.vertical.3" : "link.circle.fill"
+      button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "Panel")
+      button?.toolTip = state == .idle ? "Vezham Panel" : "Panel • Link enabled"
+    }
+  }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    for screen in model.screens { screen.stop() }
+  }
+
+  @objc private func togglePanel() {
+    if let window {
+      window.close()
+      return
+    }
+    guard let anchor = item?.button?.window, let screen = anchor.screen else { return }
+    let panel = ControlWindow(model: model, anchor: anchor.frame, screen: screen)
+    window = panel
+    panel.delegate = self
+    item?.button?.highlight(true)
+    panel.present()
+  }
+
+  func windowDidResignKey(_ notification: Notification) {
+    if let anchor = item?.button?.window, anchor.frame.contains(NSEvent.mouseLocation) { return }
+    window?.close()
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    window?.delegate = nil
+    window = nil
+    item?.button?.highlight(false)
+  }
+}
+
+final class ControlWindow: NSPanel {
+  let menuBackground = MenuBackground(frame: .zero)
+  private let controls = NSView()
+  private var footerSize = CGSize.zero
+  private(set) var panelFrame = CGRect.zero
+
+  override var canBecomeKey: Bool { true }
+  override func cancelOperation(_ sender: Any?) { close() }
+
+  init(model: PanelModel, anchor: NSRect, screen: NSScreen) {
+    super.init(
+      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    isReleasedWhenClosed = false
+    backgroundColor = .clear
+    isOpaque = false
+    hasShadow = false
+    level = .popUpMenu
+    collectionBehavior = [.transient, .fullScreenAuxiliary, .moveToActiveSpace]
+    let bounds = screen.frame
+    let content = PanelView(model: model) { [weak self] size in
+      guard let self, footerSize != size else { return }
+      footerSize = size
+      menuBackground.layout(around: controls.frame, footer: size)
+    }
+    .fixedSize()
+    .onGeometryChange(for: CGSize.self) {
+      $0.size
+    } action: { [weak self] size in
+      self?.position(size, anchor: anchor, bounds: bounds)
+    }
+    let host = NSHostingView(rootView: content)
+    let size = host.fittingSize
+    host.sizingOptions = []
+    let surface = NSView()
+    surface.wantsLayer = true
+    surface.addSubview(menuBackground)
+    surface.addSubview(controls)
+    contentView = surface
+    host.autoresizingMask = [.width, .height]
+    controls.addSubview(host)
+    position(size, anchor: anchor, bounds: bounds)
+    host.frame = controls.bounds
+    controls.addTrackingArea(
+      NSTrackingArea(
+        rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
+        owner: self, userInfo: nil))
+  }
+
+  func present() {
+    makeKeyAndOrderFront(nil)
+    // vx-bot/NOTE: Keep sliders out of keyboard focus until the user navigates to them.
+    makeFirstResponder(nil)
+  }
+
+  // vx-bot/NOTE: The margin is visual only. AppKit keeps tracking the controls
+  // while the transparent part of the window passes mouse events through.
+  override func mouseEntered(with event: NSEvent) { ignoresMouseEvents = false }
+  override func mouseExited(with event: NSEvent) { ignoresMouseEvents = true }
+
+  private func position(_ size: CGSize, anchor: NSRect, bounds: NSRect) {
+    let size = CGSize(width: ceil(size.width), height: ceil(size.height))
+    let x = max(bounds.minX, min(anchor.midX - size.width / 2, bounds.maxX - size.width))
+    let y = max(bounds.minY, anchor.minY - size.height)
+    let next = NSRect(origin: NSPoint(x: x.rounded(), y: y.rounded()), size: size)
+    guard panelFrame != next else { return }
+    panelFrame = next
+    let available = CGRect(
+      x: bounds.minX, y: bounds.minY, width: bounds.width, height: next.maxY - bounds.minY)
+    let margin = MenuBackground.margin - PanelView.inset
+    let area = next.insetBy(dx: -margin, dy: -margin).intersection(available)
+    setFrame(area, display: false)
+    controls.frame = next.offsetBy(dx: -area.minX, dy: -area.minY)
+    menuBackground.frame = CGRect(origin: .zero, size: area.size)
+    menuBackground.layout(around: controls.frame, footer: footerSize)
+    ignoresMouseEvents = !next.contains(NSEvent.mouseLocation)
+  }
+}

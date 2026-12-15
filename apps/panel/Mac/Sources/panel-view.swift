@@ -1,0 +1,379 @@
+import DisplayKit
+import SwiftUI
+
+struct PanelView: View {
+  static let inset: CGFloat = 12
+  static let spacing: CGFloat = 12
+  static let cardShape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+  @ObservedObject var model: PanelModel
+  let footerSizeChanged: (CGSize) -> Void
+  @State private var footerSize = CGSize.zero
+
+  var body: some View {
+    GlassEffectContainer(spacing: 4) {
+      VStack(spacing: Self.spacing) {
+        if model.showLink {
+          LinkView(link: model.link)
+        } else {
+          QuickControls(link: model.link, showLink: $model.showLink)
+          if model.audio.volume != nil || model.audio.muted != nil { AudioCard(model: model) }
+          displayList
+          if let error = model.error { Text(error).font(.callout).panelCard() }
+        }
+        Group {
+          if model.showLink {
+            Button {
+              model.showLink = false
+            } label: {
+              Label("Back to Panel", systemImage: "chevron.left")
+                .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
+            }
+            .buttonStyle(.plain).capsuleControl().keyboardShortcut("[")
+          } else {
+            footer
+          }
+        }
+        .onGeometryChange(for: CGSize.self) {
+          $0.size
+        } action: {
+          footerSize = $0
+          footerSizeChanged($0)
+        }
+      }
+      .frame(width: 292).padding(Self.inset)
+    }
+    .background { PanelBackdrop(footerSize: footerSize) }
+    .task {
+      model.refresh()
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(2))
+        if !Task.isCancelled { model.poll() }
+      }
+    }
+  }
+
+  private var footer: some View {
+    Menu {
+      Button("Display Settings…") { openSettings("Displays") }
+      Button("Sound Settings…") { openSettings("Sound") }
+      Button("Refresh Devices", action: model.refresh).keyboardShortcut("r")
+      Divider()
+      Button("Quit Panel") { NSApp.terminate(nil) }.keyboardShortcut("q")
+    } label: {
+      HStack(spacing: 5) {
+        if model.probing { ProgressView().controlSize(.mini) }
+        Text("Panel Settings").font(.system(size: 12, weight: .medium))
+      }
+      .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
+    }
+    .moduleMenu().capsuleControl()
+    .padding(.top, 4)
+  }
+
+  @ViewBuilder private var displayList: some View {
+    if model.screens.isEmpty {
+      Label("No active displays", systemImage: "display").panelCard()
+    } else {
+      ViewThatFits(in: .vertical) {
+        screenCards
+        ScrollView { screenCards }.frame(height: 300)
+      }.frame(maxHeight: 325).fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  private var screenCards: some View {
+    VStack(spacing: 12) {
+      ForEach(model.screens) { display in
+        DisplayCard(screen: display, title: model.screens.count == 1 ? "Display" : display.name)
+      }
+    }
+  }
+}
+
+private struct PanelBackdrop: View {
+  let footerSize: CGSize
+  @Environment(\.panelMaterial) private var material
+
+  var body: some View {
+    if let backdrop = material.backdrop {
+      let feather: CGFloat = 9
+      let margin = 4 * feather
+      // vx-bot/NOTE: Scale only the system material to reduce its blur footprint.
+      // Keep the mask and glass in panel coordinates so their edges stay sharp.
+      GeometryReader { proxy in
+        let scale: CGFloat = 1 / 30
+        Rectangle().fill(backdrop)
+          .frame(width: proxy.size.width / scale, height: proxy.size.height / scale)
+          .scaleEffect(scale, anchor: .topLeading)
+      }
+      .mask {
+        PanelMaterialMask(footerSize: footerSize)
+          .padding([.horizontal, .bottom], margin)
+          .blur(radius: feather)
+      }
+      .padding([.horizontal, .bottom], -margin)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+    }
+  }
+}
+
+struct PanelMaterialMask: View {
+  let footerSize: CGSize
+
+  var body: some View {
+    VStack(spacing: -PanelView.spacing) {
+      RoundedRectangle(cornerRadius: 34)
+      if footerSize != .zero {
+        Capsule().frame(width: footerSize.width, height: footerSize.height + 2 * PanelView.spacing)
+      }
+    }
+    .padding([.horizontal, .top], PanelView.inset / 2)
+    .padding(.bottom, 8)
+  }
+}
+
+@MainActor private func openSettings(_ pane: String) {
+  if let url = URL(string: "x-apple.systempreferences:com.apple.\(pane)-Settings.extension") {
+    NSWorkspace.shared.open(url)
+  }
+}
+
+private struct QuickControls: View {
+  @ObservedObject var link: LinkModel
+  @Binding var showLink: Bool
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Button {
+        showLink = true
+      } label: {
+        tile("Link", status: link.shortStatus, icon: "link", active: link.state != .idle)
+      }
+      .buttonStyle(.plain).capsuleControl()
+      .help("Link the keyboard and pointer with another Mac")
+      Button {
+        link.setMedia(!link.mediaKeys)
+      } label: {
+        tile(
+          "Media Keys", status: link.mediaKeys ? "On" : "Off", icon: "keyboard.fill",
+          active: link.mediaKeys)
+      }
+      .buttonStyle(.plain).capsuleControl()
+      .accessibilityRepresentation {
+        Toggle(
+          "Use brightness and volume keys",
+          isOn: Binding(get: { link.mediaKeys }, set: { link.setMedia($0) }))
+      }
+      .help(
+        "Use brightness and volume keys on the display under the pointer. Disable competing shortcuts in MonitorControl first."
+      )
+    }
+    if link.state == .idle && !link.notice.isEmpty {
+      VStack(alignment: .leading, spacing: 5) {
+        Text(link.notice).supporting()
+        PrivacyButton()
+      }.panelCard()
+    }
+  }
+
+  private func tile(_ title: String, status: String, icon: String, active: Bool) -> some View {
+    HStack(spacing: 6) {
+      Disc(icon: icon, active: active, size: 36)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title).moduleTitle()
+        Text(status).font(.system(size: 11.5, weight: .medium)).foregroundStyle(
+          .primary.opacity(0.74))
+      }.lineLimit(1)
+    }
+    .padding(.horizontal, 14).frame(width: 140, height: 64, alignment: .leading)
+    .contentShape(Capsule())
+  }
+}
+
+private struct DisplayCard: View {
+  @ObservedObject var screen: Screen
+  let title: String
+
+  var body: some View {
+    LevelModule(
+      title: title,
+      details: "\(screen.name) • \(screen.resolution)",
+      optionsDisabled: screen.hasPending,
+      singleLevel: screen.values[.contrast] == nil && screen.values[.volume] == nil
+    ) {
+      options
+    } content: {
+      HStack(spacing: 10) {
+        if let value = screen.values[.brightness] {
+          ControlSlider(key: .brightness, value: value) { screen.change(.brightness, $0) }
+        } else {
+          Text("Checking brightness…").font(.caption).foregroundStyle(.secondary)
+          Spacer()
+        }
+        Menu {
+          options
+        } label: {
+          Disc(icon: screen.builtIn ? "laptopcomputer" : "display", active: !screen.mode.software)
+        }
+        .moduleMenu().disabled(screen.hasPending)
+        .accessibilityLabel("Display options for \(screen.name)")
+        .help("\(screen.name) • \(screen.modeLabel)")
+      }
+      if screen.mode.software {
+        Text(
+          screen.mode == .gamma
+            ? "Gamma dimming leaves the backlight unchanged."
+            : "Using an overlay. Screenshots and screen sharing may appear darker."
+        )
+        .supporting().padding(.vertical, 6)
+      }
+      ForEach([Control.contrast, .volume], id: \.self) { key in
+        if let value = screen.values[key] {
+          ControlSlider(key: key, value: value) { screen.change(key, $0) }
+        }
+      }
+      if let muted = screen.values[.mute] {
+        Toggle(
+          "Mute monitor",
+          isOn: Binding(get: { muted == 1 }, set: { screen.change(.mute, $0 ? 1 : 0) })
+        )
+        .toggleStyle(.switch).controlSize(.small).padding(.vertical, 5)
+      }
+      if let message = screen.problem { Text(message).font(.caption).foregroundStyle(.orange) }
+    }
+  }
+
+  @ViewBuilder private var options: some View {
+    Text(screen.name)
+    Text("\(screen.resolution) • \(screen.modeLabel)")
+    Divider()
+    if screen.mode == .ddc && !screen.builtIn {
+      let point = screen.switchPoint
+      Menu(point == 0 ? "Dimming threshold (Off)" : "Dimming threshold (\(point)%)") {
+        Picker(
+          "Dimming threshold",
+          selection: Binding(get: { screen.switchPoint }, set: { screen.setSwitchPoint($0) })
+        ) {
+          Text("Hardware only").tag(0)
+          ForEach(BrightnessScale.percentages, id: \.self) { percent in
+            Text(
+              percent == BrightnessScale.defaultPercent ? "\(percent)% (Default)" : "\(percent)%"
+            )
+            .tag(percent)
+          }
+        }
+        .pickerStyle(.inline)
+      }
+      if screen.usingOverlay { Text("Overlay dimming may appear in captures.") }
+    }
+    Button(
+      screen.hardwareMode == .ddc && screen.switchPoint > 0
+        ? "Use combined brightness" : "Use hardware brightness"
+    ) {
+      screen.preferSoftware = false
+      screen.selectMode()
+      screen.updateNative()
+    }.disabled(screen.hardwareMode == nil || !screen.mode.software)
+    Button("Use software only") {
+      screen.preferSoftware = true
+      screen.selectMode()
+    }.disabled(screen.mode.software)
+    if screen.mode.software || (screen.isCombined && screen.softwareLevel < 1) {
+      Button("Remove dimming") {
+        screen.change(.brightness, screen.isCombined ? screen.scale.threshold : 1)
+      }
+    }
+    Divider()
+    Button("Display Settings…") { openSettings("Displays") }
+  }
+}
+
+private struct AudioCard: View {
+  @ObservedObject var model: PanelModel
+
+  private var deviceIcon: String? {
+    if model.audio.name.localizedCaseInsensitiveContains("EarPods") { return "earpods" }
+    if model.audio.name.localizedCaseInsensitiveContains("AirPods") { return "airpods" }
+    return nil
+  }
+
+  private var icon: String {
+    model.audio.muted == true ? "speaker.slash.fill" : deviceIcon ?? "speaker.fill"
+  }
+
+  var body: some View {
+    LevelModule(title: "Sound", details: model.audio.name) {
+      options
+    } content: {
+      HStack(spacing: 8) {
+        Button(action: model.mute) {
+          Image(systemName: icon).font(.system(size: 14)).frame(width: 13, height: 26)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(model.audio.muted == nil)
+        .accessibilityLabel(model.audio.muted == true ? "Unmute" : "Mute")
+        .help(model.audio.muted == true ? "Unmute" : "Mute")
+        if let volume = model.audio.volume {
+          LevelSlider(name: "Volume", amount: volume, change: model.volume)
+          if deviceIcon == nil {
+            Image(systemName: "speaker.wave.3.fill")
+              .font(.system(size: 15)).accessibilityHidden(true)
+          }
+        } else {
+          Spacer()
+        }
+        Menu {
+          options
+        } label: {
+          Disc(icon: "airplayaudio")
+        }
+        .moduleMenu().accessibilityLabel("Sound options").help(model.audio.name)
+      }
+    }
+  }
+
+  @ViewBuilder private var options: some View {
+    Text(model.audio.name)
+    if let muted = model.audio.muted {
+      Button(muted ? "Unmute" : "Mute", action: model.mute)
+    }
+    Button("Sound Settings…") { openSettings("Sound") }
+  }
+}
+
+private struct LevelModule<Options: View, Content: View>: View {
+  let title: String
+  let details: String
+  var optionsDisabled = false
+  var singleLevel = true
+  @ViewBuilder let options: () -> Options
+  @ViewBuilder let content: () -> Content
+  @State private var hovering = false
+  @FocusState private var headerFocused: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Menu(content: options) {
+        HStack {
+          Text(title).moduleTitle()
+          Spacer()
+          Image(systemName: "chevron.forward")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary).frame(width: 10)
+            .opacity(hovering || headerFocused ? 1 : 0)
+            .accessibilityHidden(true)
+        }
+        .frame(height: 20).contentShape(Rectangle())
+      }
+      .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+      .focused($headerFocused).disabled(optionsDisabled).help(details)
+      content().environment(\.levelModuleHovered, singleLevel && hovering)
+    }
+    .padding(.leading, 16).padding(.trailing, 14).padding(.vertical, 9)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(PanelView.cardShape)
+    .panelGlass(in: PanelView.cardShape)
+    .onHover { hovering = $0 }
+  }
+}

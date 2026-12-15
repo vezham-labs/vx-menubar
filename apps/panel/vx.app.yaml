@@ -1,0 +1,9 @@
+core:
+  id: vezham-panel
+  name: Vezham Panel
+  shortName: Panel
+  version: 0.1.0
+  description: Control displays from the macOS menu bar.
+  publisher:
+    name: Vezham Technologies Private Limited
+    url: https://vezham.com

@@ -1,0 +1,134 @@
+import AppKit
+import DisplayKit
+import SwiftUI
+
+@MainActor
+final class PanelModel: ObservableObject {
+  @Published var screens: [Screen] = []
+  @Published var audio = OutputAudio()
+  @Published var probing = false
+  @Published var error: String?
+  @Published var showLink = false
+  private let bus = ExternalDisplays()
+  private var refreshTask: Task<Void, Never>?
+  private var subscriptions: [NSObjectProtocol] = []
+  private var suspensions = Set<Notification.Name>()
+
+  let link = LinkModel()
+  let hud = LevelHUD()
+  init() {
+    link.media = { [weak self] in self?.handleMedia($0, pressed: $1, remote: $2) ?? false }
+    link.levels = { [weak self] in
+      guard let self, let display = screens.first(where: { $0.id == CGMainDisplayID() }) else {
+        return nil
+      }
+      poll()
+      guard let brightness = display.values[.brightness] else { return nil }
+      return .levels(
+        brightness: brightness, contrast: display.values[.contrast],
+        volume: display.values[.volume] ?? audio.volume)
+    }
+    link.adjust = { [weak self] control, amount in
+      guard let self, let display = screens.first(where: { $0.id == CGMainDisplayID() }) else {
+        return
+      }
+      if control == .volume && display.values[.volume] == nil {
+        volume(amount)
+      } else {
+        display.change(control, amount)
+      }
+    }
+    refresh()
+    let workspace = NSWorkspace.shared.notificationCenter
+    for (pause, resume) in [
+      (NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification),
+      (NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification),
+      (
+        NSWorkspace.sessionDidResignActiveNotification,
+        NSWorkspace.sessionDidBecomeActiveNotification
+      ),
+    ] {
+      subscriptions.append(
+        workspace.addObserver(forName: pause, object: nil, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated {
+            guard let self else { return }
+            self.suspensions.insert(pause)
+            self.refreshTask?.cancel()
+            for screen in self.screens { screen.suspendDimming() }
+          }
+        })
+      subscriptions.append(
+        workspace.addObserver(forName: resume, object: nil, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated {
+            guard let self else { return }
+            self.suspensions.remove(pause)
+            guard self.suspensions.isEmpty else { return }
+            self.refresh()
+            for screen in self.screens { screen.resumeDimming() }
+          }
+        })
+    }
+    for event in [
+      NSApplication.didChangeScreenParametersNotification, NSScreen.colorSpaceDidChangeNotification,
+    ] {
+      subscriptions.append(
+        NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) {
+          [weak self] _ in Task { @MainActor in self?.refresh() }
+        })
+    }
+  }
+
+  func refresh() {
+    guard suspensions.isEmpty else { return }
+    error = nil
+    refreshTask?.cancel()
+    let old = screens
+    let next = NSScreen.screens.compactMap { source -> Screen? in
+      guard let candidate = Screen(screen: source, hardware: bus) else { return nil }
+      if let current = old.first(where: { $0.identity == candidate.identity }) {
+        current.attach(source, resolution: candidate.resolution)
+        current.updateNative()
+        return current
+      }
+      return candidate
+    }
+    for removed in old where !next.contains(where: { $0 === removed }) { removed.stop() }
+    screens = next
+    audio = OutputAudio()
+    let external = screens.filter { !$0.builtIn }.map(\.identity)
+    probing = !external.isEmpty
+    refreshTask = Task { [weak self, bus] in
+      try? await Task.sleep(for: .milliseconds(250))
+      guard !Task.isCancelled else { return }
+      let revisions = self?.screens.map(\.brightnessRevision) ?? []
+      let capabilities = await bus.probe(external)
+      guard !Task.isCancelled, let self else { return }
+      for (screen, revision) in zip(screens, revisions) {
+        screen.configure(capabilities[screen.id] ?? [:], probedAt: revision)
+      }
+      probing = false
+    }
+  }
+
+  func volume(_ value: Double) {
+    let device = OutputAudio()
+    if device.id != audio.id || !device.setVolume(value) {
+      error = "Audio output changed or volume is unavailable."
+    } else if value > 0 && device.muted == true {
+      _ = device.setMute(false)
+    }
+    audio = OutputAudio()
+  }
+
+  func mute() {
+    let device = OutputAudio()
+    if let muted = device.muted, device.id == audio.id { _ = device.setMute(!muted) }
+    audio = OutputAudio()
+  }
+
+  func poll() {
+    let latest = OutputAudio()
+    if latest != audio { audio = latest }
+    for screen in screens { screen.updateNative() }
+  }
+}

@@ -1,0 +1,252 @@
+import Foundation
+import Network
+import Security
+
+public enum Edge: String, CaseIterable, Sendable {
+  case full = "Full right"
+  case upper = "Upper half"
+  case lower = "Lower half"
+  public func accepts(_ fraction: Double) -> Bool {
+    switch self {
+    case .full: true
+    case .upper: fraction < 0.5
+    case .lower: fraction >= 0.5
+    }
+  }
+  public func home(_ fraction: Double) -> Double {
+    switch self {
+    case .full: fraction
+    case .upper: fraction / 2
+    case .lower: 0.5 + fraction / 2
+    }
+  }
+}
+
+public enum Message: Codable, Equatable, Sendable {
+  case levels(brightness: Double, contrast: Double?, volume: Double?)
+  case adjust(UInt8, Double)
+  case ping
+  case enter(Double)
+  case leave(Double)
+  case move(Int, Int)
+  case button(Bool, Bool, Int)
+  case scroll(Int, Int)
+  case key(UInt16, Bool, UInt64, Bool)
+  case media(Int)
+}
+
+public struct FrameBuffer {
+  private var data = Data()
+  public init() {}
+  public mutating func receive(_ input: Data) throws -> [Message] {
+    data.append(input)
+    var result: [Message] = []
+    while let end = data.firstIndex(of: 10) {
+      let frame = data[..<end]
+      guard frame.count <= 512 else { throw Failure.invalid }
+      result.append(try JSONDecoder().decode(Message.self, from: frame))
+      data.removeSubrange(...end)
+    }
+    if data.count > 512 { throw Failure.invalid }
+    return result
+  }
+}
+
+enum Failure: Error { case invalid }
+
+@MainActor
+public final class Channel {
+  public static let port: NWEndpoint.Port = 49284
+  public var onReady: () -> Void = {}
+  public var onMessage: (Message) -> Void = { _ in }
+  public var onClose: (String) -> Void = { _ in }
+  public private(set) var ready = false
+  public private(set) var listeningPort: NWEndpoint.Port?
+  private var listener: NWListener?
+  private var connection: NWConnection?
+  private var buffer = FrameBuffer()
+  private var watchdog: Task<Void, Never>?
+  private var last = ContinuousClock.now
+  private var outstanding = 0
+  public init() {}
+
+  public static func makeCode() -> String {
+    let alphabet = Array("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
+    return String((0..<24).map { _ in alphabet.randomElement()! })
+  }
+  public static func normalize(_ code: String) -> String {
+    code.uppercased().filter { !$0.isWhitespace && $0 != "-" }
+  }
+
+  private func parameters(_ code: String) throws -> NWParameters {
+    let key = Self.normalize(code)
+    guard key.count == 24, key.allSatisfy({ "23456789ABCDEFGHJKLMNPQRSTUVWXYZ".contains($0) }),
+      let suite = tls_ciphersuite_t(rawValue: UInt16(TLS_PSK_WITH_AES_128_GCM_SHA256))
+    else { throw Failure.invalid }
+    let tls = NWProtocolTLS.Options()
+    let security = tls.securityProtocolOptions
+    sec_protocol_options_set_min_tls_protocol_version(security, .TLSv12)
+    sec_protocol_options_set_max_tls_protocol_version(security, .TLSv12)
+    sec_protocol_options_append_tls_ciphersuite(security, suite)
+    let secret = Data(key.utf8).withUnsafeBytes { DispatchData(bytes: $0) }
+    let identity = Data("VezhamPanel1".utf8).withUnsafeBytes { DispatchData(bytes: $0) }
+    sec_protocol_options_add_pre_shared_key(
+      security, secret as dispatch_data_t, identity as dispatch_data_t)
+    let tcp = NWProtocolTCP.Options()
+    tcp.noDelay = true
+    tcp.connectionTimeout = 10
+    let params = NWParameters(tls: tls, tcp: tcp)
+    params.allowLocalEndpointReuse = true
+    params.prohibitedInterfaceTypes = [.cellular]
+    return params
+  }
+
+  public func listen(code: String, port: NWEndpoint.Port = Channel.port, loopback: Bool = false)
+    throws
+  {
+    stop()
+    let params = try parameters(code)
+    params.acceptLocalOnly = true
+    if loopback { params.requiredInterfaceType = .loopback }
+    let server = try NWListener(using: params, on: port)
+    listener = server
+    server.newConnectionHandler = { [weak self, weak server] client in
+      MainActor.assumeIsolated {
+        guard let self, let server, self.listener === server, self.connection == nil else {
+          client.cancel()
+          return
+        }
+        self.start(client)
+      }
+    }
+    server.stateUpdateHandler = { [weak self, weak server] state in
+      MainActor.assumeIsolated {
+        guard let self, let server, self.listener === server else { return }
+        if case .failed = state {
+          self.fail("Cannot listen. Check Local Network access and retry.")
+        }
+        if case .ready = state { self.listeningPort = server.port }
+      }
+    }
+    arm(timeout: 120)
+    server.start(queue: .main)
+  }
+
+  public func connect(host: String, code: String, port: NWEndpoint.Port = Channel.port) throws {
+    stop()
+    guard !host.isEmpty else { throw Failure.invalid }
+    start(NWConnection(host: .init(host), port: port, using: try parameters(code)))
+    arm(timeout: 15)
+  }
+
+  private func arm(timeout: Int) {
+    last = .now
+    watchdog = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled, let self else { return }
+        if last.duration(to: .now) > .seconds(ready ? 4 : timeout) {
+          fail(
+            ready
+              ? "Link interrupted. Control returned to this Mac."
+              : "Pairing expired. Check both Macs and try again.")
+          return
+        }
+        if ready { send(.ping) }
+      }
+    }
+  }
+
+  private func start(_ client: NWConnection) {
+    connection = client
+    client.stateUpdateHandler = { [weak self, weak client] state in
+      MainActor.assumeIsolated {
+        guard let self, let client, self.connection === client else { return }
+        switch state {
+        case .ready:
+          guard
+            let tls = client.metadata(definition: NWProtocolTLS.definition)
+              as? NWProtocolTLS.Metadata,
+            sec_protocol_metadata_get_negotiated_tls_ciphersuite(tls.securityProtocolMetadata)
+              .rawValue == UInt16(TLS_PSK_WITH_AES_128_GCM_SHA256)
+          else {
+            self.fail("Pairing authentication failed.")
+            return
+          }
+          self.listener?.cancel()
+          self.listener = nil
+          self.ready = true
+          self.last = .now
+          self.receive(client)
+          self.onReady()
+        case .failed, .cancelled:
+          self.fail("Link closed. Check the host and pairing key.")
+        default: break
+        }
+      }
+    }
+    client.start(queue: .main)
+  }
+
+  private func receive(_ client: NWConnection) {
+    client.receive(minimumIncompleteLength: 1, maximumLength: 4096) {
+      [weak self, weak client] data, _, done, error in
+      MainActor.assumeIsolated {
+        guard let self, let client, self.connection === client else { return }
+        do {
+          if let data {
+            self.last = .now
+            for message in try self.buffer.receive(data) {
+              guard self.connection === client else { return }
+              if message != .ping { self.onMessage(message) }
+            }
+          }
+        } catch {
+          self.fail("Invalid link message.")
+          return
+        }
+        if done || error != nil {
+          self.fail("Peer disconnected.")
+        } else if self.connection === client {
+          self.receive(client)
+        }
+      }
+    }
+  }
+
+  public func send(_ message: Message) {
+    guard ready, let client = connection else { return }
+    guard outstanding < 128, var bytes = try? JSONEncoder().encode(message) else {
+      fail("Connection too slow.")
+      return
+    }
+    outstanding += 1
+    bytes.append(10)
+    client.send(
+      content: bytes,
+      completion: .contentProcessed { [weak self, weak client] error in
+        MainActor.assumeIsolated {
+          guard let self, let client, self.connection === client else { return }
+          self.outstanding -= 1
+          if error != nil { self.fail("Connection lost.") }
+        }
+      })
+  }
+
+  private func fail(_ message: String) {
+    stop()
+    onClose(message)
+  }
+  public func stop() {
+    ready = false
+    outstanding = 0
+    watchdog?.cancel()
+    watchdog = nil
+    listener?.cancel()
+    listener = nil
+    listeningPort = nil
+    connection?.cancel()
+    connection = nil
+    buffer = FrameBuffer()
+  }
+}

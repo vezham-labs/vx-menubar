@@ -1,0 +1,86 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "panel",
+  "projectType": "application",
+  "sourceRoot": "apps/panel",
+  "implicitDependencies": ["display-kit", "link-kit"],
+  "tags": ["type:app", "category:app", "platform:macos"],
+  "targets": {
+    "generate": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/panel",
+        "command": "bash Scripts/panel.sh generate",
+        "forwardAllArgs": false
+      },
+      "outputs": ["{workspaceRoot}/dist/panel/Mac"]
+    },
+    "build-mac": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/panel",
+        "command": "bash Scripts/panel.sh build-mac",
+        "forwardAllArgs": false
+      },
+      "dependsOn": ["generate"],
+      "outputs": ["{workspaceRoot}/dist/Panel.app"]
+    },
+    "build": {
+      "executor": "nx:noop",
+      "dependsOn": ["build-mac"],
+      "cache": false
+    },
+    "serve": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/panel",
+        "command": "bash Scripts/panel.sh serve",
+        "forwardAllArgs": false
+      },
+      "dependsOn": ["build-mac"]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/panel",
+        "command": "bash ../../vx/bin/swift/task.sh test",
+        "forwardAllArgs": false,
+        "args": ""
+      },
+      "dependsOn": ["^test"]
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/panel",
+        "command": "bash ../../vx/bin/swift/task.sh lint",
+        "forwardAllArgs": false
+      },
+      "dependsOn": ["^lint"]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/panel",
+        "command": "bash ../../vx/bin/swift/task.sh typecheck",
+        "forwardAllArgs": false
+      }
+    },
+    "format": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/panel",
+        "command": "bash ../../vx/bin/swift/task.sh format",
+        "forwardAllArgs": false
+      },
+      "dependsOn": ["^format"]
+    }
+  }
+}

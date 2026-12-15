@@ -1,0 +1,48 @@
+#!/bin/bash
+set -euo pipefail
+task=$1
+if [[ "$(uname -s)" != Darwin ]]; then
+  echo 'Panel requires macOS and the Xcode toolchain.'
+  case "$task" in serve) exit 1 ;; *) exit 0 ;; esac
+fi
+
+dist=../../dist
+generated="$dist/panel/Mac"
+scratch="$dist/panel/swift"
+app="$dist/Panel.app"
+
+case "$task" in
+  generate)
+    mkdir -p "$generated"
+    node --input-type=module <<'JS' > "$generated/Info.json"
+import {readFileSync} from 'node:fs'
+import {parse} from 'yaml'
+const {core} = parse(readFileSync('vx.app.yaml', 'utf8'))
+const {targets: {macos}} = parse(readFileSync('vx.deploy.yaml', 'utf8'))
+console.log(JSON.stringify({
+  CFBundleExecutable: 'Panel', CFBundleIdentifier: macos.bundleIdentifier,
+  CFBundleName: core.name, CFBundleDisplayName: core.shortName,
+  CFBundleShortVersionString: String(core.version), CFBundleVersion: '1',
+  CFBundleIconFile: 'Panel', CFBundlePackageType: 'APPL', LSUIElement: true,
+  LSMinimumSystemVersion: macos.deploymentTarget, NSHighResolutionCapable: true,
+  NSLocalNetworkUsageDescription: 'Connect to another Mac on your local network when you start a Link session.'
+}))
+JS
+    plutil -convert xml1 -o "$generated/Info.plist" "$generated/Info.json"
+    swift Scripts/icon.swift "$generated/Panel.iconset"
+    iconutil -c icns "$generated/Panel.iconset" -o "$generated/Panel.icns"
+    ;;
+  build-mac)
+    swift build --scratch-path "$scratch" --jobs 4 -c release --product Panel
+    contents="$app/Contents"
+    mkdir -p "$contents/MacOS" "$contents/Resources"
+    install -m 755 "$scratch/release/Panel" "$contents/MacOS/Panel"
+    cp "$generated/Info.plist" "$contents/"
+    cp "$generated/Panel.icns" Mac/Resources/MonitorControl-License.txt "$contents/Resources/"
+    codesign --force --sign - "$app"
+    codesign --verify --strict "$app"
+    echo 'Built dist/Panel.app'
+    ;;
+  serve) open "$app" ;;
+  *) echo "Unknown Panel task $task" >&2; exit 1 ;;
+esac
