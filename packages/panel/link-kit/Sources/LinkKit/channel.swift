@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Network
 import Security
@@ -33,6 +34,21 @@ public struct ScrollPacket: Codable, Equatable, Sendable {
     self.phase = phase
     self.momentum = momentum
   }
+
+  private var isScrollUpdate: Bool {
+    let changed = phase == Int64(CGScrollPhase.changed.rawValue) && momentum == 0
+    let coasting = phase == 0 && momentum == Int64(CGMomentumScrollPhase.continuous.rawValue)
+    return (changed || coasting) && (x != 0 || y != 0)
+      && (-4096...4096).contains(x) && (-4096...4096).contains(y)
+  }
+
+  fileprivate func combined(with next: ScrollPacket) -> ScrollPacket? {
+    guard isScrollUpdate, next.isScrollUpdate, phase == next.phase, momentum == next.momentum,
+      x.signum() == next.x.signum(), y.signum() == next.y.signum()
+    else { return nil }
+    let sum = ScrollPacket(x: x + next.x, y: y + next.y, phase: phase, momentum: momentum)
+    return sum.isScrollUpdate ? sum : nil
+  }
 }
 
 public struct FrameBuffer {
@@ -56,7 +72,7 @@ public struct FrameBuffer {
     return bytes
   }
 
-  public mutating func receive(_ input: Data) throws -> [Message] {
+  public mutating func receive(_ input: Data, coalescingScroll: Bool = false) throws -> [Message] {
     // vx-bot/NOTE: Decode complete frames in place. Only a frame crossing a read
     // boundary needs a copy, even when a burst arrives behind a transfer.
     var remaining = input
@@ -65,7 +81,16 @@ public struct FrameBuffer {
       let bytes = remaining[..<end]
       guard partial.count + bytes.count <= Self.limit else { throw Failure.invalid }
       let frame = partial.isEmpty ? bytes : partial + bytes
-      result.append(try decoder.decode(Message.self, from: frame))
+      let message = try decoder.decode(Message.self, from: frame)
+      // vx-bot/NOTE: Merge only contiguous motion already in this read. Never
+      // wait for a later packet or fold across a phase or direction change.
+      if coalescingScroll, case .scroll(let next) = message,
+        case .scroll(let previous) = result.last, let sum = previous.combined(with: next)
+      {
+        result[result.count - 1] = .scroll(sum)
+      } else {
+        result.append(message)
+      }
       partial = Data()
       remaining = remaining[(end + 1)...]
     }
@@ -93,7 +118,11 @@ public final class Channel {
   private var handshake: Task<Void, Never>?
   private var last = ContinuousClock.now
   private var outstanding = 0
-  public init() {}
+  let coalescingScroll: Bool
+
+  public init(coalescingScroll: Bool = false) {
+    self.coalescingScroll = coalescingScroll
+  }
 
   public static func makeCode() -> String {
     let alphabet = Array("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
@@ -258,7 +287,7 @@ public final class Channel {
         if !closed { self.receive(client) }
         do {
           if let data {
-            for message in try self.buffer.receive(data) {
+            for message in try self.buffer.receive(data, coalescingScroll: self.coalescingScroll) {
               guard self.connection === client else { return }
               self.last = .now
               if message != .ping { self.onMessage(message) }

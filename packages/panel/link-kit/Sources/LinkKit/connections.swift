@@ -77,7 +77,7 @@ public final class Connections {
       problem(id, error.localizedDescription)
       return
     }
-    let channel = Channel()
+    let channel = Channel(coalescingScroll: true)
     channels[id] = channel
     channel.onReady = { [weak self, weak channel] in
       guard let self, let channel, channels[id] === channel else { return }
