@@ -91,6 +91,7 @@ struct NativeGestureSource {
 @MainActor
 final class NativeGestureReceiver {
   private let deliver: (CGEvent) -> Void
+  private var pinch = PinchPrecision()
   private var dock: DockSwipe
   private let isPreview: () -> Bool
   private var active = [GestureStream: CGEvent]()
@@ -122,6 +123,13 @@ final class NativeGestureReceiver {
     GestureStream.clearRouting(event)
     event.flags = []
     let phase = event.getIntegerValueField(GestureStream.phase)
+    if stream == .magnify {
+      let value = event.getDoubleValueField(GestureStream.zoom)
+      let corrected = pinch.delta(value, phase: phase, at: point)
+      if value != corrected { event.setDoubleValueField(GestureStream.zoom, value: corrected) }
+    } else {
+      pinch = PinchPrecision()
+    }
     if stream == .navigate {
       navigate(event, phase: phase, at: point)
       return true
@@ -163,6 +171,7 @@ final class NativeGestureReceiver {
   }
 
   func cancel(at point: CGPoint) {
+    pinch = PinchPrecision()
     timeout?.cancel()
     timeout = nil
     let pending = active
