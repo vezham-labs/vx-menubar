@@ -35,8 +35,7 @@ final class MemorySecrets: PeerSecrets {
 @MainActor
 struct TrustStoreTests {
   private func peer(id: UUID = UUID(), receiving: Bool = false) -> TrustedPeer {
-    TrustedPeer(
-      id: id, name: "Mac", receiving: receiving, edge: .upper, enabled: true, input: false)
+    TrustedPeer(id: id, name: "Mac", receiving: receiving, enabled: true)
   }
 
   @Test func secretsAreSeparateAndNamesAreNotIdentifiers() throws {
@@ -70,9 +69,7 @@ struct TrustStoreTests {
     store.update(peer())
     store.update(peer(id: mac.id, receiving: true))
     #expect(store.peers == [mac])
-    mac.edge = .lower
     mac.enabled = false
-    mac.input = true
     store.update(mac)
     #expect(memory.open().peers == [mac])
     #expect(throws: (any Error).self) { _ = try memory.open().secret(for: mac.id) }
@@ -97,7 +94,7 @@ struct TrustStoreTests {
     memory.locked = false
     let reloaded = memory.open()
     let disabled = try #require(reloaded.peers.first)
-    #expect(!disabled.enabled && !disabled.input)
+    #expect(!disabled.enabled)
     #expect(throws: (any Error).self) { _ = try reloaded.secret(for: mac.id) }
     try reloaded.forget(mac.id)
     #expect(memory.open().peers.isEmpty && memory.keys.isEmpty)

@@ -47,10 +47,8 @@ import Testing
 
 @Test @MainActor func separateConnectionsRespectPauseAndSleep() async throws {
   let store = MemorySecrets().open()
-  var a = TrustedPeer(
-    id: UUID(), name: "Mini", receiving: false, edge: .upper, enabled: true, input: true)
-  let b = TrustedPeer(
-    id: UUID(), name: "Air", receiving: false, edge: .lower, enabled: true, input: true)
+  var a = TrustedPeer(id: UUID(), name: "Mini", receiving: false, enabled: true)
+  let b = TrustedPeer(id: UUID(), name: "Air", receiving: false, enabled: true)
   for peer in [a, b] { try store.save(peer, secret: Channel.makeCode()) }
   var channels = [UUID: Channel]()
   let pool = Connections(store: store) { peer, _, channel in channels[peer.id] = channel }
@@ -91,8 +89,7 @@ import Testing
       var rollbacks = 0
       var failures = 0
       pairing.onSave = { id, name, key in
-        let peer = TrustedPeer(
-          id: id, name: name, receiving: receiving, edge: .full, enabled: false, input: false)
+        let peer = TrustedPeer(id: id, name: name, receiving: receiving, enabled: false)
         try store.save(peer, secret: key)
       }
       pairing.onCommit = { _ in Issue.record("Unconfirmed trust was activated.") }
@@ -119,8 +116,7 @@ import Testing
 @Test @MainActor func deniedKeysWaitForRetryOrReenable() throws {
   let memory = MemorySecrets()
   let store = memory.open()
-  var peer = TrustedPeer(
-    id: UUID(), name: "Mini", receiving: false, edge: .full, enabled: true, input: true)
+  var peer = TrustedPeer(id: UUID(), name: "Mini", receiving: false, enabled: true)
   try store.save(peer, secret: Channel.makeCode())
   var opened = [UUID]()
   var denied = [UUID]()

@@ -127,8 +127,7 @@ public struct Transfer: Sendable {
       return nil
     }
     guard let offer, active, message.id == offer.id else { return nil }
-    // vx-bot/NOTE: One outstanding chunk per peer keeps pointer events from
-    // waiting behind an entire file and binds every ACK to one exact offset.
+    // vx-bot/NOTE: One outstanding chunk per peer binds every ACK to one exact offset.
     let next = min(offer.size, offset + Self.chunkSize)
     switch message {
     case .cancel:

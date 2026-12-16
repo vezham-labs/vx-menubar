@@ -5,17 +5,13 @@ public struct TrustedPeer: Identifiable, Equatable, Sendable, Codable {
   public let id: UUID
   public let name: String
   public let receiving: Bool
-  public var edge: Edge
   public var enabled: Bool
-  public var input: Bool
 
-  public init(id: UUID, name: String, receiving: Bool, edge: Edge, enabled: Bool, input: Bool) {
+  public init(id: UUID, name: String, receiving: Bool, enabled: Bool) {
     self.id = id
     self.name = name
     self.receiving = receiving
-    self.edge = edge
     self.enabled = enabled
-    self.input = input
   }
 }
 
@@ -134,7 +130,6 @@ public final class TrustStore {
     guard var peer = peers.first(where: { $0.id == id }) else { return }
     // vx-bot/NOTE: Revoke access even if Keychain is locked. Keep a disabled entry for retry.
     peer.enabled = false
-    peer.input = false
     update(peer)
     try secrets.remove(id)
     let next = peers.filter { $0.id != id }

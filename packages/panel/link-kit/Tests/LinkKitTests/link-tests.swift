@@ -2,22 +2,13 @@ import Foundation
 import LinkKit
 import Testing
 
-@Test func splitWithoutGap() {
-  for y in 0...900 {
-    let f = Double(y) / 900
-    #expect(Edge.upper.accepts(f) != Edge.lower.accepts(f))
-  }
-  #expect(Edge.upper.home(1) == 0.5)
-  #expect(Edge.lower.home(0) == 0.5)
-  #expect(Edge.full.home(0.76) == 0.76)
-}
-
-@Test func framedInput() throws {
-  var data = try JSONEncoder().encode(Message.move(-9, 40))
+@Test func fragmentedAndBatchedFrames() throws {
+  let adjustment = Message.adjust("Display", 1, 0.5)
+  var data = try JSONEncoder().encode(adjustment)
   data.append(10)
   var buffer = FrameBuffer()
   #expect(try buffer.receive(data.prefix(3)).isEmpty)
-  #expect(try buffer.receive(data.dropFirst(3) + data) == [.move(-9, 40), .move(-9, 40)])
+  #expect(try buffer.receive(data.dropFirst(3) + data) == [adjustment, adjustment])
   #expect(throws: (any Error).self) {
     _ = try buffer.receive(Data(repeating: 1, count: 16 * 1024 + 1))
   }
@@ -41,7 +32,8 @@ import Testing
     try await Task.sleep(for: .milliseconds(50))
   }
   let port = try #require(receiver.listeningPort)
-  sender.onReady = { [weak sender] in sender?.send(.move(25, 10)) }
+  let adjustment = Message.adjust("Display", 1, 0.5)
+  sender.onReady = { [weak sender] in sender?.send(adjustment) }
   try sender.connect(host: "127.0.0.1", code: matchingKey ? secret : Channel.makeCode(), port: port)
   for _ in 0..<100 where result == nil && error.isEmpty {
     try await Task.sleep(for: .milliseconds(50))
@@ -53,5 +45,5 @@ import Testing
     return
   }
   #expect(error.isEmpty)
-  #expect(result == .move(25, 10))
+  #expect(result == adjustment)
 }
