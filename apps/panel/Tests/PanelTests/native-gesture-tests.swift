@@ -58,7 +58,7 @@ func makeTestGesture(kind: Int64, phase: Int64) -> CGEvent {
 
   @Test func fourDirectionalSwipesPreserveAxes() throws {
     var output: [CGEvent] = []
-    let receiver = NativeGestureReceiver { output.append($0) }
+    let receiver = NativeGestureReceiver(isPreview: { false }) { output.append($0) }
     for (axis, x, y) in [(1, 0, 1), (2, 0, -1), (4, 1, 0), (8, -1, 0)] {
       let event = makeTestGesture(kind: 16, phase: 1)
       event.setIntegerValueField(CGEventField(rawValue: 115)!, value: Int64(axis))
@@ -70,6 +70,24 @@ func makeTestGesture(kind: Int64, phase: Int64) -> CGEvent {
       #expect(n.deltaX == CGFloat(x) && n.deltaY == CGFloat(y))
       receiver.cancel(at: point)
     }
+  }
+
+  @Test func previewSwipesTurnExactlyOnePagePerDirection() throws {
+    var output = [CGEvent]()
+    let receiver = NativeGestureReceiver(isPreview: { true }) { output.append($0) }
+    for (phase, direction): (Int64, Int64) in [
+      (0, 4), (1, 8), (2, 0), (4, 0), (8, 4), (0, 1), (0, 2),
+    ] {
+      let event = makeTestGesture(kind: 16, phase: phase)
+      let field = CGEventField(rawValue: 115)!
+      event.setIntegerValueField(field, value: direction)
+      let packet = try #require(source.capture(event))
+      #expect(receiver.receive(packet, at: point))
+      #expect(event.getIntegerValueField(field) == direction)
+    }
+    receiver.cancel(at: point)
+    #expect(output.compactMap { NSEvent(cgEvent: $0)?.deltaY } == [-1, 1, 1, -1])
+    #expect(output.allSatisfy { NSEvent(cgEvent: $0)?.deltaX == 0 })
   }
 
   @Test func interruptionTerminatesOnlyActiveGesturesOnce() throws {

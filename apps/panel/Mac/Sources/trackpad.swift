@@ -55,7 +55,7 @@ private enum GestureStream: Hashable {
     switch self {
     case .rotate: event.setDoubleValueField(Self.rotation, value: 0)
     case .magnify: event.setDoubleValueField(Self.zoom, value: 0)
-    case .navigate: event.setIntegerValueField(Self.direction, value: 0)
+    case .navigate: return nil
     case .desktop, .fluid: event.setIntegerValueField(CGEventField(rawValue: 134)!, value: 8)
     case .smartZoom: return nil
     }
@@ -87,11 +87,22 @@ struct NativeGestureSource {
 @MainActor
 final class NativeGestureReceiver {
   private let deliver: (CGEvent) -> Void
+  private let isPreview: () -> Bool
   private var active = [GestureStream: CGEvent]()
   private var timeout: Task<Void, Never>?
   private var lastPoint = CGPoint.zero
 
-  init(deliver: @escaping (CGEvent) -> Void = { $0.post(tap: .cgSessionEventTap) }) {
+  convenience init() {
+    self.init(deliver: { $0.post(tap: .cgSessionEventTap) })
+  }
+
+  init(
+    isPreview: @escaping () -> Bool = {
+      NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.Preview"
+    },
+    deliver: @escaping (CGEvent) -> Void
+  ) {
+    self.isPreview = isPreview
     self.deliver = deliver
   }
 
@@ -104,6 +115,10 @@ final class NativeGestureReceiver {
     GestureStream.clearRouting(event)
     event.flags = []
     let phase = event.getIntegerValueField(GestureStream.phase)
+    if stream == .navigate {
+      navigate(event, phase: phase, at: point)
+      return true
+    }
     if phase & 1 != 0, let prior = active.removeValue(forKey: stream),
       let end = stream.cancellation(prior)
     {
@@ -126,6 +141,18 @@ final class NativeGestureReceiver {
       }
     }
     return true
+  }
+
+  private func navigate(_ event: CGEvent, phase: Int64, at point: CGPoint) {
+    let direction = event.getIntegerValueField(GestureStream.direction)
+    // vx-bot/NOTE: A swipe is a discrete command. Preview treats a zero-direction
+    // terminator as another previous page, even when the phase is cancelled.
+    guard direction != 0, phase & 8 == 0 else { return }
+    if isPreview() && (direction == 4 || direction == 8) {
+      // Preview uses the vertical sign for page changes. Left advances, right returns.
+      event.setIntegerValueField(GestureStream.direction, value: direction == 4 ? 2 : 1)
+    }
+    send(event, at: point)
   }
 
   func cancel(at point: CGPoint) {
