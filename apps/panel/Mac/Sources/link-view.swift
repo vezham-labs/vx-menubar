@@ -236,7 +236,7 @@ private struct SavedMac: View {
     }
     let exit = peer.edge.isLeft ? "right" : "left"
     return
-      "Cross the selected edge to switch Macs. Press Esc or cross the other Mac’s \(exit) edge to return."
+      "Cross the selected edge to switch Macs. Cross the other Mac’s \(exit) edge to return."
   }
 
   private var remote: some View {

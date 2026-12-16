@@ -9,10 +9,9 @@ final class EventTap {
   private var port: CFMachPort?
   private var source: CFRunLoopSource?
 
-  func install(includeInput: Bool, escape: Bool) -> Bool {
+  func install(includeInput: Bool) -> Bool {
     remove()
     var mask: UInt64 = 1 << 14
-    if escape { mask |= 1 << CGEventType.keyDown.rawValue }
     if includeInput {
       let types: [CGEventType] = [
         .mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,

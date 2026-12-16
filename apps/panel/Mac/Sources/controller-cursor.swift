@@ -2,37 +2,33 @@ import AppKit
 
 @MainActor
 final class ControllerCursor {
-  private var previous: NSRunningApplication?
-  private var detached = false
+  private var anchor: CGPoint?
+  private(set) var detached = false
   private var hidden = false
-  var captured: Bool { detached && hidden }
+  var captured: Bool { anchor != nil }
   var foreground: () -> Bool = { NSApp.isActive }
   var associate: (Bool) -> CGError = { CGAssociateMouseAndMouseCursorPosition($0 ? 1 : 0) }
   var hide: () -> CGError = { CGDisplayHideCursor(CGMainDisplayID()) }
   var show: () -> CGError = { CGDisplayShowCursor(CGMainDisplayID()) }
   var warp: (CGPoint) -> CGError = { CGWarpMouseCursorPosition($0) }
 
-  func requestFocus() {
-    guard !foreground() else { return }
-    previous = NSWorkspace.shared.frontmostApplication
-    NSApp.activate()
-  }
-
-  func relinquishFocus() {
-    previous = nil
-  }
-
-  // vx-bot/NOTE: A session event tap alone doesn't keep the hardware cursor still.
-  // Quartz preserves relative movement while the foreground app owns the cursor.
-  func capture() -> Bool {
-    guard !detached, !hidden, foreground(), associate(false) == .success else { return false }
-    detached = true
-    guard hide() == .success else {
+  // vx-bot/NOTE: Only the foreground app can detach the hardware pointer.
+  // A menu bar app can park it without taking focus from the user's app.
+  func capture(at point: CGPoint) -> Bool {
+    guard !captured, !detached, !hidden else { return false }
+    detached = foreground() && associate(false) == .success
+    hidden = hide() == .success
+    anchor = point
+    guard hold() else {
       release()
       return false
     }
-    hidden = true
     return true
+  }
+
+  func hold() -> Bool {
+    guard let anchor else { return false }
+    return detached || warp(anchor) == .success
   }
 
   // vx-bot/NOTE: Cursor visibility is reference counted. After partial failure,
@@ -40,19 +36,11 @@ final class ControllerCursor {
   @discardableResult
   func release(at position: CGPoint? = nil) -> Bool {
     var positioned = true
-    if detached {
-      if let position { positioned = warp(position) == .success }
-      if associate(true) == .success { detached = false }
-    }
+    if captured, let position { positioned = warp(position) == .success }
+    anchor = nil
+    if detached && associate(true) == .success { detached = false }
     if hidden && show() == .success { hidden = false }
-    guard !detached && !hidden else { return false }
-    let app = previous
-    previous = nil
-    if let app, !app.isTerminated, foreground(), app != .current {
-      NSApp.yieldActivation(to: app)
-      app.activate(options: [])
-    }
-    return positioned
+    return positioned && !detached && !hidden
   }
 
   isolated deinit { release() }

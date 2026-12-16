@@ -150,3 +150,12 @@ func entryCannotImmediatelyBounceBack(_ edge: Edge) {
   #expect(SourceEdge.match(point: CGPoint(x: 99, y: 100), dx: 1, displays: displays) == nil)
   #expect(SourceEdge.match(point: CGPoint(x: 99, y: 99), dx: -1, displays: displays) == nil)
 }
+
+@Test func escapeIsAnOrdinaryRemoteKeystroke() {
+  var keys = RemoteKeys()
+  let pressed = keys.change(53, down: true, mask: 0, repeating: false)
+  let released = keys.change(53, down: false, mask: 0, repeating: false)
+  #expect(pressed?.code == 53 && pressed?.down == true)
+  #expect(released?.code == 53 && released?.down == false)
+  #expect(keys.release().isEmpty)
+}

@@ -18,8 +18,6 @@ final class InputRelay {
   private let tap = EventTap()
   private let target = RemotePointer()
   private let cursor = ControllerCursor()
-  private var pending: TrustedPeer?
-  private var activation: Task<Void, Never>?
   private var resign: AnyCancellable?
   private var routes = [TrustedPeer]()
   private var hosts = Set<UUID>()
@@ -34,8 +32,7 @@ final class InputRelay {
   init() {
     resign = NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)
       .sink { [weak self] _ in
-        self?.cursor.relinquishFocus()
-        self?.cancelEntry()
+        guard self?.cursor.detached == true else { return }
         self?.releaseController()
       }
     tap.filter = { [weak self] in self?.handle($0, $1) ?? false }
@@ -48,8 +45,7 @@ final class InputRelay {
   }
 
   func configure(routes: [TrustedPeer], hosts: Set<UUID>, mediaKeys: Bool) {
-    if controlling == nil && pending == nil { cursor.release() }
-    if let pending, !routes.contains(pending) { cancelEntry() }
+    if controlling == nil { cursor.release() }
     if let controlling, !routes.contains(controlling) {
       if IsSecureEventInputEnabled() {
         log.notice("Controller released for secure input")
@@ -68,7 +64,6 @@ final class InputRelay {
     }
     let reinstall =
       routes.isEmpty != self.routes.isEmpty || self.mediaKeys != mediaKeys
-      || self.hosts.isEmpty != hosts.isEmpty
     self.hosts = hosts
     if !routes.isEmpty {
       displays = NSScreen.screens.compactMap { screen in
@@ -78,7 +73,6 @@ final class InputRelay {
         else { return nil }
         return CGDisplayBounds(id)
       }
-      if pending != nil && !displays.contains(sourceBounds) { cancelEntry() }
       if controlling != nil && !displays.contains(sourceBounds) {
         log.notice("Controller released after display layout changed")
         releaseController()
@@ -87,9 +81,9 @@ final class InputRelay {
     self.routes = routes
     self.mediaKeys = mediaKeys
     guard reinstall else { return }
-    if routes.isEmpty && hosts.isEmpty && !mediaKeys {
+    if routes.isEmpty && !mediaKeys {
       tap.remove()
-    } else if !tap.install(includeInput: !routes.isEmpty, escape: !hosts.isEmpty) {
+    } else if !tap.install(includeInput: !routes.isEmpty) {
       log.notice("Input tap installation failed")
       interrupted()
     }
@@ -100,7 +94,6 @@ final class InputRelay {
   }
 
   func drop(_ id: UUID) {
-    if pending?.id == id { cancelEntry() }
     if controlling?.id == id {
       log.notice("Controller released after peer became unavailable")
       restore(localFraction)
@@ -112,45 +105,6 @@ final class InputRelay {
         log.notice("Receiver released after peer became unavailable")
       }
       releaseReceiver()
-    }
-  }
-
-  private func cancelEntry() {
-    guard pending != nil else { return }
-    activation?.cancel()
-    activation = nil
-    pending = nil
-    cursor.release()
-    lastReturn = .now
-  }
-
-  private func requestEntry(_ peer: TrustedPeer, area: CGRect, fraction: Double) {
-    sourceBounds = area
-    localFraction = fraction
-    pending = peer
-    // vx-bot/NOTE: AppKit activation can be deferred or denied. Never block the
-    // event tap or forward input until the sender has secured its local cursor.
-    activation = Task { @MainActor [weak self] in
-      guard !Task.isCancelled, let self else { return }
-      cursor.requestFocus()
-      let deadline = ContinuousClock.now + .milliseconds(350)
-      while !cursor.foreground() && ContinuousClock.now < deadline {
-        do { try await Task.sleep(for: .milliseconds(8)) } catch { return }
-      }
-      guard !Task.isCancelled, pending == peer else { return }
-      guard routes.contains(peer), displays.contains(area), receiving == nil,
-        !IsSecureEventInputEnabled(), cursor.capture()
-      else {
-        log.notice("Controller retained local input because capture was unavailable")
-        cancelEntry()
-        return
-      }
-      pending = nil
-      activation = nil
-      controlling = peer
-      changed()
-      log.notice("Controller acquired local cursor and requested entry")
-      send(peer.id, .enter(peer.edge.remote(fraction), peer.edge))
     }
   }
 
@@ -203,7 +157,6 @@ final class InputRelay {
         send(id, .leave(y))
         return
       }
-      cancelEntry()
       target.enter(at: y, from: edge)
       if target.active {
         log.notice("Receiver accepted entry")
@@ -238,32 +191,9 @@ final class InputRelay {
   }
 
   private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
-    if receiving != nil {
-      if type == .keyDown && event.getIntegerValueField(.keyboardEventKeycode) == 53 {
-        log.notice("Receiver cancelled input locally")
-        releaseReceiver()
-        return true
-      }
-      return false
-    }
+    if receiving != nil { return false }
     if IsSecureEventInputEnabled() {
-      cancelEntry()
       if controlling != nil { log.notice("Controller released for secure input") }
-      releaseController()
-      return false
-    }
-    if let pending {
-      if type.rawValue == 14 { return false }
-      if type == .mouseMoved {
-        let distance =
-          pending.edge.isLeft
-          ? event.location.x - sourceBounds.minX : sourceBounds.maxX - event.location.x
-        if distance < 8 { return true }
-      }
-      cancelEntry()
-      return type == .keyDown && event.getIntegerValueField(.keyboardEventKeycode) == 53
-    }
-    if controlling != nil && !cursor.foreground() {
       releaseController()
       return false
     }
@@ -297,13 +227,30 @@ final class InputRelay {
           point: event.location, dx: dx, displays: displays),
         let peer = routes.first(where: { $0.edge.isLeft == left && $0.edge.accepts(fraction) })
       else { return false }
-      requestEntry(peer, area: area, fraction: fraction)
+      guard cursor.capture(at: CGPoint(x: area.midX, y: area.midY)) else {
+        log.notice("Controller retained local input because cursor positioning failed")
+        lastReturn = .now
+        return false
+      }
+      sourceBounds = area
+      localFraction = fraction
+      controlling = peer
+      changed()
+      log.notice(
+        "Controller requested entry with cursor detached: \(self.cursor.detached, privacy: .public)"
+      )
+      send(peer.id, .enter(peer.edge.remote(fraction), peer.edge))
       return true
     }
     switch type {
     case .mouseMoved, .leftMouseDragged, .rightMouseDragged:
       let dx = Int(event.getIntegerValueField(.mouseEventDeltaX))
       let dy = Int(event.getIntegerValueField(.mouseEventDeltaY))
+      guard cursor.hold() else {
+        log.notice("Controller released after cursor positioning failed")
+        releaseController()
+        return false
+      }
       if dx != 0 || dy != 0 { send(id, .move(dx, dy)) }
     case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp:
       send(
@@ -317,11 +264,6 @@ final class InputRelay {
       send(id, .scroll(delta.x, delta.y))
     case .keyDown, .keyUp, .flagsChanged:
       let key = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
-      if key == 53 && type == .keyDown {
-        log.notice("Controller cancelled input locally")
-        releaseController()
-        return true
-      }
       var down = type == .keyDown
       if type == .flagsChanged {
         guard let pressed = RemotePointer.modifierDown(key, flags: event.flags) else {
