@@ -285,8 +285,12 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   let sender = try #require(air.shares[id])
   let receiver = try #require(mini.shares[id])
   let item = SharedItem(kind: .file, name: "Example.bin", data: Data(repeating: 255, count: 123456))
-  sender.prepare { item }
+  var reviews = 0
+  air.presentTransfer = { reviews += 1 }
+  sender.prepare(reviewAfterPicking: true) { item }
   try await waitForLink { sender.prepared != nil }
+  #expect(reviews == 1)
+  #expect(air.selected == id && air.attention == [id])
   #expect(receiver.offer == nil)
   sender.offerPrepared()
   try await waitForLink { receiver.phase == .pending }
@@ -307,6 +311,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   receiver.cancel()
   sender.prepare { item }
   try await waitForLink { sender.prepared != nil }
+  #expect(reviews == 1)
   sender.offerPrepared()
   try await waitForLink { receiver.phase == .pending }
   air.session(.init("screen-locked"), paused: true)

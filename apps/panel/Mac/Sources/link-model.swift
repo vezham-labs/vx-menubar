@@ -94,12 +94,7 @@ final class LinkModel: ObservableObject {
     relay.send = { [weak self] in self?.connections.send($1, to: $0) }
     relay.pauseAll = { [weak self] in self?.setPausedAll(true) }
     relay.edgeDrop.share = { [weak self] in self?.shares[$0] }
-    relay.edgeDrop.review = { [weak self] id in
-      guard let self, self.shares[id] != nil, self.pairing == nil else { return }
-      self.selected = id
-      self.adding = false
-      self.presentTransfer()
-    }
+    relay.edgeDrop.review = { [weak self] id in self?.reviewTransfer(id) }
     relay.changed = { [weak self] in self?.updateState() }
     relay.media = { [weak self] in self?.media($0, $1, $2) ?? false }
     relay.canMirror = { [weak self] in self?.canMirror() ?? false }
@@ -410,6 +405,13 @@ final class LinkModel: ObservableObject {
     if next != state { state = next }
   }
 
+  private func reviewTransfer(_ id: UUID) {
+    guard shares[id] != nil, pairing == nil else { return }
+    selected = id
+    adding = false
+    presentTransfer()
+  }
+
   private func status(_ id: UUID, connected: Bool) {
     if connected {
       if let peer = peers.first(where: { $0.id == id }) {
@@ -424,6 +426,7 @@ final class LinkModel: ObservableObject {
           attention: { [weak self] needed in
             if needed { self?.attention.insert(id) } else { self?.attention.remove(id) }
           })
+        shares[id]?.showReview = { [weak self] in self?.reviewTransfer(id) }
       }
       online.insert(id)
       notice = ""

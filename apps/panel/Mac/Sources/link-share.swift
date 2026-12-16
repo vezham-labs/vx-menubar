@@ -6,6 +6,7 @@ import LinkKit
 final class LinkShare: ObservableObject {
   let peer: String
   private let send: (TransferMessage) -> Void
+  var showReview: () -> Void = {}
   private let attention: (Bool) -> Void
   private let allowed: () -> Bool
   private var connected = true
@@ -63,7 +64,9 @@ final class LinkShare: ObservableObject {
   }
 
   @discardableResult
-  func prepare(_ load: @escaping @MainActor () async throws -> SharedItem) -> Bool {
+  func prepare(
+    reviewAfterPicking: Bool = false, _ load: @escaping @MainActor () async throws -> SharedItem
+  ) -> Bool {
     guard connected, ready, allowed() else { return false }
     let operation = UUID()
     activeOperation = operation
@@ -83,6 +86,7 @@ final class LinkShare: ObservableObject {
         prepared = item
         lastChange = .now
         attention(true)
+        if reviewAfterPicking { showReview() }
       } catch is CancellationError {
       } catch {
         guard activeOperation == operation else { return }
@@ -92,14 +96,24 @@ final class LinkShare: ObservableObject {
     return true
   }
 
+  // vx-bot/NOTE: The menu is a nonactivating panel. Without activation,
+  // AppKit can open the standalone picker behind the previous app.
+  private static func present(_ dialog: NSSavePanel) async -> NSApplication.ModalResponse {
+    NSApp.activate(ignoringOtherApps: true)
+    dialog.level = .floating
+    return await dialog.begin()
+  }
+
   func chooseFile() {
-    prepare {
+    prepare(reviewAfterPicking: true) {
       let dialog = NSOpenPanel()
       dialog.allowsMultipleSelection = false
       dialog.canChooseDirectories = false
       dialog.resolvesAliases = false
       dialog.prompt = "Choose"
-      guard await dialog.begin() == .OK, let url = dialog.url else { throw CancellationError() }
+      guard await Self.present(dialog) == .OK, let url = dialog.url else {
+        throw CancellationError()
+      }
       return try await SharedItem.load(file: url)
     }
   }
@@ -166,7 +180,7 @@ final class LinkShare: ObservableObject {
           let dialog = NSSavePanel()
           dialog.nameFieldStringValue = item.name
           dialog.isExtensionHidden = false
-          guard await dialog.begin() == .OK, let url = dialog.url,
+          guard await Self.present(dialog) == .OK, let url = dialog.url,
             activeOperation == operation, connected, allowed()
           else { return }
           try await item.save(to: url)
