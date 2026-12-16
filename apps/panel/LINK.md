@@ -24,7 +24,7 @@ Gesture classification uses undocumented fields. Compare [Orbit’s forwarding d
 
 The macOS 27.2 sender and macOS 26.7.4 receiver exchanged 27 messages over a temporary encrypted LinkKit channel. The receiver counted seven magnify events, seven rotate events, four navigation swipes and seven scroll events between entry and exit. A test sink checked the events in memory and received no keyboard input. This establishes transport and decoding only.
 
-### Live receiver checks
+### Initial live receiver checks
 
 A MacBook Air running macOS 27.2 sent generated events to a Mac mini running macOS 26.7.4. A temporary signed Air build fed each event directly to the input handler on a test relay. The saved Link connection carried them to the normal mini build. These checks exercise delivery to Preview and the Dock. They skip the physical trackpad, keyboard, event tap and edge handoff.
 
@@ -53,6 +53,29 @@ A separate encrypted LinkKit channel timed event delivery, decoding on the mini 
 | Closed         |             8.90 / 33.93 |            9.29 / 36.46 |
 
 With the viewer closed, the slowest round trips were 95 ms for scroll and 128 ms for pinch. A single run per condition cannot establish the cause of these delays.
+
+### Follow-up on the same Macs
+
+These checks used the same generated input method. They cover Air → mini and exclude the physical trackpad and edge detection.
+
+- In Preview, a left swipe advanced from page 1 to 2. A right swipe returned to page 1. Panel adjusts only Preview’s discrete page swipes. Horizontal scrolling, desktop gestures and other apps keep their axes.
+- With two Preview windows open, a completed down swipe opened App Exposé and an up swipe dismissed it. A cancelled down swipe left the desktop unchanged. A subsequent up and down pair opened and closed Mission Control. The checks used the visible overview and the mini’s Dock layers. App Exposé acts on release through an optional [private Dock notification](https://github.com/Hammerspoon/hammerspoon/blob/master/extensions/spaces/spaces.lua#L235-L247). It does not follow the fingers interactively. A change to the Dock or its window layers can affect this behavior.
+- At 100% magnification, a native scroll view on each Mac returned to its original scale in 52 of 52 reciprocal zoom sequences, up from 12 of 52. This checks rounding around 100% in isolation. Other starting scales and apps can apply their own limits and resistance.
+- Before pacing, repeated fast zoom changes merged in the receiving app and some end events were missing. Link combines relative magnification factors within each delivery interval and sends a distinct end phase. With 16 ms pacing, the mini’s PDFKit test window returned to 1.000000 after all 13 reciprocal pairs at the displayed precision. Checks included small and large changes and fast and slow delivery. The test window recorded its own magnify events and PDF scale. It did not inspect the user’s PDF.
+- Preview still showed drift with 16 ms spacing, so it uses 33 ms between updates. A reversal from a stripe spacing of about 60 pixels returned to the same spacing. A subsequent sequence of five mixed speeds and a page turn left the spacing near 56 pixels, about 7% smaller. Five high-zoom reversals together preserved 113 pixels, and the final two reversals at the lower scale preserved 56 pixels. These measurements used the same generated PDF and viewer size. Preview can still change scale. Panel does not read or override a document’s zoom setting.
+
+#### Link timing after the changes
+
+With Screen Sharing closed, eight runs alternated the baseline and revised LinkKit channels in the order A B B A B A A B. Each version had 800 measured encrypted round trips, equally split between pinch and scroll. Each run excluded 20 warmups. All messages were acknowledged. The test bypassed display rendering and the pinch delivery timer.
+
+| Round trip |  Median |      p95 |       p99 |   Maximum | Over 16.7 ms | Over 50 ms |
+| ---------- | ------: | -------: | --------: | --------: | -----------: | ---------: |
+| Baseline   | 8.91 ms | 47.47 ms | 108.59 ms | 340.07 ms |          211 |         35 |
+| Revised    | 8.83 ms | 48.88 ms | 120.09 ms | 235.82 ms |          198 |         37 |
+
+The revised channel queues the next read before processing the current batch and avoids copying whole frames. The observed maximum fell, but p95 and p99 rose. These runs do not establish a consistent reduction in network delays. Trials with a different network service class and a process activity assertion did not improve the results, so Panel uses default scheduling.
+
+In a separate local test on the Air, encoding and decoding 64 mixed scroll and gesture messages per batch took 2.58–2.76 ms at p95 before and 1.99–2.47 ms after, across two runs per version with 1,000 measured batches each. This stress test isolates frame handling and does not measure network latency.
 
 ### Physical checks
 
