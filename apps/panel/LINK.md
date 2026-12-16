@@ -24,6 +24,36 @@ Gesture classification uses undocumented fields. Compare [Orbit’s forwarding d
 
 The macOS 27.2 sender and macOS 26.7.4 receiver exchanged 27 messages over a temporary encrypted LinkKit channel. The receiver counted seven magnify events, seven rotate events, four navigation swipes and seven scroll events between entry and exit. A test sink checked the events in memory and received no keyboard input. This establishes transport and decoding only.
 
+### Live receiver checks
+
+A MacBook Air running macOS 27.2 sent generated events to a Mac mini running macOS 26.7.4. A temporary signed Air build fed each event directly to the input handler on a test relay. The saved Link connection carried them to the normal mini build. These checks exercise delivery to Preview and the Dock. They skip the physical trackpad, keyboard, event tap and edge handoff.
+
+- Preview scrolled and panned in both directions, responded to pinch and smart zoom, and rotated a disposable PDF 90° and back. Momentum sequences moved the view both ways. A pinch followed by its inverse left a small zoom difference.
+- Discrete vertical swipes moved a four-page PDF from page 2 to 3 and back. **Horizontal page navigation failed.** Both directions went back a page. Check page numbers separately from horizontal panning.
+- Two round trips between the desktop and a full-screen app worked. A cancelled swipe kept the original Space. Mission Control opened and closed with nonzero initial motion. The first vertical sequence starting at zero had no visible effect. App Exposé did not open with either one or two Preview windows.
+- F1 and F2 changed the reported Dell brightness from 70.25% to 64% and back. F11 and F12 moved speaker volume from 37.5% to 31.25% and back. F10 toggled mute on and off. These are software readings.
+
+#### Timing on the test pair
+
+The same generated PDF ran through PDFKit locally on each Mac. Each result is the median of five run medians, with 100 operations per run. Offscreen layout and bitmap drawing exclude input capture, transport and display presentation.
+
+| Local work          | Air (ms) | Mini (ms) |
+| ------------------- | -------: | --------: |
+| Vertical scroll     |    0.053 |     0.018 |
+| Horizontal pan      |    0.026 |     0.008 |
+| Scale change        |    0.149 |     0.062 |
+| Quarter turn        |    0.299 |     0.039 |
+| Draw 1000 × 1400 px |    2.644 |     0.553 |
+
+A separate encrypted LinkKit channel timed event delivery, decoding on the mini and acknowledgment back to the Air. Each run alternated scroll and pinch, discarded 20 warmups and measured 100 samples per gesture. The receiver decoded into memory. Round trips exclude onscreen rendering and cannot establish finger-to-screen latency.
+
+| Screen Sharing | Scroll median / p95 (ms) | Pinch median / p95 (ms) |
+| -------------- | -----------------------: | ----------------------: |
+| Connected      |             8.48 / 46.31 |            8.99 / 42.62 |
+| Closed         |             8.90 / 33.93 |            9.29 / 36.46 |
+
+With the viewer closed, the slowest round trips were 95 ms for scroll and 128 ms for pinch. A single run per condition cannot establish the cause of these delays.
+
 ### Physical checks
 
 Use a physical trackpad and watch both screens. Record any unsupported gesture or local action, including the app and macOS version. A decoded event alone cannot demonstrate that a remote app or the Dock accepted it.
