@@ -2,4 +2,5 @@ targets:
   macos:
     bundleIdentifier: app.vezham.panel
     deploymentTarget: '26.0'
+    developmentTeam: P9W66784XL
     distribution: debugging

@@ -11,7 +11,20 @@ pnpm vx
 pnpm nx run panel:serve
 ```
 
-Click the three vertical sliders in the menu bar. Panel has no Dock window. The build produces `dist/Panel.app` for the current architecture. This development build uses an ad hoc signature. For repeated testing, quit Panel before replacing it and use a consistent app location. macOS may request permissions again after a rebuild.
+Click the three vertical sliders in the menu bar. Panel has no Dock window. The build produces `dist/Panel.app` for the current architecture.
+
+### Development signing
+
+On the build Mac, use Xcode → Settings → Apple Accounts → Vezham → Manage Certificates to create an Apple Development certificate for the team in [vx.deploy.yaml](vx.deploy.yaml). Keep the private key on that Mac. If the Keychain contains several valid development identities, run `security find-identity -v -p codesigning` and set `PANEL_SIGNING_IDENTITY` to the 40-character SHA-1 of the intended identity in your shell.
+
+```sh
+pnpm nx run panel:check-signing
+pnpm nx run panel:build
+```
+
+The check signs two temporary versions with different code hashes and verifies each against the other’s designated requirement. It leaves your installed app alone. A build checks the team, signature and previous app identity before replacing the bundle. Missing or ambiguous credentials stop the build.
+
+Quit Panel before updating. Keep the same app path on each Mac and copy the entire signed bundle to the other Mac without re-signing it. When intentionally changing signing identity, first move the previous build out of `dist`. macOS may request one approval on each Mac for Accessibility, Local Network or the existing Link Keychain item. Keep the pairing and use **Link → Retry** if necessary.
 
 ## Displays
 

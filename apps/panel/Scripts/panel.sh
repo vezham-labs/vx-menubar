@@ -33,16 +33,16 @@ JS
     swift Scripts/icon.swift "$generated/Panel.iconset"
     iconutil -c icns "$generated/Panel.iconset" -o "$generated/Panel.icns"
     ;;
-  build-mac)
+  build-mac|check-signing)
     swift build --scratch-path "$scratch" --jobs 4 -c release --product Panel
-    contents="$app/Contents"
+    stage=$(mktemp -d "$dist/panel/package.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    contents="$stage/Panel.app/Contents"
     mkdir -p "$contents/MacOS" "$contents/Resources"
     install -m 755 "$scratch/release/Panel" "$contents/MacOS/Panel"
     cp "$generated/Info.plist" "$contents/"
     cp "$generated/Panel.icns" Mac/Resources/MonitorControl-License.txt "$contents/Resources/"
-    codesign --force --sign - "$app"
-    codesign --verify --strict "$app"
-    echo 'Built dist/Panel.app'
+    bash Scripts/sign.sh "$task" "$stage/Panel.app" "$app"
     ;;
   serve) open "$app" ;;
   *) echo "Unknown Panel task $task" >&2; exit 1 ;;

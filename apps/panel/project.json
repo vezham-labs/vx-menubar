@@ -27,6 +27,16 @@
       "dependsOn": ["generate"],
       "outputs": ["{workspaceRoot}/dist/Panel.app"]
     },
+    "check-signing": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/panel",
+        "command": "bash Scripts/panel.sh check-signing",
+        "forwardAllArgs": false
+      },
+      "dependsOn": ["generate"]
+    },
     "build": {
       "executor": "nx:noop",
       "dependsOn": ["build-mac"],
