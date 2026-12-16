@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.hidsystem
 import LinkKit
 
 @MainActor
@@ -35,13 +36,18 @@ final class EventTap {
           return consumed ? nil : Unmanaged.passUnretained(event)
         }, userInfo: Unmanaged.passUnretained(self).toOpaque())
     else { return false }
-    let runSource = CFMachPortCreateRunLoopSource(nil, tap, 0)
+    guard let runSource = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
+      CFMachPortInvalidate(tap)
+      return false
+    }
     CFRunLoopAddSource(CFRunLoopGetMain(), runSource, .commonModes)
     self.source = runSource
     port = tap
     CGEvent.tapEnable(tap: tap, enable: true)
     return true
   }
+
+  isolated deinit { remove() }
 
   func remove() {
     if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
@@ -51,82 +57,261 @@ final class EventTap {
   }
 }
 
+struct RemoteCursor {
+  struct Press {
+    let right: Bool
+    let count: Int
+    let number: UInt16
+  }
+
+  private(set) var point = CGPoint.zero
+  private(set) var buttons: [Press] = []
+  private var edge = Edge.full
+  private var sequence: UInt16 = 0
+  private var overshoot: CGFloat = 0
+
+  mutating func enter(at fraction: Double, from edge: Edge, in area: CGRect) {
+    self.edge = edge
+    overshoot = 0
+    let inset = min(12, max(0, area.width - 1) / 2)
+    point = CGPoint(
+      x: edge.isLeft ? area.maxX - 1 - inset : area.minX + inset,
+      y: area.minY + max(0, area.height - 1) * min(1, max(0, fraction)))
+  }
+
+  mutating func press(right: Bool, down: Bool, count: Int) -> Press? {
+    overshoot = 0
+    let index = buttons.firstIndex { $0.right == right }
+    if !down {
+      guard let index else { return nil }
+      return buttons.remove(at: index)
+    }
+    guard index == nil else { return nil }
+    sequence &+= 1
+    let press = Press(right: right, count: min(3, max(1, count)), number: sequence)
+    buttons.append(press)
+    return press
+  }
+
+  mutating func move(_ x: Int, _ y: Int, in area: CGRect) -> Double? {
+    let dx = CGFloat(max(-4096, min(4096, x)))
+    let dy = CGFloat(max(-4096, min(4096, y)))
+    let next = point.x + dx
+    point.x = min(area.maxX - 1, max(area.minX, next))
+    point.y = min(area.maxY - 1, max(area.minY, point.y + dy))
+
+    // vx-bot/NOTE: Require an outward push. A drag or a vertical pass along the edge
+    // must not prime an immediate return when the button lifts.
+    let past = edge.isLeft ? next - point.x : point.x - next
+    if buttons.isEmpty && past > 0 && abs(dx) >= abs(dy) {
+      overshoot += past
+    } else {
+      overshoot = 0
+    }
+    guard overshoot >= 5 else { return nil }
+    return (point.y - area.minY) / max(1, area.height - 1)
+  }
+}
+
+struct RemoteKeys {
+  struct Stroke {
+    let code: UInt16
+    let down: Bool
+    let modifier: Bool
+    let flags: CGEventFlags
+    let repeating: Bool
+  }
+
+  private static let modifiers: [UInt16: (flag: CGEventFlags, side: UInt64)] = [
+    54: (.maskCommand, UInt64(NX_DEVICERCMDKEYMASK)),
+    55: (.maskCommand, UInt64(NX_DEVICELCMDKEYMASK)),
+    56: (.maskShift, UInt64(NX_DEVICELSHIFTKEYMASK)),
+    60: (.maskShift, UInt64(NX_DEVICERSHIFTKEYMASK)),
+    58: (.maskAlternate, UInt64(NX_DEVICELALTKEYMASK)),
+    61: (.maskAlternate, UInt64(NX_DEVICERALTKEYMASK)),
+    59: (.maskControl, UInt64(NX_DEVICELCTLKEYMASK)),
+    62: (.maskControl, UInt64(NX_DEVICERCTLKEYMASK)),
+    63: (.maskSecondaryFn, 0),
+  ]
+  private static let allowed: CGEventFlags = [
+    .maskShift, .maskControl, .maskAlternate, .maskCommand, .maskSecondaryFn, .maskNumericPad,
+    .maskAlphaShift,
+  ]
+  private var held: [UInt16] = []
+
+  static func modifierDown(_ code: UInt16, flags: CGEventFlags) -> Bool? {
+    guard let modifier = modifiers[code] else { return nil }
+    // vx-bot/NOTE: The common mask stays set when one of two Shift keys lifts.
+    if modifiers.values.contains(where: {
+      $0.flag == modifier.flag && flags.rawValue & $0.side != 0
+    }) {
+      return flags.rawValue & modifier.side != 0
+    }
+    return flags.contains(modifier.flag)
+  }
+
+  var flags: CGEventFlags {
+    held.reduce(into: CGEventFlags()) { result, code in
+      if let modifier = Self.modifiers[code] {
+        result.formUnion(modifier.flag)
+        result.formUnion(CGEventFlags(rawValue: modifier.side))
+      }
+    }
+  }
+
+  mutating func change(_ code: UInt16, down: Bool, mask: UInt64, repeating: Bool) -> Stroke? {
+    guard code < 128 else { return nil }
+    let modifier = Self.modifiers[code] != nil
+    let index = held.firstIndex(of: code)
+    if down {
+      if repeating {
+        guard !modifier, index != nil else { return nil }
+      } else {
+        guard index == nil else { return nil }
+        held.append(code)
+      }
+    } else {
+      guard let index else { return nil }
+      held.remove(at: index)
+    }
+    var eventFlags = flags
+    if !modifier { eventFlags.formUnion(CGEventFlags(rawValue: mask).intersection(Self.allowed)) }
+    return Stroke(
+      code: code, down: down, modifier: modifier, flags: eventFlags, repeating: down && repeating)
+  }
+
+  mutating func release() -> [Stroke] {
+    let reversed = held.reversed()
+    let order =
+      reversed.filter { Self.modifiers[$0] == nil } + reversed.filter { Self.modifiers[$0] != nil }
+    return order.compactMap { change($0, down: false, mask: 0, repeating: false) }
+  }
+}
+
 @MainActor
 final class RemotePointer {
   private(set) var active = false
-  private var point = CGPoint.zero
-  private var buttons = Set<Bool>()
-  private var keys = Set<UInt16>()
-  private var flags = CGEventFlags()
+  private var cursor = RemoteCursor()
+  private var keyboard = RemoteKeys()
   private let source = CGEventSource(stateID: .privateState)
   private var bounds: CGRect { CGDisplayBounds(CGMainDisplayID()) }
-  private let allowed: CGEventFlags = [
-    .maskShift, .maskControl, .maskAlternate, .maskCommand, .maskSecondaryFn, .maskNumericPad,
-  ]
 
-  func enter(at fraction: Double) {
+  func enter(at fraction: Double, from edge: Edge) {
     release()
+    guard fraction.isFinite, !bounds.isEmpty else { return }
+    cursor.enter(at: fraction, from: edge, in: bounds)
     active = true
-    point = CGPoint(
-      x: bounds.minX + 8, y: bounds.minY + (bounds.height - 1) * min(1, max(0, fraction)))
     mouse(.mouseMoved)
   }
 
-  private func mouse(_ kind: CGEventType, right: Bool = false, count: Int = 0) {
-    let event = CGEvent(
-      mouseEventSource: source, mouseType: kind, mouseCursorPosition: point,
-      mouseButton: right ? .right : .left)
-    event?.flags = flags
-    event?.setIntegerValueField(.mouseEventClickState, value: Int64(count))
-    event?.post(tap: .cghidEventTap)
+  private func mouse(_ kind: CGEventType, press: RemoteCursor.Press? = nil, delta: CGPoint = .zero)
+  {
+    guard
+      let event = CGEvent(
+        mouseEventSource: source, mouseType: kind, mouseCursorPosition: cursor.point,
+        mouseButton: press?.right == true ? .right : .left)
+    else { return }
+    event.flags = keyboard.flags
+    event.setIntegerValueField(.mouseEventDeltaX, value: Int64(delta.x.rounded()))
+    event.setIntegerValueField(.mouseEventDeltaY, value: Int64(delta.y.rounded()))
+    if let press {
+      event.setIntegerValueField(.mouseEventClickState, value: Int64(press.count))
+      event.setIntegerValueField(.mouseEventNumber, value: Int64(press.number))
+      event.setDoubleValueField(
+        .mouseEventPressure, value: kind == .leftMouseUp || kind == .rightMouseUp ? 0 : 1)
+    }
+    event.post(tap: .cghidEventTap)
   }
 
   func move(_ x: Int, _ y: Int) -> Double? {
-    let area = bounds
-    point.x += CGFloat(max(-4096, min(4096, x)))
-    point.y = min(area.maxY - 1, max(area.minY, point.y + CGFloat(max(-4096, min(4096, y)))))
-    if point.x < area.minX && buttons.isEmpty {
+    guard active else { return nil }
+    let previous = cursor.point
+    if let fraction = cursor.move(x, y, in: bounds) {
       release()
-      return (point.y - area.minY) / max(1, area.height)
+      return fraction
     }
-    point.x = min(area.maxX - 1, max(area.minX, point.x))
-    mouse(
-      buttons.contains(false)
-        ? .leftMouseDragged : buttons.contains(true) ? .rightMouseDragged : .mouseMoved,
-      right: buttons.contains(true))
+    guard cursor.point != previous else { return nil }
+    let delta = CGPoint(x: cursor.point.x - previous.x, y: cursor.point.y - previous.y)
+    if let press = cursor.buttons.last {
+      mouse(press.right ? .rightMouseDragged : .leftMouseDragged, press: press, delta: delta)
+    } else {
+      mouse(.mouseMoved, delta: delta)
+    }
     return nil
   }
 
   func button(_ right: Bool, down: Bool, count: Int) {
-    if down { buttons.insert(right) } else { buttons.remove(right) }
+    guard active, let press = cursor.press(right: right, down: down, count: count) else { return }
     mouse(
       right ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .leftMouseDown : .leftMouseUp),
-      right: right, count: min(3, max(1, count)))
+      press: press)
+  }
+
+  static func scrollDelta(_ event: CGEvent) -> (x: Int, y: Int) {
+    let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
+    func axis(_ point: CGEventField, _ fixed: CGEventField, _ line: CGEventField) -> Int {
+      scrollPoints(
+        points: event.getIntegerValueField(point), fixed: event.getDoubleValueField(fixed),
+        lines: event.getIntegerValueField(line), continuous: continuous)
+    }
+    return (
+      axis(
+        .scrollWheelEventPointDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis2,
+        .scrollWheelEventDeltaAxis2),
+      axis(
+        .scrollWheelEventPointDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis1,
+        .scrollWheelEventDeltaAxis1)
+    )
+  }
+
+  nonisolated static func scrollPoints(points: Int64, fixed: Double, lines: Int64, continuous: Bool)
+    -> Int
+  {
+    if points != 0 { return Int(max(-4096, min(4096, points))) }
+    let delta = fixed.isFinite && fixed != 0 ? fixed : Double(lines)
+    let pixels = continuous ? delta : delta * 10
+    return Int(max(-4096, min(4096, pixels.rounded())))
   }
 
   func scroll(_ x: Int, _ y: Int) {
+    guard active, x != 0 || y != 0 else { return }
+    let dx = max(-4096, min(4096, x))
+    let dy = max(-4096, min(4096, y))
     let event = CGEvent(
-      scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(clamping: y),
-      wheel2: Int32(clamping: x), wheel3: 0)
-    event?.location = point
-    event?.flags = flags
+      scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(dy),
+      wheel2: Int32(dx), wheel3: 0)
+    event?.location = cursor.point
+    event?.flags = keyboard.flags
+    event?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+    event?.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(dy))
+    event?.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(dx))
     event?.post(tap: .cghidEventTap)
   }
 
+  nonisolated static func modifierDown(_ code: UInt16, flags: CGEventFlags) -> Bool? {
+    RemoteKeys.modifierDown(code, flags: flags)
+  }
+
   func key(_ code: UInt16, down: Bool, mask: UInt64, repeating: Bool) {
-    guard code < 128 else { return }
-    if down { keys.insert(code) } else { keys.remove(code) }
-    flags = CGEventFlags(rawValue: mask).intersection(allowed)
-    let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
-    event?.flags = flags
-    if repeating { event?.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+    guard active, let stroke = keyboard.change(code, down: down, mask: mask, repeating: repeating)
+    else { return }
+    send(stroke)
+  }
+
+  private func send(_ stroke: RemoteKeys.Stroke) {
+    let event = CGEvent(keyboardEventSource: source, virtualKey: stroke.code, keyDown: stroke.down)
+    if stroke.modifier { event?.type = .flagsChanged }
+    event?.flags = stroke.flags
+    event?.setIntegerValueField(.keyboardEventAutorepeat, value: stroke.repeating ? 1 : 0)
     event?.post(tap: .cghidEventTap)
   }
 
   func release() {
-    for keyCode in keys { key(keyCode, down: false, mask: 0, repeating: false) }
-    flags = []
-    for right in buttons { button(right, down: false, count: 1) }
+    guard active else { return }
+    for press in cursor.buttons.reversed() {
+      button(press.right, down: false, count: press.count)
+    }
+    for stroke in keyboard.release() { send(stroke) }
     active = false
   }
 }

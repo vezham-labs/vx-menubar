@@ -6,10 +6,11 @@ public enum Message: Codable, Equatable, Sendable {
   case offer(UUID, String, Data)
   case accept(String, Data)
   case paired
-  case levels(brightness: Double, contrast: Double?, volume: Double?)
-  case adjust(UInt8, Double)
+  case levels([RemoteLevels])
+  case inputAllowed(Bool)
+  case adjust(String, UInt8, Double)
   case ping
-  case enter(Double)
+  case enter(Double, Edge)
   case leave(Double)
   case move(Int, Int)
   case button(Bool, Bool, Int)
@@ -19,6 +20,7 @@ public enum Message: Codable, Equatable, Sendable {
 }
 
 public struct FrameBuffer {
+  static let limit = 16 * 1024
   private var data = Data()
   public init() {}
   public mutating func receive(_ input: Data) throws -> [Message] {
@@ -26,11 +28,11 @@ public struct FrameBuffer {
     var result: [Message] = []
     while let end = data.firstIndex(of: 10) {
       let frame = data[..<end]
-      guard frame.count <= 512 else { throw Failure.invalid }
+      guard frame.count <= Self.limit else { throw Failure.invalid }
       result.append(try JSONDecoder().decode(Message.self, from: frame))
       data.removeSubrange(...end)
     }
-    if data.count > 512 { throw Failure.invalid }
+    if data.count > Self.limit { throw Failure.invalid }
     return result
   }
 }
@@ -231,7 +233,9 @@ public final class Channel {
 
   public func send(_ message: Message) {
     guard ready, let client = connection else { return }
-    guard outstanding < 128, var bytes = try? JSONEncoder().encode(message) else {
+    guard outstanding < 128, var bytes = try? JSONEncoder().encode(message),
+      bytes.count <= FrameBuffer.limit
+    else {
       fail("Connection too slow.")
       return
     }

@@ -1,11 +1,19 @@
 import AppKit
 import DisplayKit
+import LinkKit
 import SwiftUI
 
 @MainActor
 final class PanelModel: ObservableObject {
   @Published var screens: [Screen] = []
-  @Published var audio = OutputAudio()
+  @Published var audio = OutputAudio() {
+    didSet {
+      if oldValue.id != audio.id || oldValue.name != audio.name {
+        remoteControls.detach(.output(oldValue.id, oldValue.name))
+      }
+    }
+  }
+  private var remoteControls = RemoteControls()
   @Published var probing = false
   @Published var error: String?
   @Published var showLink = false
@@ -53,25 +61,9 @@ final class PanelModel: ObservableObject {
     }
     link.mirror = { [weak self] in self?.toggleMirroring() }
     link.media = { [weak self] in self?.handleMedia($0, pressed: $1, remote: $2) ?? false }
-    link.levels = { [weak self] in
-      guard let self, let display = screens.first(where: { $0.id == CGMainDisplayID() }) else {
-        return nil
-      }
-      poll()
-      guard let brightness = display.values[.brightness] else { return nil }
-      return .levels(
-        brightness: brightness, contrast: display.values[.contrast],
-        volume: display.values[.volume] ?? audio.volume)
-    }
-    link.adjust = { [weak self] control, amount in
-      guard let self, let display = screens.first(where: { $0.id == CGMainDisplayID() }) else {
-        return
-      }
-      if control == .volume && display.values[.volume] == nil {
-        volume(amount)
-      } else {
-        display.change(control, amount)
-      }
+    link.levels = { [weak self] in self?.remoteLevels() ?? [] }
+    link.adjust = { [weak self] id, control, amount in
+      self?.adjustRemote(id, control: control, amount: amount)
     }
     waitingForMenu = launch && options.startup == .wait
     if !waitingForMenu { refresh() }
@@ -142,7 +134,10 @@ final class PanelModel: ObservableObject {
       }
       return candidate
     }
-    for removed in old where !next.contains(where: { $0 === removed }) { removed.stop() }
+    for removed in old where !next.contains(where: { $0 === removed }) {
+      remoteControls.detach(.display(ObjectIdentifier(removed)))
+      removed.stop()
+    }
     screens = next
     for screen in next { screen.smoothBrightness = options.smoothBrightness }
     audio = OutputAudio()
@@ -179,7 +174,7 @@ final class PanelModel: ObservableObject {
 
   func volume(_ value: Double) {
     let device = OutputAudio()
-    if device.id != audio.id || !device.setVolume(value) {
+    if device.id != audio.id || device.name != audio.name || !device.setVolume(value) {
       error = "Audio output changed or volume is unavailable."
     } else if value > 0 && device.muted == true {
       _ = device.setMute(false)
@@ -187,10 +182,48 @@ final class PanelModel: ObservableObject {
     audio = OutputAudio()
   }
 
-  func mute() {
+  func mute() { setMute(nil) }
+
+  private func setMute(_ requested: Bool?) {
     let device = OutputAudio()
-    if let muted = device.muted, device.id == audio.id { _ = device.setMute(!muted) }
+    if let muted = device.muted, device.id == audio.id, device.name == audio.name {
+      let desired = requested ?? !muted
+      if desired != muted { _ = device.setMute(desired) }
+    }
     audio = OutputAudio()
+  }
+
+  private func remoteLevels() -> [RemoteLevels] {
+    guard suspensions.isEmpty else { return [] }
+    if waitingForMenu { refresh() }
+    poll()
+    var sources = screens.map {
+      RemoteControls.Source(display: $0, name: $0.name, values: $0.values)
+    }
+    sources.append(
+      .init(output: audio.id, name: audio.name, volume: audio.volume, muted: audio.muted))
+    return remoteControls.levels(sources)
+  }
+
+  private func adjustRemote(_ id: String, control: Control, amount: Double) {
+    guard suspensions.isEmpty, !waitingForMenu,
+      let target = remoteControls.resolve(id, control: control, amount: amount)
+    else { return }
+    switch target {
+    case .display(let attachment):
+      guard let screen = screens.first(where: { ObjectIdentifier($0) == attachment }),
+        CGDisplayIsOnline(screen.id) != 0,
+        ApplePanel.identity(screen.id, name: screen.identity.name) == screen.identity
+      else { return }
+      screen.change(control, amount)
+    case .output(let device, let name):
+      guard audio.id == device, audio.name == name else { return }
+      switch control {
+      case .volume: volume(amount)
+      case .mute: setMute(amount == 1)
+      default: break
+      }
+    }
   }
 
   func poll() {

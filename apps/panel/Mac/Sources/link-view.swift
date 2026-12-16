@@ -6,96 +6,266 @@ import SwiftUI
 struct LinkView: View {
   @ObservedObject var link: LinkModel
   @State private var receiver = false
+
+  private var selected: TrustedPeer? {
+    link.peers.first { $0.id == link.selected } ?? link.peers.first
+  }
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 13) {
-      if link.state == .idle {
+    ViewThatFits(in: .vertical) {
+      modules
+      ScrollView { modules }.frame(height: 530)
+    }
+    .frame(width: 292).frame(maxHeight: 530).fixedSize(horizontal: false, vertical: true)
+    .onChange(of: link.adding, initial: true) { _, adding in
+      link.discover(adding)
+      if !adding { receiver = false }
+    }
+    .onDisappear { link.discover(false) }
+  }
+
+  private var modules: some View {
+    VStack(spacing: PanelView.spacing) {
+      if !link.adding, let selected {
+        SavedMac(link: link, peer: selected).id(selected.id)
+      } else {
+        pair
+      }
+      if !link.notice.isEmpty {
+        Text(link.notice).font(.callout).foregroundStyle(.orange)
+          .fixedSize(horizontal: false, vertical: true).panelCard()
+      }
+      if !link.accessible {
+        VStack(alignment: .leading, spacing: 5) {
+          Text("Keyboard and pointer sharing needs Accessibility access.").supporting()
+          PrivacyButton()
+        }.panelCard()
+      }
+    }.frame(width: 292)
+  }
+
+  @ViewBuilder private var pair: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Label("Add Mac", systemImage: "link").moduleTitle()
+        Spacer()
+        if !link.peers.isEmpty || link.state == .connecting || link.state == .inviting {
+          Button("Cancel", action: link.cancelPairing).buttonStyle(.borderless)
+        }
+      }
+      if link.state == .inviting {
+        invitation
+      } else if link.state == .connecting {
+        HStack {
+          ProgressView().controlSize(.small)
+          Text("Pairing with the other Mac…").supporting()
+        }
+      } else {
         Picker("Role", selection: $receiver) {
           Text("Control a Mac").tag(false)
           Text("Receive here").tag(true)
-        }.labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(maxWidth: .infinity)
+        }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
+          .onChange(of: receiver) { _, _ in link.code = "" }
         if receiver {
-          Label("Use this Mac as the receiver", systemImage: "desktopcomputer").font(.headline)
           Text(
-            "Anyone with this one-time key can control this desktop and its display. Only share it with your own Mac."
+            "The paired Mac can adjust this Mac’s displays and sound. Only share the key with a Mac you trust."
           ).supporting()
-          Button("Create pairing key", action: link.invite).buttonStyle(.glassProminent)
-            .controlSize(.large).frame(maxWidth: .infinity)
-        } else {
-          Text("On the other Mac, choose Link → Receive here to create a pairing key.")
-            .supporting()
-          TextField("Host name or IP address", text: $link.host)
-            .textFieldStyle(.roundedBorder).controlSize(.large)
-          SecureField("One-time key", text: $link.code).textFieldStyle(.roundedBorder).controlSize(
-            .large)
-          Picker("Right edge", selection: $link.edge) {
-            ForEach(Edge.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+          Toggle("Allow keyboard and pointer", isOn: $link.allowInput)
+            .toggleStyle(.switch).controlSize(.small)
+          if link.allowInput {
+            Text("The other Mac can also type and click on this Mac.").supporting()
           }
-          Button("Connect", action: link.connect).buttonStyle(.glassProminent).controlSize(.large)
-            .frame(maxWidth: .infinity)
-            .disabled(link.host.isEmpty || Channel.normalize(link.code).count != 24)
+          Button("Create pairing key", action: link.invite)
+            .buttonStyle(.glassProminent).controlSize(.large).frame(maxWidth: .infinity)
+        } else {
+          controller
         }
-        Text(
-          "Both Macs need Accessibility access and a connection to the same local network."
-        ).supporting()
+      }
+    }.panelCard()
+    Text(
+      "Panel saves a key in Keychain so these Macs can reconnect automatically on your local network."
+    )
+    .supporting().panelCard()
+  }
+
+  private var invitation: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(
+        "Choose this Mac on the controller or enter its host name. Enter the key within two minutes."
+      ).supporting()
+      Text(link.localHost).font(.body.monospaced()).textSelection(.enabled)
+        .lineLimit(1).truncationMode(.middle).help(link.localHost)
+      let characters = Array(link.code)
+      let groups = stride(from: 0, to: characters.count, by: 6).map {
+        String(characters[$0..<min($0 + 6, characters.count)])
+      }
+      Text(groups.joined(separator: " "))
+        .font(.system(size: 15, weight: .semibold, design: .monospaced))
+        .lineLimit(1).minimumScaleFactor(0.7).textSelection(.enabled).privacySensitive()
+      Text(
+        link.allowInput
+          ? "Allows display, sound, keyboard and pointer control."
+          : "Allows display and sound control only."
+      ).supporting()
+    }
+  }
+
+  @ViewBuilder private var controller: some View {
+    Text("On the other Mac, choose Link → Receive here and create a pairing key.").supporting()
+    Picker("Nearby", selection: $link.service) {
+      Text("Enter address…").tag("")
+      ForEach(link.nearby, id: \.self) { name in
+        Text(name.hasPrefix("pair-") ? String(name.dropFirst(5)) : name).tag(name)
+      }
+      if !link.service.isEmpty && !link.nearby.contains(link.service) {
+        Text("Unavailable").tag(link.service)
+      }
+    }.lineLimit(1).truncationMode(.middle)
+    if link.service.isEmpty {
+      TextField("Host name or IP address", text: $link.host)
+        .textFieldStyle(.roundedBorder).controlSize(.large)
+    }
+    if !link.discoveryNotice.isEmpty { Text(link.discoveryNotice).supporting() }
+    SecureField("One-time key", text: $link.code)
+      .textFieldStyle(.roundedBorder).controlSize(.large)
+    EdgePicker(edge: $link.edge)
+    let hasTarget =
+      link.service.isEmpty
+      ? !link.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      : link.nearby.contains(link.service)
+    Button("Pair Mac", action: link.connect)
+      .buttonStyle(.glassProminent).controlSize(.large).frame(maxWidth: .infinity)
+      .disabled(!hasTarget || Channel.normalize(link.code).count != 24)
+  }
+}
+
+private struct EdgePicker: View {
+  @Binding var edge: LinkKit.Edge
+  var body: some View {
+    Picker("Switch edge", selection: $edge) {
+      Text("Full right").tag(LinkKit.Edge.full)
+      Text("Upper right").tag(LinkKit.Edge.upper)
+      Text("Lower right").tag(LinkKit.Edge.lower)
+      Text("Full left").tag(LinkKit.Edge.left)
+    }
+  }
+}
+
+private struct SavedMac: View {
+  @ObservedObject var link: LinkModel
+  let peer: TrustedPeer
+  @State private var confirming = false
+  @State private var targetID: String?
+
+  private var connected: Bool { peer.enabled && link.online.contains(peer.id) }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 9) {
+      HStack {
+        Text("Saved Macs").moduleTitle()
+        Spacer()
+        Button("Add Mac", systemImage: "plus") { link.adding = true }
+          .buttonStyle(.glass).controlSize(.small)
+      }
+      if link.peers.count > 1 {
+        Picker("Mac", selection: Binding(get: { peer.id }, set: { link.selected = $0 })) {
+          ForEach(link.peers) { mac in
+            Text("\(mac.name) · \(link.status(mac))").tag(mac.id)
+          }
+        }.labelsHidden().frame(maxWidth: .infinity).lineLimit(1).truncationMode(.middle)
       } else {
+        Label(peer.name, systemImage: "desktopcomputer")
+          .font(.headline).lineLimit(1).truncationMode(.middle).help(peer.name)
+      }
+      if confirming {
+        // vx-bot/NOTE: A separate dialog can dismiss the transient menu bar panel.
+        Text("Forget this Mac? You’ll need a new pairing key to reconnect.").supporting()
         HStack {
-          Image(systemName: "lock.shield.fill").foregroundStyle(.teal).font(.title2)
-          Text(stateTitle).font(.headline)
+          Button("Cancel") { confirming = false }
+          Button("Forget Mac", role: .destructive) { link.forget(peer) }
+        }.controlSize(.small)
+      } else {
+        HStack(spacing: 8) {
+          Image(systemName: connected ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(connected ? Color.green : Color.secondary)
+          Text(link.status(peer)).font(.callout)
           Spacer()
-          if link.state == .connecting || link.state == .inviting {
-            ProgressView().controlSize(.small)
-          }
+          if peer.enabled && !connected { Button("Retry") { link.retry(peer) } }
+          Button(peer.enabled ? "Pause" : "Resume") { link.setEnabled(peer, !peer.enabled) }
+          Button("Forget…", role: .destructive) { confirming = true }
+        }.controlSize(.small).buttonStyle(.borderless)
+      }
+    }.panelCard()
+
+    if !confirming && peer.enabled {
+      if connected && !peer.receiving { remote }
+      VStack(alignment: .leading, spacing: 8) {
+        Toggle(
+          peer.receiving ? "Allow keyboard and pointer" : "Share keyboard and pointer",
+          isOn: Binding(get: { peer.input }, set: { link.setInput(peer, $0) })
+        )
+        .toggleStyle(.switch).controlSize(.small)
+        if !peer.receiving && peer.input {
+          EdgePicker(edge: Binding(get: { peer.edge }, set: { link.setEdge(peer, $0) }))
         }
-        if link.state == .inviting {
-          Text(
-            "On the controller, enter this host and key within two minutes. Keep this key private."
-          ).supporting()
-          Text(link.localHost).font(.body.monospaced()).textSelection(.enabled)
-          let characters = Array(link.code)
-          Text(
-            stride(from: 0, to: characters.count, by: 6).map {
-              String(characters[$0..<min($0 + 6, characters.count)])
-            }.joined(separator: " ")
-          )
-          .font(.system(size: 15, weight: .semibold, design: .monospaced)).minimumScaleFactor(0.7)
-          .lineLimit(1)
-        } else if link.state == .receiving {
-          Text(
-            "The paired Mac can control your keyboard and pointer. Move through the left edge to return."
-          ).supporting()
+        Text(inputHint).supporting()
+      }.panelCard()
+    }
+  }
+
+  private var inputHint: String {
+    if peer.receiving {
+      return peer.input
+        ? "This Mac accepts typing and clicks from \(peer.name), plus display and sound adjustments."
+        : "\(peer.name) can adjust only this Mac’s displays and sound."
+    }
+    guard peer.input else { return "You can still adjust displays and sound." }
+    if connected && !link.availableInput.contains(peer.id) {
+      return "Allow keyboard and pointer access in Panel on the other Mac."
+    }
+    let exit = peer.edge.isLeft ? "right" : "left"
+    return
+      "Cross the selected edge to switch Macs. Press Esc or cross the other Mac’s \(exit) edge to return."
+  }
+
+  private var remote: some View {
+    let targets = link.remote[peer.id] ?? []
+    return VStack(alignment: .leading, spacing: 6) {
+      if let target = targets.first(where: { $0.id == targetID }) ?? targets.first {
+        if targets.count > 1 {
+          Picker("Device", selection: Binding(get: { target.id }, set: { targetID = $0 })) {
+            ForEach(targets) { Text($0.name).tag($0.id) }
+          }.labelsHidden().frame(maxWidth: .infinity).lineLimit(1).truncationMode(.middle)
         } else {
-          Text(link.host).lineLimit(1)
-          if !link.remote.isEmpty {
-            VStack(spacing: 12) {
-              ForEach([Control.brightness, .contrast, .volume], id: \.self) { key in
-                if let value = link.remote[key] {
-                  ControlSlider(key: key, value: value) { link.setRemote(key, $0) }
-                }
-              }
+          Text(target.name).moduleTitle().help(target.name)
+        }
+        VStack(spacing: 4) {
+          if let value = target.brightness {
+            ControlSlider(key: .brightness, value: value) {
+              link.setRemote(peer, target, .brightness, $0)
             }
           }
-          Text(
-            "Move through the right edge (\(link.edge.rawValue.lowercased())) to switch. Press Esc or cross the other Mac’s left edge to return."
-          ).supporting()
-        }
-        Button("End session", role: .destructive) { link.stop() }
+          if let value = target.contrast {
+            ControlSlider(key: .contrast, value: value) {
+              link.setRemote(peer, target, .contrast, $0)
+            }
+          }
+          if let value = target.volume {
+            ControlSlider(key: .volume, value: value) { link.setRemote(peer, target, .volume, $0) }
+          }
+          if let muted = target.muted {
+            Toggle(
+              "Mute",
+              isOn: Binding(
+                get: { muted }, set: { link.setRemote(peer, target, .mute, $0 ? 1 : 0) })
+            )
+            .toggleStyle(.switch).controlSize(.small)
+          }
+        }.id(target.id)
+      } else {
+        Text("No remote controls available yet.").supporting()
       }
-      if !link.notice.isEmpty {
-        Text(link.notice).foregroundStyle(.orange).font(.callout).fixedSize(
-          horizontal: false, vertical: true)
-      }
-      PrivacyButton()
     }.panelCard()
-  }
-  private var stateTitle: String {
-    switch link.state {
-    case .inviting: "Waiting for controller"
-    case .connecting: "Connecting…"
-    case .receiving: "Receiving input"
-    case .linked: "Ready to switch"
-    case .controlling: "Controlling remote Mac"
-    case .idle: "Link"
-    }
   }
 }
 
@@ -112,14 +282,22 @@ struct PrivacyButton: View {
 }
 
 extension LinkModel {
+  fileprivate func status(_ peer: TrustedPeer) -> String {
+    guard peer.enabled else { return "Paused" }
+    guard online.contains(peer.id) else { return "Waiting" }
+    return peer.receiving ? "Receiving" : "Connected"
+  }
+
   var shortStatus: String {
     switch state {
-    case .idle: "Not linked"
-    case .inviting: "Waiting"
-    case .connecting: "Connecting…"
-    case .receiving: "Receiving"
-    case .linked: "Connected"
-    case .controlling: "Controlling"
+    case .inviting: return "Pairing"
+    case .connecting: return "Connecting…"
+    case .controlling: return "Controlling"
+    default:
+      if online.count > 1 { return "\(online.count) linked" }
+      if let active = peers.first(where: { online.contains($0.id) }) { return status(active) }
+      if peers.isEmpty { return "Not linked" }
+      return peers.contains(where: { $0.enabled }) ? "Waiting" : "Paused"
     }
   }
 }

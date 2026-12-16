@@ -18,7 +18,9 @@ import Testing
   var buffer = FrameBuffer()
   #expect(try buffer.receive(data.prefix(3)).isEmpty)
   #expect(try buffer.receive(data.dropFirst(3) + data) == [.move(-9, 40), .move(-9, 40)])
-  #expect(throws: (any Error).self) { _ = try buffer.receive(Data(repeating: 1, count: 513)) }
+  #expect(throws: (any Error).self) {
+    _ = try buffer.receive(Data(repeating: 1, count: 16 * 1024 + 1))
+  }
 }
 
 @Test(arguments: [true, false]) @MainActor func encryptedLoopback(matchingKey: Bool) async throws {

@@ -1,7 +1,7 @@
 import AppKit
+import Combine
 import DisplayKit
 import LinkKit
-import SwiftUI
 import SystemConfiguration
 
 import func Carbon.IsSecureEventInputEnabled
@@ -11,57 +11,131 @@ final class LinkModel: ObservableObject {
   enum State { case idle, inviting, connecting, receiving, linked, controlling }
   @Published private(set) var state = State.idle
   @Published var host = ""
+  @Published var service = ""
   @Published var code = ""
   @Published var edge = Edge.full
+  @Published var allowInput = false
+  @Published var adding: Bool
+  @Published var selected: UUID?
   @Published var notice = ""
+  @Published private(set) var nearby = [String]()
+  @Published private(set) var discoveryNotice = ""
+  @Published private(set) var peers: [TrustedPeer]
+  @Published private(set) var online = Set<UUID>()
+  @Published private(set) var availableInput = Set<UUID>()
+  @Published private(set) var remote = [UUID: [RemoteLevels]]()
   @Published private(set) var mediaKeys = false
-  private let defaults: UserDefaults
-  @Published var remote: [Control: Double] = [:]
-  var levels: () -> Message? = { nil }
-  var adjust: (Control, Double) -> Void = { _, _ in }
+  @Published private(set) var accessible = AXIsProcessTrusted()
+
+  var levels: () -> [RemoteLevels] = { [] }
+  var adjust: (String, Control, Double) -> Void = { _, _, _ in }
   var canMirror: () -> Bool = { false }
   var mirror: () -> Void = {}
   var media: (Int, Bool, Bool) -> Bool = { _, _, _ in false }
-  private let channel = Channel()
-  private let tap = EventTap()
-  private let target = RemotePointer()
-  private var receiving = false
-  private var lastReturn = ContinuousClock.now
-  private var timer: Task<Void, Never>?
+  private let defaults: UserDefaults
+  private let store: TrustStore
+  private let connections: Connections
+  private let discovery = LinkDiscovery()
+  private var pairing: Pairing?
+  private var browsing = false
+  private var started = false
+  private var suspensions = Set<Notification.Name>()
   private var observers: [NSObjectProtocol] = []
-  private var sourceBounds = CGRect.zero
-  private var localFraction = 0.5
-  private var outbound: Bool { state == .linked || state == .controlling }
-  private var trusted: Bool { AXIsProcessTrusted() }
+  private var timer: Task<Void, Never>?
+  private var lastLevels = [UUID: [RemoteLevels]]()
+  private var acknowledge = Set<UUID>()
+  private var advertised = [UUID: Bool]()
+  private let relay = InputRelay()
+  private var inputBlocked = false
+  private var safeInput: Bool { accessible && !IsSecureEventInputEnabled() && suspensions.isEmpty }
 
-  init(defaults: UserDefaults = .standard) {
+  init(defaults: UserDefaults = .standard, storage: TrustStore? = nil, pool: Connections? = nil) {
     self.defaults = defaults
-    channel.onReady = { [weak self] in self?.ready() }
-    channel.onMessage = { [weak self] in self?.receive($0) }
-    channel.onClose = { [weak self] in self?.stop($0) }
-    tap.filter = { [weak self] in self?.handle($0, $1) ?? false }
-    tap.interrupted = { [weak self] in
-      Task { @MainActor in
-        self?.mediaKeys = false
-        self?.stop("Input paused by macOS. Reconnect to continue.")
-      }
+    let store = storage ?? TrustStore(defaults: defaults)
+    self.store = store
+    connections = pool ?? Connections(store: store)
+    peers = store.peers
+    selected = store.peers.first?.id
+    adding = store.peers.isEmpty
+    edge = Routes.suggestion(store.peers)
+    connections.status = { [weak self] in self?.status($0, connected: $1) }
+    connections.message = { [weak self] in self?.receive($1, from: $0) }
+    connections.problem = { [weak self] id, reason in
+      guard let self, let peer = self.peers.first(where: { $0.id == id }) else { return }
+      self.notice = "\(peer.name) — \(reason)"
     }
-    for event in [
-      NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
-      NSWorkspace.screensDidSleepNotification,
-    ] {
+    discovery.changed = { [weak self] names, problem in
+      guard let self else { return }
+      nearby = names
+      discoveryNotice = problem ?? ""
+      if !service.isEmpty && !names.contains(service) { service = "" }
+    }
+    relay.send = { [weak self] in self?.connections.send($1, to: $0) }
+    relay.changed = { [weak self] in self?.updateState() }
+    relay.media = { [weak self] in self?.media($0, $1, $2) ?? false }
+    relay.canMirror = { [weak self] in self?.canMirror() ?? false }
+    relay.mirror = { [weak self] in self?.mirror() }
+    relay.interrupted = { [weak self] in
+      guard let self else { return }
+      inputBlocked = true
+      mediaKeys = false
+      relay.stop()
+      notice = "Input paused. Check Accessibility and Input Monitoring, then retry."
+    }
+  }
+
+  func start() {
+    guard !started else { return }
+    started = true
+    let workspace = NSWorkspace.shared.notificationCenter
+    observe(workspace, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification)
+    observe(
+      workspace, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification)
+    observe(
+      workspace, NSWorkspace.sessionDidResignActiveNotification,
+      NSWorkspace.sessionDidBecomeActiveNotification)
+    observe(
+      DistributedNotificationCenter.default(), .init("com.apple.screenIsLocked"),
+      .init("com.apple.screenIsUnlocked"))
+    connections.resume()
+    updateState()
+  }
+
+  private func observe(
+    _ center: NotificationCenter, _ pause: Notification.Name, _ resume: Notification.Name
+  ) {
+    for event in [pause, resume] {
       observers.append(
-        NSWorkspace.shared.notificationCenter.addObserver(forName: event, object: nil, queue: .main)
-        { [weak self] _ in
-          Task { @MainActor in self?.stop("Sharing stopped when the session changed.") }
+        center.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated {
+            self?.session(pause, paused: event == pause)
+          }
         })
     }
-    observers.append(
-      DistributedNotificationCenter.default().addObserver(
-        forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main
-      ) { [weak self] _ in
-        Task { @MainActor in self?.stop("Sharing stopped on lock.") }
-      })
+  }
+
+  func session(_ reason: Notification.Name, paused: Bool) {
+    if paused {
+      suspensions.insert(reason)
+      cancelPairing()
+      discovery.stop()
+      relay.stop()
+      connections.suspend()
+    } else if suspensions.remove(reason) != nil && suspensions.isEmpty && started {
+      connections.resume()
+      discover(browsing)
+      configureInput()
+    }
+    updateState()
+  }
+
+  func shutdown() {
+    started = false
+    timer?.cancel()
+    pairing?.cancel()
+    discovery.stop()
+    connections.suspend()
+    relay.stop()
   }
 
   var localHost: String {
@@ -69,19 +143,27 @@ final class LinkModel: ObservableObject {
     return ProcessInfo.processInfo.hostName
   }
 
-  private func permission() -> Bool {
-    guard trusted else {
-      notice = "Enable Panel in Privacy & Security → Accessibility, then retry."
-      return false
+  func discover(_ visible: Bool) {
+    browsing = visible
+    guard visible && started && suspensions.isEmpty && pairing == nil else {
+      discovery.stop()
+      nearby = []
+      discoveryNotice = ""
+      return
     }
-    return true
+    discovery.start()
   }
 
   func setMedia(_ enabled: Bool) {
-    if enabled && !permission() { return }
+    accessible = AXIsProcessTrusted()
+    if enabled && !accessible {
+      notice = "Enable Panel in Privacy & Security → Accessibility, then retry."
+      return
+    }
+    inputBlocked = false
     mediaKeys = enabled
     notice = ""
-    configureTap()
+    configureInput()
     if mediaKeys == enabled { defaults.set(enabled, forKey: "panel.mediaKeys") }
   }
 
@@ -89,211 +171,240 @@ final class LinkModel: ObservableObject {
     if defaults.bool(forKey: "panel.mediaKeys") { setMedia(true) }
   }
 
-  private func configureTap() {
-    if !mediaKeys && !outbound {
-      tap.remove()
+  func invite() { pair(receiving: true) }
+  func connect() { pair(receiving: false) }
+
+  private func pair(receiving: Bool) {
+    guard started, pairing == nil, suspensions.isEmpty else { return }
+    let name = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? localHost
+    let exchange = Pairing(name: name, receiving: receiving)
+    let useInput = !receiving || allowInput
+    let route = edge
+    exchange.onSave = { [weak self] id, name, secret in
+      guard let self else { throw CancellationError() }
+      var peer = TrustedPeer(
+        id: id, name: name, receiving: receiving, edge: route, enabled: true, input: useInput)
+      let plan = Routes.reassigning(peer, among: peers)
+      if plan == nil {
+        peer.input = false
+        notice = "That edge is in use. Choose a free edge to enable input."
+      }
+      try store.save(peer, secret: secret)
+      if let change = plan?.first { store.update(change) }
+      selected = id
+      reload()
+    }
+    exchange.onEnd = { [weak self] reason in
+      self?.cancelPairing()
+      if !reason.isEmpty { self?.notice = reason }
+    }
+    notice = ""
+    discovery.stop()
+    pairing = exchange
+    configureInput()
+    state = receiving ? .inviting : .connecting
+    do {
+      if receiving {
+        code = Channel.makeCode()
+        try exchange.channel.listen(code: code, service: LinkDiscovery.invitation(name))
+      } else {
+        let key = code
+        code = ""
+        if service.isEmpty {
+          try exchange.channel.connect(
+            host: host.trimmingCharacters(in: .whitespacesAndNewlines), code: key)
+        } else {
+          try exchange.channel.connect(service: service, code: key)
+        }
+      }
+    } catch {
+      cancelPairing()
+      notice =
+        receiving ? "Cannot accept connections here." : "Check the host and 24-character key."
+    }
+  }
+
+  func cancelPairing() {
+    pairing?.cancel()
+    pairing = nil
+    host = ""
+    code = ""
+    service = ""
+    allowInput = false
+    adding = peers.isEmpty
+    if adding { discover(browsing) }
+    configureInput()
+    updateState()
+  }
+
+  private func reload() {
+    peers = store.peers
+    edge = Routes.suggestion(peers)
+    if !peers.contains(where: { $0.id == selected }) { selected = peers.first?.id }
+    adding = peers.isEmpty
+    connections.refresh()
+    configureInput()
+    updateState()
+  }
+
+  func setEnabled(_ peer: TrustedPeer, _ enabled: Bool) {
+    update(peer) { $0.enabled = enabled }
+  }
+
+  func setInput(_ peer: TrustedPeer, _ value: Bool) {
+    update(peer) { $0.input = value }
+  }
+
+  func setEdge(_ peer: TrustedPeer, _ edge: Edge) {
+    update(peer) { $0.edge = edge }
+  }
+
+  private func update(_ peer: TrustedPeer, change: (inout TrustedPeer) -> Void) {
+    guard var latest = peers.first(where: { $0.id == peer.id }) else { return }
+    change(&latest)
+    guard let changes = Routes.reassigning(latest, among: peers) else {
+      notice = "That edge is in use. Pick a free edge or pause another Mac."
       return
     }
-    if !tap.install(includeInput: outbound) {
-      mediaKeys = false
-      stop("Allow Panel in Accessibility and Input Monitoring, then try again.")
+    inputBlocked = false
+    notice = ""
+    for changed in changes { store.update(changed) }
+    store.update(latest)
+    reload()
+  }
+
+  func forget(_ peer: TrustedPeer) {
+    notice = ""
+    do { try store.forget(peer.id) } catch { notice = error.localizedDescription }
+    reload()
+  }
+
+  func retry(_ peer: TrustedPeer) {
+    inputBlocked = false
+    notice = ""
+    connections.reconnect(peer.id)
+  }
+
+  private func updateState() {
+    let next: State
+    if relay.controlling != nil {
+      next = .controlling
+    } else if pairing != nil {
+      return
+    } else if !started || !suspensions.isEmpty {
+      next = .idle
+    } else if peers.contains(where: { $0.enabled && !$0.receiving }) {
+      next = .linked
+    } else if peers.contains(where: \.enabled) {
+      next = .receiving
+    } else {
+      next = .idle
     }
+    if next != state { state = next }
   }
 
-  func invite() {
-    guard state == .idle, permission() else { return }
-    receiving = true
-    notice = ""
-    state = .inviting
-    code = Channel.makeCode()
-    do { try channel.listen(code: code) } catch { stop("Cannot accept connections on this Mac.") }
+  private func status(_ id: UUID, connected: Bool) {
+    if connected {
+      online.insert(id)
+      notice = ""
+      if timer == nil { poll() }
+    } else {
+      online.remove(id)
+      if online.isEmpty {
+        timer?.cancel()
+        timer = nil
+      }
+      availableInput.remove(id)
+      remote[id] = nil
+      advertised[id] = nil
+      lastLevels[id] = nil
+      acknowledge.remove(id)
+      relay.drop(id)
+    }
+    configureInput()
+    publishLevels()
+    updateState()
   }
 
-  func connect() {
-    guard state == .idle, permission() else { return }
-    receiving = false
-    notice = ""
-    state = .connecting
-    do {
-      try channel.connect(host: host.trimmingCharacters(in: .whitespacesAndNewlines), code: code)
-    } catch { stop("Enter the host and 24-character key shown on the other Mac.") }
-  }
-
-  private func ready() {
-    code = ""
-    state = receiving ? .receiving : .linked
-    configureTap()
-    guard channel.ready else { return }
-    if receiving, let initial = levels() { channel.send(initial) }
+  private func poll() {
     timer = Task { [weak self] in
-      var previous: Message?
       var tick = 0
       while !Task.isCancelled {
-        try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled, let self else { return }
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        guard let self else { return }
         tick += 1
-        if receiving && tick % 4 == 0, let current = levels(), current != previous {
-          channel.send(current)
-          previous = current
-        }
-        if !trusted || IsSecureEventInputEnabled() {
-          stop("Control stopped for a protected input or a permission change.")
-          return
-        }
+        configureInput()
+        if tick % 4 == 0 || !acknowledge.isEmpty { publishLevels() }
       }
     }
   }
 
-  func stop(_ reason: String = "") {
-    let wasActive = state != .idle
-    timer?.cancel()
-    timer = nil
-    channel.stop()
-    target.release()
-    remote.removeAll()
-    if state == .controlling { restore(localFraction) }
-    state = .idle
-    code = ""
-    if wasActive || !mediaKeys { notice = reason }
-    if wasActive { configureTap() } else if !mediaKeys { tap.remove() }
-  }
-
-  private func restore(_ fraction: Double) {
-    let y = sourceBounds.minY + max(0, min(1, fraction)) * (sourceBounds.height - 1)
-    CGWarpMouseCursorPosition(CGPoint(x: sourceBounds.maxX - 28, y: y))
-    CGDisplayShowCursor(CGMainDisplayID())
-    lastReturn = .now
-    state = .linked
-  }
-
-  func setRemote(_ key: Control, _ value: Double) {
-    guard outbound, (0...1).contains(value) else { return }
-    remote[key] = value
-    channel.send(.adjust(key.rawValue, value))
-  }
-
-  private func receive(_ message: Message) {
-    guard !IsSecureEventInputEnabled(), trusted else {
-      stop("Protected input. Sharing stopped.")
-      return
-    }
-    if !receiving {
-      if case .levels(let brightness, let contrast, let volume) = message {
-        remote[.brightness] = min(1, max(0, brightness))
-        remote[.contrast] = contrast.map { min(1, max(0, $0)) }
-        remote[.volume] = volume.map { min(1, max(0, $0)) }
-      }
-      if case .leave(let y) = message, state == .controlling { restore(edge.home(y)) }
-      return
-    }
-    guard state == .receiving else { return }
-    if case .adjust(let raw, let value) = message, let key = Control(rawValue: raw), key != .mute,
-      (0...1).contains(value)
+  private func publishLevels() {
+    let receivers = peers.filter { $0.receiving && online.contains($0.id) }
+    guard !receivers.isEmpty, suspensions.isEmpty else { return }
+    let current = levels()
+    for peer in receivers where acknowledge.remove(peer.id) != nil || lastLevels[peer.id] != current
     {
-      adjust(key, value)
-      return
-    }
-    if case .enter(let y) = message {
-      target.enter(at: y)
-      return
-    }
-    guard target.active else { return }
-    switch message {
-    case .leave: target.release()
-    case .move(let dx, let dy):
-      if let y = target.move(dx, dy) { channel.send(.leave(y)) }
-    case .button(let right, let down, let count): target.button(right, down: down, count: count)
-    case .scroll(let dx, let dy): target.scroll(dx, dy)
-    case .key(let code, let down, let flags, let repeated):
-      target.key(code, down: down, mask: flags, repeating: repeated)
-    case .media(let code): _ = media(code, true, true)
-    default: break
+      lastLevels[peer.id] = current
+      connections.send(.levels(current), to: peer.id)
     }
   }
 
-  private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
-    let active = state == .controlling
-    if type.rawValue == 14 {
-      guard let ns = NSEvent(cgEvent: event), ns.subtype.rawValue == 8 else { return false }
-      let key = (ns.data1 >> 16) & 65535
-      let pressed = (ns.data1 >> 8) & 255 == 10
-      guard [0, 1, 2, 3, 7].contains(key) else { return false }
-      if active {
-        if pressed { channel.send(.media(key)) }
-        return true
+  private func configureInput() {
+    let trusted = AXIsProcessTrusted()
+    if trusted != accessible { accessible = trusted }
+    let allow = safeInput && !inputBlocked
+    let live = peers.filter { $0.enabled && online.contains($0.id) && $0.input && allow }
+    let routes =
+      pairing == nil ? live.filter { !$0.receiving && availableInput.contains($0.id) } : []
+    let hosts = Set(live.filter(\.receiving).map(\.id))
+    for peer in peers where peer.receiving && online.contains(peer.id) {
+      let permitted = hosts.contains(peer.id)
+      if advertised[peer.id] != permitted {
+        advertised[peer.id] = permitted
+        connections.send(.inputAllowed(permitted), to: peer.id)
       }
-      if mediaKeys, key == 3,
-        ns.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
-      {
-        guard canMirror() else { return false }
-        if pressed && ns.data1 & 1 == 0 {
-          Task { @MainActor [weak self] in self?.mirror() }
-        }
-        return true
+    }
+    relay.configure(routes: routes, hosts: hosts, mediaKeys: mediaKeys && allow)
+  }
+
+  func setRemote(_ peer: TrustedPeer, _ target: RemoteLevels, _ key: Control, _ value: Double) {
+    guard online.contains(peer.id), (0...1).contains(value),
+      let current = remote[peer.id]?.first(where: { $0.id == target.id }),
+      current.supports(key), key != .mute || value == 0 || value == 1
+    else { return }
+    if let index = remote[peer.id]?.firstIndex(where: { $0.id == target.id }) {
+      remote[peer.id]?[index] = current.changing(key, to: value)
+    }
+    connections.send(.adjust(target.id, key.rawValue, value), to: peer.id)
+  }
+
+  private func receive(_ message: Message, from id: UUID) {
+    guard suspensions.isEmpty, online.contains(id),
+      let peer = peers.first(where: { $0.id == id && $0.enabled })
+    else { return }
+    if !peer.receiving {
+      switch message {
+      case .levels(let values) where RemoteLevels.valid(values):
+        remote[id] = values
+      case .inputAllowed(let permitted):
+        if permitted { availableInput.insert(id) } else { availableInput.remove(id) }
+        configureInput()
+      case .leave(let y): relay.returnHome(id, at: y)
+      default: break
       }
-      return mediaKeys && media(key, pressed, false)
+    } else if case .adjust(let target, let raw, let value) = message {
+      guard let key = Control(rawValue: raw), (0...1).contains(value),
+        key != .mute || value == 0 || value == 1,
+        lastLevels[id]?.contains(where: { $0.id == target && $0.supports(key) }) == true
+      else { return }
+      adjust(target, key, value)
+      acknowledge.insert(id)
+    } else if peer.input && safeInput && !inputBlocked {
+      relay.receive(message, from: id)
+    } else if case .enter = message {
+      connections.send(.inputAllowed(false), to: id)
+      advertised[id] = false
     }
-    guard outbound else { return false }
-    if IsSecureEventInputEnabled() {
-      if active { stop("Protected input. Sharing stopped.") }
-      return false
-    }
-    if !active {
-      guard type == .mouseMoved, lastReturn.duration(to: .now) > .milliseconds(500),
-        event.getIntegerValueField(.mouseEventDeltaX) > 0,
-        event.flags.intersection([.maskCommand, .maskShift, .maskControl, .maskAlternate]).isEmpty
-      else { return false }
-      let area = CGDisplayBounds(CGMainDisplayID())
-      let fraction = (event.location.y - area.minY) / area.height
-      guard abs(event.location.x - (area.maxX - 1)) <= 1, (0...1).contains(fraction),
-        edge.accepts(fraction)
-      else { return false }
-      sourceBounds = area
-      localFraction = fraction
-      state = .controlling
-      CGDisplayHideCursor(CGMainDisplayID())
-      CGWarpMouseCursorPosition(CGPoint(x: area.midX, y: area.midY))
-      channel.send(.enter(fraction))
-      return true
-    }
-    switch type {
-    case .mouseMoved, .leftMouseDragged, .rightMouseDragged:
-      let dx = Int(event.getIntegerValueField(.mouseEventDeltaX))
-      let dy = Int(event.getIntegerValueField(.mouseEventDeltaY))
-      if dx != 0 || dy != 0 { channel.send(.move(dx, dy)) }
-    case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp:
-      channel.send(
-        .button(
-          type == .rightMouseDown || type == .rightMouseUp,
-          type == .leftMouseDown || type == .rightMouseDown,
-          Int(event.getIntegerValueField(.mouseEventClickState))))
-    case .scrollWheel:
-      channel.send(
-        .scroll(
-          Int(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)),
-          Int(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1))))
-    case .keyDown, .keyUp, .flagsChanged:
-      let key = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
-      if key == 53 && type == .keyDown {
-        channel.send(.leave(localFraction))
-        if state == .controlling { restore(localFraction) }
-        return true
-      }
-      var down = type == .keyDown
-      if type == .flagsChanged {
-        let flags: [UInt16: CGEventFlags] = [
-          54: .maskCommand, 55: .maskCommand, 56: .maskShift, 60: .maskShift, 58: .maskAlternate,
-          61: .maskAlternate, 59: .maskControl, 62: .maskControl, 63: .maskSecondaryFn,
-        ]
-        guard let flag = flags[key] else { return false }
-        down = event.flags.contains(flag)
-      }
-      channel.send(
-        .key(
-          key, down, event.flags.rawValue, event.getIntegerValueField(.keyboardEventAutorepeat) == 1
-        ))
-    default: return false
-    }
-    return true
   }
 }

@@ -21,6 +21,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   private var window: ControlWindow?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    model.link.start()
     model.link.restoreMediaKeys()
     model.shortcuts.activate()
     model.openPreferences = { [weak self] in self?.showPreferences() }
@@ -74,6 +75,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    model.link.shutdown()
     model.shortcuts.deactivate()
     for screen in model.screens { screen.stop() }
   }
