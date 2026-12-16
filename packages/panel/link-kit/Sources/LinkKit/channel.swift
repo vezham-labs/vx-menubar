@@ -2,27 +2,10 @@ import Foundation
 import Network
 import Security
 
-public enum Edge: String, CaseIterable, Sendable {
-  case full = "Full right"
-  case upper = "Upper half"
-  case lower = "Lower half"
-  public func accepts(_ fraction: Double) -> Bool {
-    switch self {
-    case .full: true
-    case .upper: fraction < 0.5
-    case .lower: fraction >= 0.5
-    }
-  }
-  public func home(_ fraction: Double) -> Double {
-    switch self {
-    case .full: fraction
-    case .upper: fraction / 2
-    case .lower: 0.5 + fraction / 2
-    }
-  }
-}
-
 public enum Message: Codable, Equatable, Sendable {
+  case offer(UUID, String, Data)
+  case accept(String, Data)
+  case paired
   case levels(brightness: Double, contrast: Double?, volume: Double?)
   case adjust(UInt8, Double)
   case ping
