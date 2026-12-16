@@ -1,16 +1,37 @@
 # Panel Link for Mac
 
-[Setup and troubleshooting](README.md#link-your-macs) covers pairing and Apple’s Universal Control requirements. Run these checks on two signed copies of the same build. Record the OS versions, device names and observed status on each Mac.
+Follow [Link your Macs](README.md#link-your-macs) on two signed copies of the same build. Record the OS version and build on each Mac. Test both directions, especially across macOS versions. Keep Universal Control off the same edge. Panel should not open Displays or change Apple’s settings when it connects.
 
-| Check                | Expected behavior                                                                                                                                                                                   |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Existing native link | The initiating Mac checks the mark beside the exact Mac name under **Link Keyboard and Mouse To** in Displays. The peer stays linked and the selected display stays unchanged.                      |
-| Missing native link  | With a unique, available keyboard and mouse entry, reconnecting Panel requests it once. Repeat with **Check & Fix** while Panel remains connected. Only a verified result is shown as **Linked**.   |
-| No safe match        | A duplicate name, unreadable menu state or mirroring-only entry never starts a connection. Other devices and mirroring stay unchanged.                                                              |
-| Permissions          | Without Accessibility, Link explains how to allow a check. Pairing, device controls and transfers still work.                                                                                       |
-| Input                | Move across an edge set by macOS, type, scroll and try gestures. Quit Panel and verify that Universal Control remains independent. Only optional local Media Keys should install a Panel event tap. |
-| Device controls      | Switch between **This Mac** and the receiver in the main menu. Check brightness, contrast, monitor volume and active audio where supported. Restore all starting values.                            |
-| Send an item         | Use **Send File…** or **Clipboard** in the main menu. Verify review, accept, save, decline and a name collision. Compare the saved file to the original.                                            |
-| Recovery             | Test sleep, unlock, pause, resume, relaunch and a changed network address. Disconnecting cancels an in-flight check. A paused peer stays paused.                                                    |
+| Check            | Expected behavior                                                                                                                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pairing          | Leave input off on both Macs. Panel connects and supports display, sound and approved transfers. Pushing through an edge keeps the pointer local.                                                             |
+| Permissions      | Enable **Control the other Mac** on one side. Input starts only after the other side allows it and the required macOS permissions are present. Turning off either permission during handoff returns control.  |
+| Handoff          | Check **Controlling** and **Receiving input**, one visible moving pointer, typing, clicks, a drag, held modifiers and Escape in the remote app. Return through the opposite edge. Repeat with roles reversed. |
+| Edge selection   | From **Switch Edge** on the main screen, check each side. Two Macs on **Upper right** and **Lower right** divide the edge evenly. The entire left edge of each destination returns to the controller.         |
+| Media keys       | With local Media Keys off, adjust the remote main display and active audio using the physical keys. Check that local levels stay unchanged. Restore the starting levels.                                      |
+| Device controls  | Select the receiving Mac on the main screen. Check brightness, contrast, monitor volume and active output where supported. Restore starting values.                                                           |
+| Transfers        | Use **Send File…**, **Clipboard** and **Drop to review**. Verify review, accept, save, decline and a name collision. Compare the saved file with the original.                                                |
+| Recovery         | Disconnect during a drag with a modifier held. Verify release on both ends and automatic reconnection. Repeat with sleep, lock, relaunch and address changes. Paused peers stay paused.                       |
+| Emergency return | From a remote session press **Control–Option–Command–Delete**. Verify the local pointer returns and all links pause until resumed.                                                                            |
 
-The native status is a snapshot. System Settings can change between macOS versions. Automated tests cover matching and cancellation, while the actual display menu and system gestures need live checks. Review signing, notarization and private display APIs before public distribution.
+## Trackpad prototype
+
+Link uses [Quartz event serialization](https://developer.apple.com/documentation/coregraphics/cgeventcreatedata) for recognized gestures. The sender and receiver each check the gesture type. The receiver removes the sender’s target, applies local coordinates and timing, and ends active gestures when a session ends. Scrolling has a separate path for pixel deltas, phases and momentum. There is no gesture-to-keystroke mapping.
+
+Gesture classification uses undocumented fields. Compare [Orbit’s forwarding design](https://github.com/mmmago/orbit/blob/fc5ce1d9251de5cfd13679d48bcf7197a785d0e5/src/lib/platform/OSXTrackpadGesture.mm) and [the macOS 27 Dock changes in Mac Mouse Fix](https://github.com/noah-nuebling/mac-mouse-fix/commit/f92d2d53a) when investigating version-specific issues.
+
+### Prototype verification
+
+The macOS 27.2 sender and macOS 26.7.4 receiver exchanged 27 messages over a temporary encrypted LinkKit channel. The receiver counted seven magnify events, seven rotate events, four navigation swipes and seven scroll events between entry and exit. A test sink checked the events in memory and received no keyboard input. This establishes transport and decoding only.
+
+### Physical checks
+
+Use a physical trackpad and watch both screens. Record any unsupported gesture or local action, including the app and macOS version. A decoded event alone cannot demonstrate that a remote app or the Dock accepted it.
+
+- Scroll vertically and horizontally. Stop mid-scroll and verify that momentum does not continue after a handoff ends.
+- In Preview, slowly zoom and rotate an image. Reverse the movement without lifting your fingers. Check intermediate sizes and angles.
+- In Safari, start a page swipe, reverse it and cancel. Repeat and complete the navigation.
+- With two Spaces, swipe halfway, reverse, then release. Check that only the remote desktop moves and settles on the original Space. Repeat with a full swipe and with Mission Control.
+- Interrupt a gesture by pausing or disconnecting. Check for stuck animations or stray keyboard events on either Mac.
+
+Treat Spaces and Mission Control as experimental until verified on each supported macOS pair. Review signing, notarization and undocumented gesture and display interfaces before public distribution.
