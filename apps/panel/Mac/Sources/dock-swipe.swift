@@ -3,10 +3,11 @@ import AppKit
 @MainActor
 struct DockSwipe {
   private enum Route {
-    case idle, waiting, native, appWindows
+    case idle, waiting, native, openWindows, closeWindows
   }
 
   private var route = Route.idle
+  private var openedWindows = false
   private let overviewVisible: () -> Bool
   private let toggleWindows: (() -> Void)?
 
@@ -29,7 +30,11 @@ struct DockSwipe {
     if phase == 1 { route = .waiting }
     if phase == 4 || phase == 8 {
       defer { route = .idle }
-      if route == .appWindows && phase == 4 && progress <= -0.25 {
+      if phase == 4,
+        (route == .openWindows && progress <= -0.25)
+          || (route == .closeWindows && progress >= 0.25)
+      {
+        openedWindows = route == .openWindows
         toggleWindows()
       }
       return route == .native
@@ -38,7 +43,15 @@ struct DockSwipe {
     if route == .waiting {
       guard progress != 0 else { return false }
       // A down swipe exits Mission Control when the overview is already open.
-      route = progress < 0 && !overviewVisible() ? .appWindows : .native
+      let visible = overviewVisible()
+      if !visible { openedWindows = false }
+      if progress < 0 && !visible {
+        route = .openWindows
+      } else if progress > 0 && openedWindows {
+        route = .closeWindows
+      } else {
+        route = .native
+      }
       if phase == 2 && route == .native {
         event.setIntegerValueField(CGEventField(rawValue: 132)!, value: 1)
         event.setIntegerValueField(CGEventField(rawValue: 134)!, value: 1)

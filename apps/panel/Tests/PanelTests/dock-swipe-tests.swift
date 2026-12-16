@@ -44,6 +44,25 @@ import Testing
     #expect(receiver.receive(stale, at: .zero))
   }
 
+  @Test func upwardSwipeClosesOnlyTheOverviewWeOpened() {
+    var visible = false
+    var count = 0
+    var dock = DockSwipe(
+      overviewVisible: { visible },
+      toggleWindows: {
+        count += 1
+        visible.toggle()
+      })
+    for (phase, value): (Int64, Double) in [(1, -0.1), (4, -1), (1, 0.2), (8, 1), (1, 0.1), (4, 1)]
+    {
+      let forwarded = dock.forward(event(phase, value), phase: phase)
+      #expect(!forwarded)
+    }
+    #expect(count == 2)
+    let next = dock.forward(event(1, 0.2), phase: 1)
+    #expect(next)
+  }
+
   @Test func nativeExitAndSpacesStayInteractive() {
     var dock = DockSwipe(
       overviewVisible: { true }, toggleWindows: { Issue.record("Unexpected switch") })
