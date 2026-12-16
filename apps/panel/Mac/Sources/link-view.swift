@@ -35,6 +35,9 @@ struct LinkView: View {
         Text(link.notice).font(.callout).foregroundStyle(.orange)
           .fixedSize(horizontal: false, vertical: true).panelCard()
       }
+      if link.inputBlocked {
+        Button("Retry input", action: link.retryInput).buttonStyle(.glass)
+      }
       if !link.accessible {
         VStack(alignment: .leading, spacing: 5) {
           Text("Keyboard and pointer sharing needs Accessibility access.").supporting()

@@ -46,7 +46,7 @@ final class LinkModel: ObservableObject {
   private var acknowledge = Set<UUID>()
   private var advertised = [UUID: Bool]()
   private let relay = InputRelay()
-  private var inputBlocked = false
+  @Published private(set) var inputBlocked = false
   private var safeInput: Bool { accessible && !IsSecureEventInputEnabled() && suspensions.isEmpty }
 
   init(defaults: UserDefaults = .standard, storage: TrustStore? = nil, pool: Connections? = nil) {
@@ -182,15 +182,25 @@ final class LinkModel: ObservableObject {
     let route = edge
     exchange.onSave = { [weak self] id, name, secret in
       guard let self else { throw CancellationError() }
-      var peer = TrustedPeer(
-        id: id, name: name, receiving: receiving, edge: route, enabled: true, input: useInput)
-      let plan = Routes.reassigning(peer, among: peers)
-      if plan == nil {
+      let peer = TrustedPeer(
+        id: id, name: name, receiving: receiving, edge: route, enabled: false, input: useInput)
+      try store.save(peer, secret: secret)
+    }
+    exchange.onRollback = { [weak self] id in
+      guard let self else { return }
+      do { try store.forget(id) } catch { notice = error.localizedDescription }
+      reload()
+    }
+    exchange.onCommit = { [weak self] id in
+      guard let self, var peer = store.peers.first(where: { $0.id == id }) else { return }
+      peer.enabled = true
+      if let plan = Routes.reassigning(peer, among: peers) {
+        for change in plan { store.update(change) }
+      } else {
         peer.input = false
         notice = "That edge is in use. Choose a free edge to enable input."
       }
-      try store.save(peer, secret: secret)
-      if let change = plan?.first { store.update(change) }
+      store.update(peer)
       selected = id
       reload()
     }
@@ -279,6 +289,12 @@ final class LinkModel: ObservableObject {
     reload()
   }
 
+  func retryInput() {
+    inputBlocked = false
+    notice = ""
+    configureInput()
+  }
+
   func retry(_ peer: TrustedPeer) {
     inputBlocked = false
     notice = ""
@@ -357,7 +373,7 @@ final class LinkModel: ObservableObject {
     let live = peers.filter { $0.enabled && online.contains($0.id) && $0.input && allow }
     let routes =
       pairing == nil ? live.filter { !$0.receiving && availableInput.contains($0.id) } : []
-    let hosts = Set(live.filter(\.receiving).map(\.id))
+    let hosts = pairing == nil ? Set(live.filter(\.receiving).map(\.id)) : []
     for peer in peers where peer.receiving && online.contains(peer.id) {
       let permitted = hosts.contains(peer.id)
       if advertised[peer.id] != permitted {
@@ -402,9 +418,12 @@ final class LinkModel: ObservableObject {
       acknowledge.insert(id)
     } else if peer.input && safeInput && !inputBlocked {
       relay.receive(message, from: id)
-    } else if case .enter = message {
-      connections.send(.inputAllowed(false), to: id)
-      advertised[id] = false
+    } else {
+      relay.drop(id)
+      if advertised[id] != false {
+        advertised[id] = false
+        connections.send(.inputAllowed(false), to: id)
+      }
     }
   }
 }

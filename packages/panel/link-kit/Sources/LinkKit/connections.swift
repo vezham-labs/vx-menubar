@@ -10,6 +10,7 @@ public final class Connections {
   private var channels = [UUID: Channel]()
   private var retries = [UUID: Task<Void, Never>]()
   private var delays = [UUID: Int]()
+  private var denied = Set<UUID>()
   private var active = false
   private let open: (TrustedPeer, String, Channel) throws -> Void
 
@@ -36,6 +37,7 @@ public final class Connections {
 
   public func refresh() {
     let allowed = Set(store.peers.filter(\.enabled).map(\.id))
+    denied.formIntersection(allowed)
     for id in Set(channels.keys).union(retries.keys).subtracting(allowed) { close(id) }
     for id in allowed where channels[id] == nil && retries[id] == nil { connect(id) }
   }
@@ -46,6 +48,7 @@ public final class Connections {
   }
 
   public func reconnect(_ id: UUID) {
+    denied.remove(id)
     close(id)
     connect(id)
   }
@@ -64,10 +67,13 @@ public final class Connections {
   }
 
   private func connect(_ id: UUID) {
-    guard active, let peer = store.peers.first(where: { $0.id == id && $0.enabled }) else { return }
+    guard active, !denied.contains(id),
+      let peer = store.peers.first(where: { $0.id == id && $0.enabled })
+    else { return }
     let secret: String
     do { secret = try store.secret(for: id) } catch {
       // vx-bot/NOTE: Only a user-initiated retry should repeat a denied Keychain prompt.
+      denied.insert(id)
       problem(id, error.localizedDescription)
       return
     }

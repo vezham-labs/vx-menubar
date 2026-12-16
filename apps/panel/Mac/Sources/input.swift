@@ -9,9 +9,10 @@ final class EventTap {
   private var port: CFMachPort?
   private var source: CFRunLoopSource?
 
-  func install(includeInput: Bool) -> Bool {
+  func install(includeInput: Bool, escape: Bool) -> Bool {
     remove()
     var mask: UInt64 = 1 << 14
+    if escape { mask |= 1 << CGEventType.keyDown.rawValue }
     if includeInput {
       let types: [CGEventType] = [
         .mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
@@ -313,5 +314,29 @@ final class RemotePointer {
     }
     for stroke in keyboard.release() { send(stroke) }
     active = false
+  }
+}
+
+enum SourceEdge {
+  static func match(point: CGPoint, dx: Int64, displays: [CGRect])
+    -> (area: CGRect, fraction: Double, left: Bool)?
+  {
+    guard dx != 0, point.x.isFinite, point.y.isFinite else { return nil }
+    let left = dx < 0
+    for area in displays where !area.isEmpty && area.contains(point) {
+      let boundary = left ? area.minX : area.maxX
+      guard left ? point.x < boundary + 1 : point.x >= boundary - 1 else { continue }
+      // vx-bot/NOTE: macOS owns the shared part of a seam. Above or below an offset
+      // neighbour the very same side can still lead to a remote Mac.
+      let shared = displays.contains { other in
+        guard !other.isEmpty, point.y >= other.minY, point.y < other.maxY else { return false }
+        if left { return other.minX < boundary && other.maxX >= boundary }
+        return other.minX <= boundary && other.maxX > boundary
+      }
+      guard !shared else { continue }
+      let fraction = (point.y - area.minY) / max(1, area.height - 1)
+      return (area, min(1, max(0, fraction)), left)
+    }
+    return nil
   }
 }

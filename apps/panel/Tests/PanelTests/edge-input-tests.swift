@@ -86,3 +86,44 @@ func returnUsesWholeOppositeSide(_ edge: Edge) throws {
   #expect(RemotePointer.scrollPoints(points: 0, fixed: .nan, lines: 0, continuous: false) == 0)
   #expect(RemotePointer.scrollPoints(points: .max, fixed: 0, lines: 0, continuous: false) == 4096)
 }
+
+@Test func abuttingDisplaysKeepBothDirectionsLocal() throws {
+  let left = CGRect(x: -1200, y: 0, width: 1200, height: 901)
+  let right = CGRect(x: 0, y: 0, width: 1440, height: 901)
+  for displays in [[left, right], [right, left]] {
+    #expect(SourceEdge.match(point: CGPoint(x: -1, y: 500), dx: 2, displays: displays) == nil)
+    #expect(SourceEdge.match(point: CGPoint(x: 0, y: 500), dx: -2, displays: displays) == nil)
+    let outerLeft = try #require(
+      SourceEdge.match(point: CGPoint(x: -1200, y: 450), dx: -2, displays: displays))
+    #expect(outerLeft.area == left && outerLeft.left && outerLeft.fraction == 0.5)
+    let outerRight = try #require(
+      SourceEdge.match(point: CGPoint(x: 1439.5, y: 900), dx: 2, displays: displays))
+    #expect(outerRight.area == right && !outerRight.left && outerRight.fraction == 1)
+  }
+}
+
+@Test func offsetDisplaysLeaveExposedSegmentsUsable() throws {
+  let high = CGRect(x: 0, y: -300, width: 900, height: 1001)
+  let low = CGRect(x: 900, y: 0, width: 800, height: 901)
+  let displays = [high, low]
+  let upper = try #require(
+    SourceEdge.match(point: CGPoint(x: 899, y: -50), dx: 1, displays: displays))
+  #expect(upper.fraction == 0.25 && !upper.left && upper.area == high)
+  #expect(SourceEdge.match(point: CGPoint(x: 899, y: 0), dx: 1, displays: displays) == nil)
+  #expect(SourceEdge.match(point: CGPoint(x: 900, y: 700), dx: -1, displays: displays) == nil)
+  let lower = try #require(
+    SourceEdge.match(point: CGPoint(x: 900, y: 701), dx: -1, displays: displays))
+  #expect(lower.left && lower.area == low && lower.fraction == 701.0 / 900.0)
+}
+
+@Test func sourceRequiresOutwardMotionOnTheOutermostPixel() {
+  let display = CGRect(x: 0, y: 0, width: 100, height: 100)
+  let displays = [display, display]
+  #expect(SourceEdge.match(point: .zero, dx: -1, displays: displays)?.fraction == 0)
+  #expect(SourceEdge.match(point: .zero, dx: 0, displays: displays) == nil)
+  #expect(SourceEdge.match(point: .zero, dx: 1, displays: displays) == nil)
+  #expect(SourceEdge.match(point: CGPoint(x: 98, y: 1), dx: 10, displays: displays) == nil)
+  #expect(SourceEdge.match(point: CGPoint(x: 99, y: -1), dx: 1, displays: displays) == nil)
+  #expect(SourceEdge.match(point: CGPoint(x: 99, y: 100), dx: 1, displays: displays) == nil)
+  #expect(SourceEdge.match(point: CGPoint(x: 99, y: 99), dx: -1, displays: displays) == nil)
+}

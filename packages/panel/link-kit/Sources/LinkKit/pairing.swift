@@ -22,14 +22,18 @@ struct PairingKey {
 @MainActor
 public final class Pairing {
   public let channel = Channel()
+  // vx-bot/NOTE: Stage a disabled peer. A failed Keychain write on either Mac must not grant access.
   public var onSave: (UUID, String, String) throws -> Void = { _, _, _ in throw Failure.invalid }
+  public var onCommit: (UUID) -> Void = { _ in }
+  public var onRollback: (UUID) -> Void = { _ in }
   public var onEnd: (String) -> Void = { _ in }
   private let key = PairingKey()
   private let id = UUID()
   private let name: String
   private let receiving: Bool
-  private var pending: (UUID, String, String)?
-  private var saved = false
+  private var staged: UUID?
+  private var committed = false
+  private var finished = false
   private var timeout: Task<Void, Never>?
 
   public init(name: String, receiving: Bool) {
@@ -53,20 +57,28 @@ public final class Pairing {
   }
 
   private func receive(_ message: Message) {
+    guard !finished, !committed else { return }
     do {
       switch message {
-      case .offer(let id, let name, let remote) where !receiving && pending == nil:
-        pending = (id, Self.title(name), try key.secret(with: remote, id: id))
-        channel.send(.accept(self.name, key.publicKey))
-      case .accept(let name, let remote) where receiving && !saved:
+      case .offer(let id, let name, let remote) where !receiving && staged == nil:
         try onSave(id, Self.title(name), key.secret(with: remote, id: id))
-        saved = true
+        staged = id
+        channel.send(.accept(self.name, key.publicKey))
+      case .accept(let name, let remote) where receiving && staged == nil:
+        try onSave(id, Self.title(name), key.secret(with: remote, id: id))
+        staged = id
         channel.send(.paired)
-      case .paired where !receiving:
-        guard let pending else { throw Failure.invalid }
-        try onSave(pending.0, pending.1, pending.2)
-        saved = true
-        finish("")
+      case .paired:
+        guard let id = staged else { throw Failure.invalid }
+        staged = nil
+        committed = true
+        onCommit(id)
+        if receiving {
+          finish("")
+        } else {
+          // vx-bot/NOTE: Let the receiver close after reading this acknowledgement.
+          channel.send(.paired)
+        }
       default: throw Failure.invalid
       }
     } catch Failure.invalid {
@@ -77,13 +89,19 @@ public final class Pairing {
   }
 
   private func finish(_ reason: String) {
+    guard !finished else { return }
     cancel()
-    onEnd(saved ? "" : reason)
+    onEnd(committed ? "" : reason)
   }
 
   public func cancel() {
+    guard !finished else { return }
+    finished = true
     timeout?.cancel()
-    pending = nil
     channel.stop()
+    if let id = staged {
+      staged = nil
+      onRollback(id)
+    }
   }
 }

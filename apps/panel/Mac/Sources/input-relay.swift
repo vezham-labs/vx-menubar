@@ -19,6 +19,7 @@ final class InputRelay {
   private var mediaKeys = false
   private var receiving: UUID?
   private(set) var controlling: TrustedPeer?
+  private var displays = [CGRect]()
   private var sourceBounds = CGRect.zero
   private var localFraction = 0.5
   private var lastReturn = ContinuousClock.now
@@ -31,14 +32,26 @@ final class InputRelay {
   func configure(routes: [TrustedPeer], hosts: Set<UUID>, mediaKeys: Bool) {
     if let controlling, !routes.contains(controlling) { releaseController() }
     if let receiving, !hosts.contains(receiving) { releaseReceiver() }
+    let reinstall =
+      routes.isEmpty != self.routes.isEmpty || self.mediaKeys != mediaKeys
+      || self.hosts.isEmpty != hosts.isEmpty
     self.hosts = hosts
-    let reinstall = routes.isEmpty != self.routes.isEmpty || self.mediaKeys != mediaKeys
+    if !routes.isEmpty {
+      displays = NSScreen.screens.compactMap { screen in
+        guard
+          let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
+            as? CGDirectDisplayID
+        else { return nil }
+        return CGDisplayBounds(id)
+      }
+      if controlling != nil && !displays.contains(sourceBounds) { releaseController() }
+    }
     self.routes = routes
     self.mediaKeys = mediaKeys
     guard reinstall else { return }
-    if routes.isEmpty && !mediaKeys {
+    if routes.isEmpty && hosts.isEmpty && !mediaKeys {
       tap.remove()
-    } else if !tap.install(includeInput: !routes.isEmpty) {
+    } else if !tap.install(includeInput: !routes.isEmpty, escape: !hosts.isEmpty) {
       interrupted()
     }
   }
@@ -83,6 +96,10 @@ final class InputRelay {
 
   func receive(_ message: Message, from id: UUID) {
     if case .enter(let y, let edge) = message {
+      if receiving == id {
+        releaseReceiver()
+        return
+      }
       guard hosts.contains(id), controlling == nil, receiving == nil, (0...1).contains(y) else {
         send(id, .leave(y))
         return
@@ -113,7 +130,13 @@ final class InputRelay {
   }
 
   private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
-    guard receiving == nil else { return false }
+    if receiving != nil {
+      if type == .keyDown && event.getIntegerValueField(.keyboardEventKeycode) == 53 {
+        releaseReceiver()
+        return true
+      }
+      return false
+    }
     if IsSecureEventInputEnabled() {
       releaseController()
       return false
@@ -142,15 +165,11 @@ final class InputRelay {
       guard type == .mouseMoved, lastReturn.duration(to: .now) > .milliseconds(500),
         event.flags.intersection([.maskCommand, .maskShift, .maskControl, .maskAlternate]).isEmpty
       else { return false }
-      let area = CGDisplayBounds(CGMainDisplayID())
-      let fraction = (event.location.y - area.minY) / area.height
       let dx = event.getIntegerValueField(.mouseEventDeltaX)
       guard
-        let peer = routes.first(where: {
-          let left = $0.edge.isLeft
-          return (left ? dx < 0 : dx > 0) && $0.edge.accepts(fraction)
-            && abs(event.location.x - (left ? area.minX : area.maxX - 1)) <= 1
-        })
+        let (area, fraction, left) = SourceEdge.match(
+          point: event.location, dx: dx, displays: displays),
+        let peer = routes.first(where: { $0.edge.isLeft == left && $0.edge.accepts(fraction) })
       else { return false }
       sourceBounds = area
       localFraction = fraction
