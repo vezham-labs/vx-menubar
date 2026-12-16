@@ -119,10 +119,8 @@ public final class Channel {
       security, secret as dispatch_data_t, identity as dispatch_data_t)
     let tcp = NWProtocolTCP.Options()
     tcp.noDelay = true
-    tcp.disableAckStretching = true
     tcp.connectionTimeout = 10
     let params = NWParameters(tls: tls, tcp: tcp)
-    params.serviceClass = .responsiveData
     params.allowLocalEndpointReuse = true
     params.prohibitedInterfaceTypes = [.cellular]
     return params
