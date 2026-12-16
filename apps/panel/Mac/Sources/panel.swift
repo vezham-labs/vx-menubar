@@ -25,13 +25,27 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     model.link.restoreMediaKeys()
     model.shortcuts.activate()
     model.openPreferences = { [weak self] in self?.showPreferences() }
+    model.link.presentTransfer = { [weak self] in
+      guard let self else { return }
+      self.model.showLink = true
+      self.item?.isVisible = true
+      if self.window == nil { self.presentControls() }
+    }
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     self.item = item
     guard let button = item.button else { return }
     button.target = self
     button.action = #selector(togglePanel)
     button.sendAction(on: [.leftMouseDown, .rightMouseDown])
-    state = model.link.$state.sink { [weak button] state in
+    state = model.link.$state.combineLatest(model.link.$attention).sink {
+      [weak self, weak button] state, attention in
+      if !attention.isEmpty {
+        button?.image = NSImage(
+          systemSymbolName: "tray.and.arrow.down.fill", accessibilityDescription: "Panel transfer")
+        button?.toolTip = "Panel • Review transfer"
+        self?.item?.isVisible = true
+        return
+      }
       let name = state == .idle ? "slider.vertical.3" : "link.circle.fill"
       button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "Panel")
       button?.toolTip = state == .idle ? "Vezham Panel" : "Panel • Link enabled"
@@ -47,7 +61,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
 
   private func updateVisibility() {
     guard let item else { return }
-    let visible = window != nil || model.menuIconVisible
+    let visible = window != nil || model.menuIconVisible || !model.link.attention.isEmpty
     if item.isVisible != visible { item.isVisible = visible }
   }
 
@@ -89,6 +103,17 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
       window.close()
       return
     }
+    if let peer = model.link.peers.first(where: { model.link.attention.contains($0.id) }),
+      model.link.state != .inviting, model.link.state != .connecting
+    {
+      model.link.selected = peer.id
+      model.link.adding = false
+      model.showLink = true
+    }
+    presentControls()
+  }
+
+  private func presentControls() {
     guard let anchor = item?.button?.window, let screen = anchor.screen else { return }
     let panel = ControlWindow(model: model, anchor: anchor.frame, screen: screen)
     window = panel

@@ -18,6 +18,7 @@ public enum Message: Codable, Equatable, Sendable {
   case gesture(TrackpadAction)
   case key(UInt16, Bool, UInt64, Bool)
   case media(Int)
+  case transfer(TransferMessage)
 }
 
 public enum TrackpadAction: String, Codable, Sendable {
@@ -42,6 +43,17 @@ public struct FrameBuffer {
   static let limit = 16 * 1024
   private var data = Data()
   public init() {}
+
+  static func encode(_ message: Message) throws -> Data {
+    // vx-bot/NOTE: Slash escaping can double the size of a base64 payload.
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .withoutEscapingSlashes
+    var bytes = try encoder.encode(message)
+    guard bytes.count <= limit else { throw Failure.invalid }
+    bytes.append(10)
+    return bytes
+  }
+
   public mutating func receive(_ input: Data) throws -> [Message] {
     data.append(input)
     var result: [Message] = []
@@ -256,14 +268,11 @@ public final class Channel {
 
   public func send(_ message: Message) {
     guard ready, let client = connection else { return }
-    guard outstanding < 128, var bytes = try? JSONEncoder().encode(message),
-      bytes.count <= FrameBuffer.limit
-    else {
+    guard outstanding < 128, let bytes = try? FrameBuffer.encode(message) else {
       fail("Connection too slow.")
       return
     }
     outstanding += 1
-    bytes.append(10)
     client.send(
       content: bytes,
       completion: .contentProcessed { [weak self, weak client] error in

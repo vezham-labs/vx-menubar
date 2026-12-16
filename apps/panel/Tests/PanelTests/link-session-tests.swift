@@ -246,3 +246,85 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   second.edge = .full
   #expect(Routes.suggestion([first, second], reverse: [second.id]) == .lower)
 }
+
+@Test @MainActor func transferRequiresTwoPeopleToApproveAndDiesWithThePair() async throws {
+  let id = UUID()
+  var listener: Channel?
+  let key = Channel.makeCode()
+  func computer(receiving: Bool) throws -> LinkModel {
+    let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+    let peer = TrustedPeer(
+      id: id, name: receiving ? "Air" : "Mini", receiving: receiving, edge: .full,
+      enabled: true, input: false)
+    try store.save(peer, secret: key)
+    let pool = Connections(store: store) { _, key, channel in
+      if receiving {
+        listener = channel
+        try channel.listen(code: key, port: .any, loopback: true, invitation: false)
+      } else {
+        guard let port = listener?.listeningPort else { throw CancellationError() }
+        try channel.connect(host: "127.0.0.1", code: key, port: port)
+      }
+    }
+    return LinkModel(storage: store, pool: pool)
+  }
+  let mini = try computer(receiving: true)
+  let air = try computer(receiving: false)
+  defer {
+    mini.shutdown()
+    air.shutdown()
+  }
+  mini.start()
+  try await waitForLink { listener?.listeningPort != nil }
+  air.start()
+  try await waitForLink { mini.shares[id] != nil && air.shares[id] != nil }
+  let sender = try #require(air.shares[id])
+  let receiver = try #require(mini.shares[id])
+  let item = SharedItem(kind: .file, name: "Example.bin", data: Data(repeating: 255, count: 123456))
+  sender.prepare { item }
+  try await waitForLink { sender.prepared != nil }
+  #expect(receiver.offer == nil)
+  sender.offerPrepared()
+  try await waitForLink { receiver.phase == .pending }
+  #expect(mini.attention == [id])
+  #expect(receiver.receivedItem == nil)
+  receiver.accept()
+  try await waitForLink { receiver.phase == .received && sender.phase == .sent }
+  #expect(receiver.receivedItem?.data == item.data)
+  receiver.cancel()
+  sender.cancel()
+  receiver.prepare { SharedItem(kind: .text, name: "Note.txt", data: Data("Note".utf8)) }
+  try await waitForLink { receiver.prepared != nil }
+  receiver.offerPrepared()
+  try await waitForLink { sender.phase == .pending }
+  sender.cancel()
+  try await waitForLink { receiver.phase == .cancelled }
+  #expect(sender.receivedItem == nil)
+  receiver.cancel()
+  sender.prepare { item }
+  try await waitForLink { sender.prepared != nil }
+  sender.offerPrepared()
+  try await waitForLink { receiver.phase == .pending }
+  air.session(.init("screen-locked"), paused: true)
+  try await waitForLink { mini.shares.isEmpty && air.shares.isEmpty }
+  #expect(air.attention.isEmpty && mini.attention.isEmpty)
+  #expect(sender.ready && receiver.ready)
+  #expect(sender.offer == nil && receiver.receivedItem == nil)
+  receiver.accept()
+  #expect(receiver.phase == .idle)
+}
+
+@Test @MainActor func timedOutShareReleasesPayloadAndIgnoresDelayedAccept() async throws {
+  var messages: [TransferMessage] = []
+  let sender = LinkShare(
+    peer: "Mini", allowed: { true }, send: { messages.append($0) }, attention: { _ in })
+  sender.prepare { SharedItem(kind: .text, name: "Note.txt", data: Data("Hello".utf8)) }
+  try await waitForLink { sender.prepared != nil }
+  sender.offerPrepared()
+  let offer = try #require(sender.offer)
+  #expect(messages == [.offer(offer)])
+  sender.expire(now: .now + .seconds(121))
+  sender.receive(.accept(offer.id))
+  #expect(messages == [.offer(offer), .cancel(offer.id)])
+  #expect(sender.ready && sender.receivedItem == nil)
+}

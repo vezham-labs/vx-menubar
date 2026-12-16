@@ -15,6 +15,7 @@ final class InputRelay {
   var mirror: () -> Void = {}
 
   private let log = Logger(subsystem: "app.vezham.panel", category: "LinkInput")
+  let edgeDrop = EdgeDrop()
   private let tap = EventTap()
   private let target = RemotePointer()
   private var trackpad = Trackpad()
@@ -79,6 +80,7 @@ final class InputRelay {
         releaseController()
       }
     }
+    edgeDrop.check(routes)
     self.routes = routes
     self.mediaKeys = mediaKeys
     guard reinstall else { return }
@@ -222,6 +224,17 @@ final class InputRelay {
       return mediaKeys && media(key, pressed, false)
     }
     guard let id = controlling?.id else {
+      if type == .leftMouseUp { edgeDrop.release() }
+      if type == .leftMouseDragged {
+        let hit = SourceEdge.match(
+          point: event.location, dx: event.getIntegerValueField(.mouseEventDeltaX),
+          dy: event.getIntegerValueField(.mouseEventDeltaY), displays: displays)
+        let route = hit.flatMap { hit in
+          routes.first { $0.edge.overlaps(hit.edge) && $0.edge.accepts(hit.fraction) }
+        }
+        edgeDrop.move(to: route)
+        return false
+      }
       guard type == .mouseMoved, lastReturn.duration(to: .now) > .milliseconds(500),
         event.flags.intersection([.maskCommand, .maskShift, .maskControl, .maskAlternate]).isEmpty
       else { return false }

@@ -34,6 +34,8 @@ final class LinkModel: ObservableObject {
   @Published private(set) var online = Set<UUID>()
   @Published private(set) var reverseInput: Set<UUID> = []
   @Published private(set) var availableInput = Set<UUID>()
+  @Published private(set) var shares = [UUID: LinkShare]()
+  @Published private(set) var attention = Set<UUID>()
   @Published private(set) var remote = [UUID: [RemoteLevels]]()
   @Published private(set) var mediaKeys = false
   @Published private(set) var accessible = AXIsProcessTrusted()
@@ -41,6 +43,7 @@ final class LinkModel: ObservableObject {
   var listen: (Channel, String, String) throws -> Void = { channel, code, name in
     try channel.listen(code: code, service: LinkDiscovery.invitation(name))
   }
+  var presentTransfer: () -> Void = {}
   var levels: () -> [RemoteLevels] = { [] }
   var adjust: (String, Control, Double) -> Void = { _, _, _ in }
   var canMirror: () -> Bool = { false }
@@ -87,6 +90,13 @@ final class LinkModel: ObservableObject {
       if !service.isEmpty && !names.contains(service) { service = "" }
     }
     relay.send = { [weak self] in self?.connections.send($1, to: $0) }
+    relay.edgeDrop.share = { [weak self] in self?.shares[$0] }
+    relay.edgeDrop.review = { [weak self] id in
+      guard let self, self.shares[id] != nil, self.pairing == nil else { return }
+      self.selected = id
+      self.adding = false
+      self.presentTransfer()
+    }
     relay.changed = { [weak self] in self?.updateState() }
     relay.media = { [weak self] in self?.media($0, $1, $2) ?? false }
     relay.canMirror = { [weak self] in self?.canMirror() ?? false }
@@ -390,10 +400,25 @@ final class LinkModel: ObservableObject {
 
   private func status(_ id: UUID, connected: Bool) {
     if connected {
+      if let peer = peers.first(where: { $0.id == id }) {
+        shares[id] = LinkShare(
+          peer: peer.name,
+          allowed: { [weak self] in
+            guard let self else { return false }
+            return self.started && self.suspensions.isEmpty && self.online.contains(id)
+              && !IsSecureEventInputEnabled()
+          },
+          send: { [weak self] in self?.connections.send(.transfer($0), to: id) },
+          attention: { [weak self] needed in
+            if needed { self?.attention.insert(id) } else { self?.attention.remove(id) }
+          })
+      }
       online.insert(id)
       notice = ""
       if timer == nil { poll() }
     } else {
+      shares.removeValue(forKey: id)?.disconnect()
+      attention.remove(id)
       online.remove(id)
       if online.isEmpty {
         timer?.cancel()
@@ -419,6 +444,9 @@ final class LinkModel: ObservableObject {
         guard let self else { return }
         tick += 1
         configureInput()
+        if tick % 4 == 0 {
+          for share in shares.values { share.expire() }
+        }
         if tick % 4 == 0 || !acknowledge.isEmpty { publishLevels() }
       }
     }
@@ -469,6 +497,8 @@ final class LinkModel: ObservableObject {
       let peer = peers.first(where: { $0.id == id && $0.enabled })
     else { return }
     switch message {
+    case .transfer(let wire):
+      shares[id]?.receive(wire)
     case .inputAllowed(let permitted):
       if permitted { availableInput.insert(id) } else { availableInput.remove(id) }
       configureInput()

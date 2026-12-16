@@ -293,3 +293,18 @@ func verticalReturnIgnoresDraggingAndLateralMotion(_ edge: Edge) {
   #expect(SourceEdge.match(point: .zero, dx: -3, dy: -1, displays: [area])?.edge == .left)
   #expect(SourceEdge.match(point: .zero, dx: -3, dy: -3, displays: [area])?.edge == .left)
 }
+
+@Test @MainActor func dropZonesStayOnTheSourceDisplay() {
+  let display = CGRect(x: -1700, y: -900, width: 1300, height: 800)
+  for edge in Edge.allCases {
+    for point in [display.origin, CGPoint(x: display.maxX, y: display.maxY)] {
+      let frame = EdgeDrop.frame(in: display, at: point, edge: edge)
+      #expect(display.contains(frame))
+      if edge.isVertical {
+        #expect(edge == .top ? frame.maxY == display.maxY : frame.minY == display.minY)
+      } else {
+        #expect(edge == .left ? frame.minX == display.minX : frame.maxX == display.maxX)
+      }
+    }
+  }
+}

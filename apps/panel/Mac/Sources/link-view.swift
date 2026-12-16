@@ -183,7 +183,8 @@ private struct SavedMac: View {
       if link.peers.count > 1 {
         Picker("Mac", selection: Binding(get: { peer.id }, set: { link.selected = $0 })) {
           ForEach(link.peers) { mac in
-            Text("\(mac.name) · \(link.status(mac))").tag(mac.id)
+            Text("\(mac.name) · \(link.attention.contains(mac.id) ? "Transfer" : link.status(mac))")
+              .tag(mac.id)
           }
         }.labelsHidden().frame(maxWidth: .infinity).lineLimit(1).truncationMode(.middle)
       } else {
@@ -211,7 +212,13 @@ private struct SavedMac: View {
     }.panelCard()
 
     if !confirming && peer.enabled {
+      if let share = link.shares[peer.id], link.attention.contains(peer.id) {
+        ShareCard(share: share)
+      }
       if connected && !peer.receiving { remote }
+      if let share = link.shares[peer.id], !link.attention.contains(peer.id) {
+        ShareCard(share: share)
+      }
       VStack(alignment: .leading, spacing: 8) {
         Toggle("Control the other Mac", isOn: direction(sending: true))
         if peer.sendsInput(link.reverseInput) || peer.receiving {
