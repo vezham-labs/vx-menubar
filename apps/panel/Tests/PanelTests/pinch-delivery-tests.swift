@@ -38,6 +38,32 @@ import Testing
     #expect(sent.compactMap { NSEvent(cgEvent: $0)?.phase } == [.began, .cancelled])
   }
 
+  @Test func previewSpacingIsChosenOnceForTheEntireGesture() async throws {
+    var checks = 0
+    var sent = [CGEvent]()
+    let delivery = PinchDelivery(
+      interval: .milliseconds(1),
+      isPreview: {
+        checks += 1
+        return true
+      },
+      deliver: { sent.append($0) })
+    delivery.receive(event(1))
+    for _ in 0..<8 { delivery.receive(event(2, 0.01)) }
+    delivery.receive(event(4))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while sent.last.map({ NSEvent(cgEvent: $0)?.phase != .ended }) == true
+      && ContinuousClock.now < deadline
+    {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(checks == 1)
+    let start = try #require(sent.first?.timestamp)
+    let end = try #require(sent.last?.timestamp)
+    #expect(end >= start + 60_000_000)
+    #expect(sent.last.flatMap { NSEvent(cgEvent: $0)?.phase } == .ended)
+  }
+
   @Test func deferredChangePrecedesEndWithoutMoreInput() async throws {
     var sent = [CGEvent]()
     let delivery = PinchDelivery(interval: .milliseconds(5)) { sent.append($0) }

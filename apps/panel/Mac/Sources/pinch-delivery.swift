@@ -11,14 +11,21 @@ final class PinchDelivery {
   private let phase = CGEventField(rawValue: 132)!
   private let deliver: (CGEvent) -> Void
   private let interval: Duration
+  private let isPreview: () -> Bool
+  private var spacing: Duration = .zero
   private var next = ContinuousClock.now
   private var change: CGEvent?
   private var factor = 1.0
   private var end: CGEvent?
   private var timer: Task<Void, Never>?
 
-  init(interval: Duration = .milliseconds(16), deliver: @escaping (CGEvent) -> Void) {
+  init(
+    interval: Duration, isPreview: @escaping () -> Bool = { false },
+    deliver: @escaping (CGEvent) -> Void
+  ) {
     self.interval = interval
+    self.isPreview = isPreview
+    self.spacing = interval
     self.deliver = deliver
   }
 
@@ -31,6 +38,11 @@ final class PinchDelivery {
     }
     if step == 1 || end != nil {
       flush()
+    }
+    // Preview may merge successive updates while laying out its page thumbnails.
+    // Pick a cadence once at the start, including during a full-screen pinch.
+    if step == 1 {
+      spacing = interval > .zero && isPreview() ? max(interval, .milliseconds(33)) : interval
     }
     switch step {
     case 2:
@@ -102,7 +114,7 @@ final class PinchDelivery {
     let corrected = precision.delta(
       delta, phase: event.getIntegerValueField(phase), at: event.location)
     if delta != corrected { event.setDoubleValueField(magnification, value: corrected) }
-    next = .now.advanced(by: interval)
+    next = .now.advanced(by: spacing)
     event.timestamp = DispatchTime.now().uptimeNanoseconds
     deliver(event)
   }

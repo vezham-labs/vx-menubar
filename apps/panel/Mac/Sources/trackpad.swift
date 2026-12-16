@@ -114,7 +114,7 @@ final class NativeGestureReceiver {
     self.dock = dock
     self.isPreview = isPreview
     self.deliver = deliver
-    self.pinch = PinchDelivery(interval: pinchInterval, deliver: deliver)
+    self.pinch = PinchDelivery(interval: pinchInterval, isPreview: isPreview, deliver: deliver)
   }
 
   @discardableResult
