@@ -1,6 +1,6 @@
 # Vezham Panel
 
-Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. Link lets one Mac control other Macs’ displays, sound, keyboard and pointer on the local network.
+Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. Link checks Apple’s Universal Control and pairs Macs for display, audio and file sharing.
 
 ## Local build
 
@@ -11,7 +11,7 @@ pnpm vx
 pnpm nx run panel:serve
 ```
 
-Click the three vertical sliders in the menu bar. Panel has no Dock window. The build produces `dist/Panel.app` for the current architecture.
+Click the three vertical sliders in the menu bar, or choose **View → Show Panel** from Panel Settings. Panel has no Dock window. The build produces `dist/Panel.app` for the current architecture.
 
 ### Development signing
 
@@ -81,46 +81,37 @@ Use **Panel Settings → Mirror Displays** or Command with Brightness Down when 
 
 ## Link your Macs
 
-Link is optional. Run the same build on each Mac, keep them awake and unlocked, and allow Local Network access when prompted. Panel sends input, control values and approved transfers directly between Macs. See [Mac-to-Mac scope and release checks](LINK.md). It doesn’t stream the screen or require an Apple Account, SSH, Rex or Full Disk Access.
+Panel pairs two Macs on the local network for display controls, audio adjustments and approved transfers. Apple’s [Universal Control](https://support.apple.com/en-us/102459) handles the keyboard, pointer, trackpad gestures and dragging between screens. Update both copies of Panel together.
 
-1. On the Mac you want to control, open **Panel → Link → Receive here**. For typing and clicking, turn on **Allow keyboard and pointer**. Leave it off to pair without granting keyboard and pointer access. Each transfer requires approval. Choose **Create pairing key**.
-2. On your controlling Mac, open **Link → Control a Mac**. Choose the receiver under **Nearby**, or type its local host name or address. Enter the private 24-character key within two minutes, choose a switching edge and click **Pair Mac**. Anyone who has the key during this window can request the selected access. The countdown shows how long the key is valid. If it expires, choose **Create new key** on the receiver. Closing the receiving menu or choosing **Back to Panel** cancels an open invitation.
-3. Choose the Mac in **Link**. Its **Sound** card controls the active audio output when adjustable. The display card shows brightness, contrast and any separate monitor volume and mute controls. Volume and mute keys follow the receiving Mac’s active audio output. If the output has fixed volume, Link looks for a single matching monitor with hardware controls. Each remote slider follows the receiving Mac’s local calibration, including its hardware and software brightness crossover.
-4. For keyboard and trackpad sharing, allow Accessibility on both Macs and Input Monitoring if requested. Enable **Control the other Mac** on the controller and **Allow control of this Mac** on the receiver. Disconnect Universal Control on the same edge if it interferes. Move the pointer through the selected outer edge to switch. Return through the opposite edge of the remote main display. **Esc** works in the app you’re controlling.
+1. On the Mac with the displays you want to adjust, choose **Panel → Link → Receive here → Create pairing key**. Share the key only with the Mac you trust.
+2. On your other Mac, choose **Link → Link a Mac**. Select the receiver under **Nearby** or enter its address. Enter the 24-character key within two minutes and choose **Pair Mac**. Allow Local Network access on each Mac. Closing the receiver’s invitation cancels an unused key.
+3. Choose **Back to Panel**. The main menu now includes a device picker. Select **This Mac** for local controls or the remote Mac for the display and sound controls it reports. A monitor’s own volume and mute controls are separate from the Mac’s active audio output. Use **Arrange Displays…** on this main screen to set the pointer layout in macOS.
 
-To switch in both directions, enable the same two controls with the roles reversed. Each Mac chooses its own outgoing edge. For example, choose **Full right** on the laptop and **Full left** on the desktop. The initial pairing determines which Mac can adjust the other’s displays and sound. Enabling reverse input leaves that permission unchanged.
+### Check Universal Control
 
-Panel keeps the pointer on the controlling Mac stationary without switching apps. If Panel can’t hold the pointer in place, control returns to the local Mac. A lost connection, a lock or secure input also ends the handoff.
+On the Mac that started the pairing, **Link → Universal Control** shows the result of the last check. **Connected** beside a saved Mac means the Panel connection is working. **Linked** under Universal Control means Displays reported a linked keyboard and mouse during the check.
 
-Link starts in a signed-in user session. **Open Panel at login** can reconnect your Macs after sign-in. The FileVault unlock screen and macOS login window are outside that session.
+Panel checks once when a trusted Mac connects. With Accessibility permission, it can briefly open System Settings → Displays, look for the saved Mac and request a missing keyboard and mouse link. It skips duplicate names and leaves mirroring and existing connections alone. Repeated automatic checks are limited to one per Mac every 30 seconds. Choose **Check & Fix** to retry sooner or after Universal Control drops while Panel is still connected.
 
-### Multiple Macs and reconnecting
+The check recognizes English labels in Displays. If macOS hides a control, reports an uncertain result or uses another language, verify the link in Displays. Both Macs must meet Apple’s Universal Control requirements, including the same Apple Account, Wi-Fi, Bluetooth and Handoff. Panel’s device controls and approved transfers remain available independently.
 
-Use **Add Mac** to pair another receiver. For a Mac mini and another MacBook, assign **Upper right** to the mini and **Lower right** to the MacBook. Adding a lower-right connection splits an existing full-right route automatically. Each half maps to the entire left edge of its receiver. **Full left** returns through the right edge. For stacked displays, choose **Top** or **Bottom**. The return edge is opposite the one you crossed. Link leaves shared edges between local monitors alone. Only one remote Mac receives input at a time.
+**Add Mac** pairs another device. **Pause**, **Pause All** and **Forget Mac** affect Panel’s own connections. Disconnect Universal Control separately in macOS. A lock or sleep suspends Link and cancels pending checks and transfers. **Open Panel at login** lets enabled Macs reconnect after sign-in. Panel cannot operate at FileVault unlock or the login screen.
 
-Link supports left and right clicks, dragging within a remote desktop, keyboard modifiers and media keys. Two-finger scrolling carries both axes, gesture phases and momentum so apps can handle horizontal page navigation. The receiving app decides when a swipe changes pages.
-
-When macOS delivers trackpad gestures to Panel, Link translates them into shortcuts on the receiving Mac. Swipe left or right with three or four fingers to change desktops (Control–Right or Control–Left). Swipe up for Mission Control (Control–Up) or down for app windows (Control–Down). Spread or pinch two fingers to zoom in steps (Command–Equal or Command–Minus). The focused app and keyboard layout determine whether zoom is supported. macOS can reserve system gestures locally. In that case, use the shortcuts directly while controlling the other Mac.
-
-Touch positions stay on the controlling Mac.
-
-**Pause All** disconnects every Link peer on this Mac. While controlling another Mac, **Control–Option–Command–Delete** also pauses all Link sessions on the controller. Choose **Resume All** to restore the previously enabled connections. This choice survives relaunch.
-
-**Pause** disconnects one Mac and disables its automatic reconnection. **Resume** re-enables it. **Forget Mac** revokes the local pairing and removes its key. Forget the entry on the other Mac to clear its saved settings too. Lock and sleep suspend sessions. Panel releases held input on disconnection and pauses input during protected entry. Enabled peers reconnect when both Macs are available and Panel is running, including after relaunch. **Retry** starts a new connection attempt.
+See [Mac-to-Mac release checks](LINK.md) for verification steps.
 
 ### Send a file, image or text
 
-1. Open **Link**, choose the receiving Mac and select **Clipboard** or **File…**. You can also drag one item onto the share card. With pointer sharing active, drag it to the assigned edge and release over **Drop to review**.
+1. Use the device picker on Panel’s main screen to choose the other Mac. Choose **Clipboard** or **Send File…**, or drag one item onto the share card.
 2. Check the destination, name and size, then choose **Send**. Panel sends an offer including a digest of the content. The other Mac must accept before Panel sends the contents.
 3. On the receiving Mac, open Panel when the tray icon appears. Choose **Accept** or **Decline**. After verification, drag a file to Finder or choose **Save…**. Drag text or an image into a compatible app or choose **Copy** and paste it yourself.
 
-Transfers work in either direction. Each pair can transfer one item at a time. Limits are 32 MiB for a regular file, 12 MiB and 16 megapixels for a still image, and 1 MiB for UTF-8 text. Use **File…** to preserve an image’s original file. Panel reads the clipboard only on request and rejects known private and transient clipboard types. It never opens received files automatically. Unused items expire after two minutes of inactivity. Disconnecting a Mac or locking the session clears pending transfers.
+Transfers work in either direction. Each pair can transfer one item at a time. Limits are 32 MiB for a regular file, 12 MiB and 16 megapixels for a still image, and 1 MiB for UTF-8 text. Use **Send File…** to preserve an image’s original file. Panel reads the clipboard only on request and rejects known private and transient clipboard types. It never opens received files automatically. Unused items expire after two minutes of inactivity. Disconnecting a Mac or locking the session clears pending transfers.
 
 ### Network and pairing
 
 Invitations use TCP port 49284. Trusted connections use Bonjour (`_vx-panel._tcp`) and dynamically assigned ports so an IP change doesn’t require another pairing. If a Mac stays on **Waiting**, check Local Network access on both Macs and ensure the network allows Bonjour and direct peer connections. An IP address only substitutes for discovery during the initial invitation.
 
-The one-time key authenticates the initial TLS connection. The Macs use Curve25519 and HKDF to derive a separate secret for each relationship. Panel stores that secret in the local login Keychain. Names, edge assignments and access choices are stored in preferences. A saved link grants continuing access while enabled, so pair only Macs you trust.
+The one-time key authenticates the initial TLS connection. The Macs use Curve25519 and HKDF to derive a separate secret for each relationship. Panel stores that secret in the local login Keychain. Mac names and pairing preferences are stored in preferences. A saved link grants continuing access while enabled, so pair only Macs you trust.
 
 ## Development
 
@@ -128,7 +119,7 @@ Nx runs each Swift package from its project directory. Open [Package.swift](./Pa
 
 - [Mac/Sources](./Mac/Sources) holds the macOS entry point, SwiftUI views and app logic. [Mac/Resources](./Mac/Resources) holds bundled resources. Panel only targets macOS.
 - [DisplayKit](../../packages/panel/display-kit/Package.swift) owns display matching, DDC/CI, native brightness and Core Audio.
-- [LinkKit](../../packages/panel/link-kit/Package.swift) owns edge mapping, discovery, pairing, trust storage and TLS connections.
+- [LinkKit](../../packages/panel/link-kit/Package.swift) owns discovery, pairing, trust storage, transfers and TLS connections.
 - Each package owns its tests. Keep local dependencies in [Package.swift](./Package.swift) and `implicitDependencies` in [project.json](./project.json) in sync so Nx can include dependent apps in affected runs.
 
 Panel follows the Apple workspace’s `generate` → `build-mac` sequence. SwiftPM compiles the app directly, so this workflow needs no XcodeGen project. [Scripts/panel.sh](./Scripts/panel.sh) generates the icon and Info.plist under `dist/panel/Mac` using [vx.app.yaml](./vx.app.yaml) for identity and [vx.deploy.yaml](./vx.deploy.yaml) for macOS settings. Keep the deployment target aligned with the minimum in the Swift manifests. SwiftPM builds under `dist/<project>/swift`.
@@ -143,7 +134,7 @@ pnpm nx run-many -t lint typecheck test build -p panel --parallel=1
 
 Run native verification on macOS. The inherited Linux workspace jobs skip native tasks. Run `PANEL_PREVIEWS="$PWD/dist" pnpm nx run panel:test` to render the main and Link views in light and dark mode. The optional preview test uses ScreenCaptureKit to capture only its own windows over a colored test pattern. Check that the labels fit, handles stay hidden at rest, and the menu stays anchored when switching views. ScreenCaptureKit can render the desktop material as a solid color when limited to the test process. Check the running app for background softness between controls and the shadow around the footer. The PNGs can contain device names and stay under the ignored `dist` directory.
 
-Before distributing a build, check DDC reads and writes on the actual monitor and cable, hot-plug, wake, mute, and restoration of software dimming. Test Link in both directions on two physical Macs, including dragging, modifier keys, Escape and a dropped connection. Review private API usage, permissions, signing and notarization before any public distribution.
+Before distributing a build, check DDC reads and writes on the actual monitor and cable, hot-plug, wake, mute, and restoration of software dimming. Run the [Link release checks](LINK.md) on two physical Macs. Review private API usage, permissions, signing and notarization before any public distribution.
 
 ## Credits
 
