@@ -239,44 +239,57 @@ private struct SavedMac: View {
       "Cross the selected edge to switch Macs. Cross the other Mac’s \(exit) edge to return."
   }
 
-  private var remote: some View {
+  @ViewBuilder private var remote: some View {
     let targets = link.remote[peer.id] ?? []
-    return VStack(alignment: .leading, spacing: 6) {
-      if let target = targets.first(where: { $0.id == targetID }) ?? targets.first {
-        if targets.count > 1 {
-          Picker("Device", selection: Binding(get: { target.id }, set: { targetID = $0 })) {
-            ForEach(targets) { Text($0.name).tag($0.id) }
+    let displays = targets.filter { !$0.isSystemOutput }
+    if let target = displays.first(where: { $0.id == targetID }) ?? displays.first {
+      VStack(alignment: .leading, spacing: 6) {
+        if displays.count > 1 {
+          Picker("Display", selection: Binding(get: { target.id }, set: { targetID = $0 })) {
+            ForEach(displays) { Text($0.name).tag($0.id) }
           }.labelsHidden().frame(maxWidth: .infinity).lineLimit(1).truncationMode(.middle)
         } else {
           Text(target.name).moduleTitle().help(target.name)
         }
-        VStack(spacing: 4) {
-          if let value = target.brightness {
-            ControlSlider(key: .brightness, value: value) {
-              link.setRemote(peer, target, .brightness, $0)
-            }
-          }
-          if let value = target.contrast {
-            ControlSlider(key: .contrast, value: value) {
-              link.setRemote(peer, target, .contrast, $0)
-            }
-          }
-          if let value = target.volume {
-            ControlSlider(key: .volume, value: value) { link.setRemote(peer, target, .volume, $0) }
-          }
-          if let muted = target.muted {
-            Toggle(
-              "Mute",
-              isOn: Binding(
-                get: { muted }, set: { link.setRemote(peer, target, .mute, $0 ? 1 : 0) })
-            )
-            .toggleStyle(.switch).controlSize(.small)
-          }
-        }.id(target.id)
-      } else {
-        Text("No remote controls available yet.").supporting()
+        remoteSliders(target)
+      }.panelCard()
+    }
+    if let output = targets.first(where: \.isSystemOutput) {
+      VStack(alignment: .leading, spacing: 6) {
+        Text(output.name).moduleTitle().lineLimit(1).truncationMode(.middle).help(output.name)
+        remoteSliders(output)
+      }.panelCard()
+    }
+    if targets.isEmpty {
+      Text("No remote controls available yet.").supporting().panelCard()
+    }
+  }
+
+  private func remoteSliders(_ target: RemoteLevels) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if let value = target.brightness {
+        ControlSlider(key: .brightness, value: value) {
+          link.setRemote(peer, target, .brightness, $0)
+        }
       }
-    }.panelCard()
+      if let value = target.contrast {
+        ControlSlider(key: .contrast, value: value) {
+          link.setRemote(peer, target, .contrast, $0)
+        }
+      }
+      if let value = target.volume {
+        ControlSlider(key: .volume, value: value) { link.setRemote(peer, target, .volume, $0) }
+          .accessibilityLabel(target.isSystemOutput ? "Sound volume" : "Monitor volume")
+      }
+      if let muted = target.muted {
+        Toggle(
+          target.isSystemOutput ? "Mute" : "Mute monitor",
+          isOn: Binding(
+            get: { muted }, set: { link.setRemote(peer, target, .mute, $0 ? 1 : 0) })
+        )
+        .toggleStyle(.switch).controlSize(.small)
+      }
+    }.id(target.id)
   }
 }
 

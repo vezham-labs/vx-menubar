@@ -72,3 +72,42 @@ import Testing
   #expect(controls.levels([]).isEmpty)
   #expect(controls.resolve(values[0].id, control: .brightness, amount: 1) == nil)
 }
+
+@Test func linkVolumeFollowsTheActiveOutputPerControl() {
+  let dell = "DELL SE2726D"
+  func destination(
+    _ control: Control, _ output: String, volume: Double?, muted: Bool?, screens: [String]
+  ) -> AudioRouting.Destination? {
+    AudioRouting.destination(
+      for: control, output: output, volume: volume, muted: muted, monitors: screens)
+  }
+  for action in [Control.volume, .mute] {
+    #expect(
+      destination(action, "Mac mini Speakers", volume: 0.4, muted: false, screens: [dell])
+        == .system)
+    #expect(
+      destination(action, "Mac mini Speakers", volume: nil, muted: nil, screens: [dell]) == nil)
+    #expect(
+      destination(action, dell, volume: nil, muted: nil, screens: ["Other", dell]) == .monitor(1))
+    #expect(destination(action, dell, volume: nil, muted: nil, screens: [dell, dell]) == nil)
+  }
+  #expect(destination(.mute, dell, volume: 0.5, muted: nil, screens: [dell]) == .monitor(0))
+  #expect(destination(.volume, dell, volume: 0.5, muted: nil, screens: [dell]) == .system)
+  #expect(destination(.mute, dell, volume: nil, muted: false, screens: [dell]) == .system)
+  #expect(destination(.volume, dell, volume: nil, muted: false, screens: [dell]) == .monitor(0))
+}
+
+@Test func separateSystemSoundDoesNotDependOnSelectedMonitor() throws {
+  var controls = RemoteControls()
+  let display = NSObject()
+  let levels = controls.levels([
+    .init(display: display, name: "Dell", values: [.brightness: 0.2, .volume: 1]),
+    .init(output: 24, name: "Mac mini Speakers", volume: 0.4, muted: false),
+  ])
+  let selected = levels.first(where: \.isSystemOutput)
+  let sound = try #require(selected)
+  #expect(levels.filter { !$0.isSystemOutput }.map(\.name) == ["Dell"])
+  #expect(sound.volume == 0.4)
+  #expect(
+    controls.resolve(sound.id, control: .volume, amount: 0.3) == .output(24, "Mac mini Speakers"))
+}

@@ -2,6 +2,10 @@ import DisplayKit
 import Foundation
 import LinkKit
 
+extension RemoteLevels {
+  var isSystemOutput: Bool { id.hasPrefix("audio:") }
+}
+
 struct RemoteControls {
   enum Target: Hashable {
     case display(ObjectIdentifier)

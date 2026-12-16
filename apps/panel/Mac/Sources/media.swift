@@ -35,9 +35,9 @@ extension PanelModel {
       !remote
       && ((action.isVolume ? shortcuts.fineVolume : shortcuts.fineBrightness) != reverseFine)
     let step = (action.increase ? 1.0 : -1.0) / (fine ? 64 : 16)
-    let target = action.target(options)
+    let target = remote && action.isVolume ? KeyTarget.activeOutput : action.target(options)
     var targets: [Screen]
-    if remote {
+    if remote && !action.isVolume {
       targets = screens.filter { $0.id == CGMainDisplayID() }
     } else {
       var current: CGDirectDisplayID?
@@ -49,12 +49,16 @@ extension PanelModel {
         current = KeyTarget.focusedDisplay() ?? CGMainDisplayID()
       case .activeOutput:
         let output = OutputAudio()
-        guard output.volume == nil, control != .mute || output.muted == nil else {
-          if physicalKey { return false }
-          return adjustOutput(control, step: step)
-        }
-        if let match = AudioRouting.match(output: output.name, monitors: screens.map(\.audioName)) {
-          current = screens[match].id
+        switch AudioRouting.destination(
+          for: control, output: output.name, volume: output.volume, muted: output.muted,
+          monitors: screens.map(\.audioName))
+        {
+        case .system:
+          guard !physicalKey else { return false }
+          guard pressed else { return true }
+          return adjustOutput(output, control: control, step: step)
+        case .monitor(let index): current = screens[index].id
+        case nil: return false
         }
       default: break
       }
@@ -67,10 +71,7 @@ extension PanelModel {
       targets = screens.filter { selected.contains($0.id) }
     }
     targets = targets.filter { $0.values[control] != nil }
-    if targets.isEmpty {
-      if remote, pressed, action.isVolume { return adjustOutput(control, step: step) }
-      return false
-    }
+    guard !targets.isEmpty else { return false }
     guard pressed else { return true }
     for screen in targets {
       guard let value = screen.values[control] else { continue }
@@ -86,17 +87,20 @@ extension PanelModel {
     return true
   }
 
-  private func adjustOutput(_ control: Control, step: Double) -> Bool {
-    audio = OutputAudio()
-    if control == .volume, let value = audio.volume {
-      volume(value + step)
-      return true
-    }
-    if control == .mute, audio.muted != nil {
+  private func adjustOutput(_ output: OutputAudio, control: Control, step: Double) -> Bool {
+    audio = output
+    if control == .volume, let value = output.volume {
+      volume(min(1, max(0, value + step)))
+    } else if control == .mute, output.muted != nil {
       mute()
-      return true
+    } else {
+      return false
     }
-    return false
+    guard audio.id == output.id, audio.name == output.name else { return false }
+    let level = control == .volume ? audio.volume : audio.muted.map { $0 ? 1.0 : 0.0 }
+    guard let level else { return false }
+    hud.show(control, level, CGMainDisplayID(), style: options.indicator, scale: nil)
+    return true
   }
 }
 

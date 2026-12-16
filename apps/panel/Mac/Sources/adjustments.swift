@@ -47,6 +47,19 @@ struct MonitorSound: Equatable {
 }
 
 enum AudioRouting {
+  enum Destination: Equatable {
+    case system
+    case monitor(Int)
+  }
+
+  static func destination(
+    for control: Control, output: String, volume: Double?, muted: Bool?, monitors: [String]
+  ) -> Destination? {
+    guard control == .volume || control == .mute else { return nil }
+    if control == .volume ? volume != nil : muted != nil { return .system }
+    return match(output: output, monitors: monitors).map(Destination.monitor)
+  }
+
   static func match(output: String, monitors: [String]) -> Int? {
     func normalized(_ value: String) -> String {
       value.lowercased().filter { $0.isLetter || $0.isNumber }
