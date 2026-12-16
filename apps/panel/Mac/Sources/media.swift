@@ -3,8 +3,8 @@ import DisplayKit
 import SwiftUI
 
 extension PanelModel {
-  func handleMedia(_ key: Int, pressed: Bool) -> Bool {
-    let modifiers = NSEvent.modifierFlags
+  func handleMedia(_ key: Int, pressed: Bool, remote: Bool) -> Bool {
+    let modifiers = remote ? NSEvent.ModifierFlags() : NSEvent.modifierFlags
     let action: ShortcutAction
     switch key {
     case 2: action = modifiers.contains(.control) ? .contrastUp : .brightnessUp
@@ -14,54 +14,63 @@ extension PanelModel {
     case 7: action = .mute
     default: return false
     }
-    guard action.isVolume ? shortcuts.volumeKeys : shortcuts.brightnessKeys else {
+    if !remote && !(action.isVolume ? shortcuts.volumeKeys : shortcuts.brightnessKeys) {
       return false
     }
     return adjust(
-      action, pressed: pressed, physicalKey: true,
+      action, pressed: pressed, remote: remote, physicalKey: !remote,
       reverseFine: modifiers.contains([.shift, .option]))
   }
 
   func handleShortcut(_ action: ShortcutAction) {
-    _ = adjust(action, pressed: true, physicalKey: false, reverseFine: false)
+    guard link.state != .controlling else { return }
+    _ = adjust(action, pressed: true, remote: false, physicalKey: false, reverseFine: false)
   }
 
   private func adjust(
-    _ action: ShortcutAction, pressed: Bool, physicalKey: Bool, reverseFine: Bool
+    _ action: ShortcutAction, pressed: Bool, remote: Bool, physicalKey: Bool, reverseFine: Bool
   ) -> Bool {
     let control = action.control
-    let fine = (action.isVolume ? shortcuts.fineVolume : shortcuts.fineBrightness) != reverseFine
+    let fine =
+      !remote
+      && ((action.isVolume ? shortcuts.fineVolume : shortcuts.fineBrightness) != reverseFine)
     let step = (action.increase ? 1.0 : -1.0) / (fine ? 64 : 16)
-    let target = action.target(options)
-    var current: CGDirectDisplayID?
-    switch target {
-    case .pointer:
-      current =
-        NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.cgDirectDisplayID
-    case .focused:
-      current = KeyTarget.focusedDisplay() ?? CGMainDisplayID()
-    case .activeOutput:
-      let output = OutputAudio()
-      switch AudioRouting.destination(
-        for: control, output: output.name, volume: output.volume, muted: output.muted,
-        monitors: screens.map(\.audioName))
-      {
-      case .system:
-        guard !physicalKey else { return false }
-        guard pressed else { return true }
-        return adjustOutput(output, control: control, step: step)
-      case .monitor(let index): current = screens[index].id
-      case nil: return false
+    let target = remote && action.isVolume ? KeyTarget.activeOutput : action.target(options)
+    var targets: [Screen]
+    if remote && !action.isVolume {
+      targets = screens.filter { $0.id == CGMainDisplayID() }
+    } else {
+      var current: CGDirectDisplayID?
+      switch target {
+      case .pointer:
+        current =
+          NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.cgDirectDisplayID
+      case .focused:
+        current = KeyTarget.focusedDisplay() ?? CGMainDisplayID()
+      case .activeOutput:
+        let output = OutputAudio()
+        switch AudioRouting.destination(
+          for: control, output: output.name, volume: output.volume, muted: output.muted,
+          monitors: screens.map(\.audioName))
+        {
+        case .system:
+          guard !physicalKey else { return false }
+          guard pressed else { return true }
+          return adjustOutput(output, control: control, step: step)
+        case .monitor(let index): current = screens[index].id
+        case nil: return false
+        }
+      default: break
       }
-    default: break
+      let candidates = screens.map {
+        KeyTarget.Candidate(
+          id: $0.id, group: Mirroring.group(for: $0.id), builtIn: $0.builtIn,
+          enabled: $0.profile.keyboard)
+      }
+      let selected = target.select(candidates, current: current)
+      targets = screens.filter { selected.contains($0.id) }
     }
-    let candidates = screens.map {
-      KeyTarget.Candidate(
-        id: $0.id, group: Mirroring.group(for: $0.id), builtIn: $0.builtIn,
-        enabled: $0.profile.keyboard)
-    }
-    let selected = target.select(candidates, current: current)
-    let targets = screens.filter { selected.contains($0.id) && $0.values[control] != nil }
+    targets = targets.filter { $0.values[control] != nil }
     guard !targets.isEmpty else { return false }
     guard pressed else { return true }
     for screen in targets {

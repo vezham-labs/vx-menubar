@@ -225,8 +225,12 @@ final class ControlWindow: NSPanel {
     let margin = MenuBackground.margin - PanelView.inset
     let area = next.insetBy(dx: -margin, dy: -margin).intersection(available)
     setFrame(area, display: false)
-    controls.frame = next.offsetBy(dx: -area.minX, dy: -area.minY)
-    menuBackground.frame = CGRect(origin: .zero, size: area.size)
+    // vx-bot/NOTE: Resizing can synchronously report a new SwiftUI fitting size.
+    // Let the newest layout win and use AppKit’s actual window dimensions.
+    guard panelFrame == next else { return }
+    controls.frame = next.offsetBy(dx: -frame.minX, dy: -frame.minY)
+    guard panelFrame == next else { return }
+    menuBackground.frame = CGRect(origin: .zero, size: frame.size)
     menuBackground.layout(around: controls.frame, footer: footerSize)
     ignoresMouseEvents = !next.contains(NSEvent.mouseLocation)
   }

@@ -21,7 +21,7 @@ struct PanelView: View {
     link.peers.filter { $0.enabled && link.online.contains($0.id) }
   }
 
-  private var showsArrange: Bool { !connectedMacs.isEmpty }
+  private var showsEdges: Bool { !link.peers.isEmpty }
 
   var body: some View {
     GlassEffectContainer(spacing: 4) {
@@ -30,7 +30,7 @@ struct PanelView: View {
           LinkView(link: model.link)
         } else {
           QuickControls(link: link, showLink: $model.showLink)
-          if showsArrange {
+          if !connectedMacs.isEmpty {
             MacPicker(macs: connectedMacs, attention: link.attention, selection: $link.targetMac)
           }
           if let peer = connectedMacs.first(where: { $0.id == link.targetMac }) {
@@ -62,16 +62,9 @@ struct PanelView: View {
                 .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
             }
             .buttonStyle(.plain).capsuleControl().keyboardShortcut("[")
-          } else if showsArrange || model.options.footer != .hidden {
+          } else if showsEdges || model.options.footer != .hidden {
             HStack(spacing: 10) {
-              if showsArrange {
-                Button {
-                  UniversalControl.arrangeDisplays()
-                } label: {
-                  Text("Arrange Displays…").font(.system(size: 12, weight: .medium))
-                    .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
-                }.buttonStyle(.plain).capsuleControl()
-              }
+              if showsEdges { SwitchEdgeMenu(link: link) }
               if model.options.footer != .hidden { footer }
             }.padding(.top, 4)
           }
@@ -87,7 +80,7 @@ struct PanelView: View {
     }
     .environment(\.sliderOptions, model.options.sliders)
     .background { PanelBackdrop(footerSize: footerSize) }
-    .onChange(of: !model.showLink && !showsArrange && model.options.footer == .hidden) {
+    .onChange(of: !model.showLink && !showsEdges && model.options.footer == .hidden) {
       _, hidden in
       if hidden {
         footerSize = .zero
@@ -225,7 +218,7 @@ private struct QuickControls: View {
         tile("Link", status: link.shortStatus, icon: "link", active: link.state != .idle)
       }
       .buttonStyle(.plain).capsuleControl()
-      .help("Manage linked Macs and check Universal Control")
+      .help("Manage linked Macs and keyboard and pointer access")
       Button {
         link.setMedia(!link.mediaKeys)
       } label: {
@@ -236,14 +229,14 @@ private struct QuickControls: View {
       .buttonStyle(.plain).capsuleControl()
       .accessibilityRepresentation {
         Toggle(
-          "Use brightness and volume keys",
+          "Use brightness and volume keys on this Mac",
           isOn: Binding(get: { link.mediaKeys }, set: { link.setMedia($0) }))
       }
       .help(
-        "Choose keyboard targets in Preferences. Disable competing shortcuts first."
+        "Use this Mac’s media keys locally. Choose targets in Preferences."
       )
     }
-    if link.state == .idle && !link.notice.isEmpty {
+    if !link.notice.isEmpty {
       VStack(alignment: .leading, spacing: 5) {
         Text(link.notice).supporting()
         if !link.accessible { PrivacyButton() }

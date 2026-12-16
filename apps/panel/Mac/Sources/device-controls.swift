@@ -27,6 +27,67 @@ struct MacPicker: View {
   }
 }
 
+extension LinkKit.Edge {
+  var switchTitle: String {
+    switch self {
+    case .upper: "Upper right"
+    case .lower: "Lower right"
+    default: rawValue
+    }
+  }
+
+  var positionName: String {
+    switch self {
+    case .full: "right"
+    case .left: "left"
+    case .upper: "upper-right"
+    case .lower: "lower-right"
+    case .top: "top"
+    case .bottom: "bottom"
+    }
+  }
+}
+
+struct SwitchEdgeMenu: View {
+  @ObservedObject var link: LinkModel
+
+  // vx-bot/NOTE: Keep offline and paused Macs reachable so a conflicting
+  // edge can be moved before resuming a connection.
+  var selected: TrustedPeer? {
+    if link.peers.count == 1 { return link.peers.first }
+    return link.peers.first { $0.id == link.targetMac }
+  }
+
+  var body: some View {
+    Menu {
+      if let selected {
+        Text(selected.name)
+        choices(selected)
+      } else {
+        ForEach(link.peers) { peer in
+          Menu("\(peer.name) · \(peer.edge.switchTitle)") { choices(peer) }
+        }
+      }
+    } label: {
+      Label("Switch Edge", systemImage: "arrow.left.and.right")
+        .font(.system(size: 12, weight: .medium))
+        .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
+    }
+    .moduleMenu().capsuleControl()
+    .accessibilityLabel("Switch Edge")
+    .help("Choose where to move the pointer to control another Mac.")
+  }
+
+  private func choices(_ peer: TrustedPeer) -> some View {
+    Picker("Switch Edge", selection: Binding(get: { peer.edge }, set: { link.setEdge(peer, $0) })) {
+      ForEach(LinkKit.Edge.allCases, id: \.self) { edge in
+        Text(edge.switchTitle).tag(edge)
+      }
+    }
+    .pickerStyle(.inline)
+  }
+}
+
 struct ConnectedMacControls: View {
   @ObservedObject var link: LinkModel
   let peer: TrustedPeer

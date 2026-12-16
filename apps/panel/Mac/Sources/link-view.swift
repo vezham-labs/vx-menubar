@@ -38,6 +38,9 @@ struct LinkView: View {
         Text(link.notice).font(.callout).foregroundStyle(.orange)
           .fixedSize(horizontal: false, vertical: true).panelCard()
       }
+      if link.inputBlocked && !link.pausedAll {
+        Button("Retry input", action: link.retryInput).buttonStyle(.glass)
+      }
     }.frame(width: 292)
   }
 
@@ -70,6 +73,11 @@ struct LinkView: View {
           Text(
             "The paired Mac can adjust this Mac’s displays and sound. Only share the key with a Mac you trust."
           ).supporting()
+          Toggle("Allow control of this Mac", isOn: $link.allowInput)
+            .toggleStyle(.switch).controlSize(.small)
+          if link.allowInput {
+            Text("The paired Mac can type, click and use gestures on this Mac.").supporting()
+          }
           Button(
             link.invitationError == nil ? "Create pairing key" : "Create new key",
             action: link.invite
@@ -104,7 +112,11 @@ struct LinkView: View {
       Text(groups.joined(separator: " "))
         .font(.system(size: 15, weight: .semibold, design: .monospaced))
         .lineLimit(1).minimumScaleFactor(0.7).textSelection(.enabled).privacySensitive()
-      Text("Allows display and sound control. Transfers require approval.").supporting()
+      Text(
+        link.allowInput
+          ? "Allows display, sound, keyboard and pointer control. Transfers require approval."
+          : "Allows display and sound control. Transfers require approval."
+      ).supporting()
     }
   }
 
@@ -126,7 +138,11 @@ struct LinkView: View {
     if !link.discoveryNotice.isEmpty { Text(link.discoveryNotice).supporting() }
     SecureField("One-time key", text: $link.code)
       .textFieldStyle(.roundedBorder).controlSize(.large)
-    Text("Panel checks Universal Control in Displays when this Mac connects.").supporting()
+    Toggle("Control the other Mac", isOn: $link.allowInput)
+      .toggleStyle(.switch).controlSize(.small)
+    if link.allowInput {
+      Text("Choose the switching edge in Panel after pairing.").supporting()
+    }
     let hasTarget =
       link.service.isEmpty
       ? !link.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -185,29 +201,62 @@ private struct SavedMac: View {
       }
     }.panelCard()
 
-    if !confirming && connected {
-      VStack(alignment: .leading, spacing: 8) {
-        Label("Universal Control", systemImage: "keyboard").moduleTitle()
-        if peer.receiving {
-          Text("Check Universal Control in Panel on \(peer.name).").supporting()
-        } else {
-          let status = link.universal[peer.id] ?? .unverified
-          HStack {
-            if status == .checking {
-              ProgressView().controlSize(.small)
-            } else if status.isLinked {
-              Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            }
-            Text(status.title).font(.callout)
-            Spacer()
-            Button("Check & Fix") { link.checkUniversal(peer) }
-              .buttonStyle(.glass).controlSize(.small).disabled(status == .checking)
-          }
-          if !status.detail.isEmpty { Text(status.detail).supporting() }
-          if status == .needsAccess { PrivacyButton() }
-        }
-      }.panelCard()
+    if !confirming && peer.enabled {
+      InputSharing(link: link, peer: peer)
     }
+  }
+}
+
+private struct InputSharing: View {
+  @ObservedObject var link: LinkModel
+  let peer: TrustedPeer
+
+  private var sending: Bool { peer.sendsInput(link.reverseInput) }
+  private var accepting: Bool { peer.acceptsInput(link.reverseInput) }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 9) {
+      Label("Keyboard & Trackpad", systemImage: "keyboard").moduleTitle()
+      Toggle("Control the other Mac", isOn: direction(sending: true))
+      Toggle("Allow control of this Mac", isOn: direction(sending: false))
+      if !sending && !accepting {
+        Text("Keyboard and pointer sharing is off.").supporting()
+      } else if !link.accessible {
+        Text("Allow Panel in Accessibility to share the keyboard and pointer.").supporting()
+        PrivacyButton()
+      } else if !link.inputBlocked {
+        if accepting {
+          Text("This Mac accepts typing and clicks from \(peer.name).").supporting()
+        }
+        if sending {
+          if link.online.contains(peer.id) && !link.availableInput.contains(peer.id) {
+            Text("On the other Mac, enable “Allow control of this Mac” and check Accessibility.")
+              .supporting()
+          } else {
+            Text(
+              "Cross the \(peer.edge.positionName) edge to switch. Return through the other Mac’s \(peer.edge.opposite.positionName) edge."
+            ).supporting()
+          }
+          Text("Disconnect Universal Control on the same edge to prevent conflicts.").supporting()
+          Text("While controlling, press ⌃⌥⌘⌫ to pause all Macs.").supporting()
+            .accessibilityLabel(
+              "While controlling, press Control Option Command Delete to pause all Macs.")
+        }
+      }
+    }
+    .toggleStyle(.switch).controlSize(.small).panelCard()
+  }
+
+  private func direction(sending: Bool) -> Binding<Bool> {
+    Binding(
+      get: { sending ? self.sending : accepting },
+      set: { value in
+        if sending == peer.receiving {
+          link.setReverseInput(peer, value)
+        } else {
+          link.setInput(peer, value)
+        }
+      })
   }
 }
 
@@ -227,11 +276,15 @@ extension LinkModel {
   fileprivate func status(_ peer: TrustedPeer) -> String {
     guard peer.enabled else { return "Paused" }
     guard online.contains(peer.id) else { return "Waiting" }
+    if controllingID == peer.id { return "Controlling" }
+    if receivingID == peer.id { return "Receiving input" }
     return "Connected"
   }
 
   var shortStatus: String {
     if pausedAll { return "Paused" }
+    if controllingID != nil { return "Controlling" }
+    if receivingID != nil { return "Receiving" }
     switch state {
     case .inviting: return "Pairing"
     case .connecting: return "Connecting…"

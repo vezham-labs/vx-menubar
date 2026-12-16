@@ -91,6 +91,35 @@ import Testing
     #expect(link.targetMac == nil)
   }
 
+  @Test func switchEdgeUsesTheSelectedMacWithoutGrantingControl() throws {
+    _ = NSApplication.shared
+    let suite = "panel.edges." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+    let mini = TrustedPeer(id: UUID(), name: "Mini", receiving: false, enabled: true)
+    let air = TrustedPeer(id: UUID(), name: "Air", receiving: true, enabled: false)
+    for peer in [mini, air] { try store.save(peer, secret: Channel.makeCode()) }
+    let link = LinkModel(defaults: defaults, storage: store)
+    let menu = SwitchEdgeMenu(link: link)
+    #expect(menu.selected == nil)
+    let size = NSHostingView(rootView: menu).fittingSize
+    #expect(size.width < 150 && size.height > 0 && size.height <= 32)
+
+    link.targetMac = mini.id
+    let target = try #require(menu.selected)
+    #expect(target.id == mini.id)
+    link.setEdge(target, .upper)
+    #expect(menu.selected?.edge.switchTitle == "Upper right")
+    #expect(menu.selected?.edge.opposite.positionName == "left")
+    #expect(link.peers.allSatisfy { !$0.input })
+    #expect(link.reverseInput.isEmpty)
+    link.targetMac = nil
+    #expect(menu.selected == nil)
+    link.forget(air)
+    #expect(menu.selected?.id == mini.id)
+  }
+
   @Test func devicePickerFitsLongNamesAndTransfers() {
     _ = NSApplication.shared
     let mini = TrustedPeer(id: UUID(), name: "Mini", receiving: false, enabled: true)
