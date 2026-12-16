@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import IOKit.hidsystem
 import LinkKit
 import Testing
@@ -108,6 +109,84 @@ func entryCannotImmediatelyBounceBack(_ edge: Edge) {
   #expect(RemotePointer.scrollPoints(points: 0, fixed: 0, lines: 3, continuous: false) == 30)
   #expect(RemotePointer.scrollPoints(points: 0, fixed: .nan, lines: 0, continuous: false) == 0)
   #expect(RemotePointer.scrollPoints(points: .max, fixed: 0, lines: 0, continuous: false) == 4096)
+}
+
+@Test func scrollPhasesSurviveTransmissionWithZeroDeltaBoundaries() throws {
+  let samples = [
+    ScrollPacket(x: 0, y: 0, phase: 128),
+    ScrollPacket(x: 0, y: 0, phase: 1),
+    ScrollPacket(x: -63, y: 2, phase: 2),
+    ScrollPacket(x: 0, y: 0, phase: 4),
+    ScrollPacket(x: -24, y: 0, momentum: 1),
+    ScrollPacket(x: -6, y: 0, momentum: 2),
+    ScrollPacket(x: 0, y: 0, momentum: 3),
+    ScrollPacket(x: 0, y: 0, phase: 8),
+  ]
+  for sample in samples {
+    let original = try #require(
+      CGEvent(
+        scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(sample.y),
+        wheel2: Int32(sample.x), wheel3: 0))
+    original.setIntegerValueField(.scrollWheelEventScrollPhase, value: sample.phase)
+    original.setIntegerValueField(.scrollWheelEventMomentumPhase, value: sample.momentum)
+    let packet = try #require(RemotePointer.scrollPacket(original))
+    #expect(packet == sample)
+    var bytes = try JSONEncoder().encode(Message.scroll(packet))
+    bytes.append(10)
+    var buffer = FrameBuffer()
+    let messages = try buffer.receive(bytes)
+    #expect(messages == [.scroll(sample)])
+    let event = try #require(packet.event(source: nil))
+    #expect(event.getIntegerValueField(.scrollWheelEventIsContinuous) == 1)
+    #expect(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == sample.y)
+    #expect(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == sample.x)
+    #expect(event.getIntegerValueField(.scrollWheelEventScrollPhase) == sample.phase)
+    #expect(event.getIntegerValueField(.scrollWheelEventMomentumPhase) == sample.momentum)
+  }
+}
+
+@Test func wheelScrollRetainsBothAxesWithoutGestureMarkers() throws {
+  let wheel = try #require(
+    CGEvent(
+      scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: 3, wheel2: -2, wheel3: 0))
+  wheel.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: 0)
+  wheel.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: 0)
+  wheel.setIntegerValueField(.scrollWheelEventIsContinuous, value: 0)
+  let packet = try #require(RemotePointer.scrollPacket(wheel))
+  #expect(packet == ScrollPacket(x: -20, y: 30))
+  #expect(packet.interruption == nil)
+  let event = try #require(packet.event(source: nil))
+  #expect(RemotePointer.scrollPacket(event) == packet)
+}
+
+@Test func rejectedScrollPacketsCannotCreateEvents() {
+  let invalid = [
+    ScrollPacket(x: 0, y: 0),
+    ScrollPacket(x: 1, y: 0, phase: 3),
+    ScrollPacket(x: 1, y: 0, momentum: 4),
+    ScrollPacket(x: 1, y: 0, phase: -1),
+    ScrollPacket(x: 1, y: 0, momentum: .max),
+    ScrollPacket(x: 1, y: 0, phase: 2, momentum: 2),
+    ScrollPacket(x: .min, y: 0),
+    ScrollPacket(x: 0, y: .max),
+  ]
+  for packet in invalid {
+    #expect(packet.event(source: nil) == nil)
+  }
+}
+
+@Test func interruptedSwipesCancelAndMomentumEndsOnlyOnce() {
+  let cancel = ScrollPacket(x: 0, y: 0, phase: 8)
+  let end = ScrollPacket(x: 0, y: 0, momentum: 3)
+  for phase: Int64 in [128, 1, 2] {
+    #expect(ScrollPacket(x: 0, y: 0, phase: phase).interruption == cancel)
+  }
+  for momentum: Int64 in [1, 2] {
+    #expect(ScrollPacket(x: 0, y: 0, momentum: momentum).interruption == end)
+  }
+  #expect(ScrollPacket(x: 0, y: 0, phase: 4).interruption == nil)
+  #expect(cancel.interruption == nil)
+  #expect(end.interruption == nil)
 }
 
 @Test func abuttingDisplaysKeepBothDirectionsLocal() throws {

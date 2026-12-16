@@ -17,6 +17,7 @@ final class InputRelay {
   private let log = Logger(subsystem: "app.vezham.panel", category: "LinkInput")
   private let tap = EventTap()
   private let target = RemotePointer()
+  private var trackpad = Trackpad()
   private let cursor = ControllerCursor()
   private var resign: AnyCancellable?
   private var routes = [TrustedPeer]()
@@ -130,6 +131,7 @@ final class InputRelay {
   private func restore(_ fraction: Double) {
     guard let controlling else { return }
     self.controlling = nil
+    trackpad = Trackpad()
     let x = controlling.edge.isLeft ? sourceBounds.minX + 28 : sourceBounds.maxX - 28
     let y = sourceBounds.minY + max(0, min(1, fraction)) * (sourceBounds.height - 1)
     if !cursor.release(at: CGPoint(x: x, y: y)) {
@@ -182,7 +184,8 @@ final class InputRelay {
         send(id, .leave(y))
       }
     case .button(let right, let down, let count): target.button(right, down: down, count: count)
-    case .scroll(let dx, let dy): target.scroll(dx, dy)
+    case .scroll(let packet): target.scroll(packet)
+    case .gesture(let action): target.gesture(action)
     case .key(let code, let down, let flags, let repeated):
       target.key(code, down: down, mask: flags, repeating: repeated)
     case .media(let code): _ = media(code, true, true)
@@ -242,6 +245,13 @@ final class InputRelay {
       send(peer.id, .enter(peer.edge.remote(fraction), peer.edge))
       return true
     }
+    if type.rawValue == NSEvent.EventType.gesture.rawValue
+      || type.rawValue == NSEvent.EventType.magnify.rawValue
+    {
+      guard let ns = NSEvent(cgEvent: event) else { return false }
+      if let action = trackpad.read(ns) { send(id, .gesture(action)) }
+      return true
+    }
     switch type {
     case .mouseMoved, .leftMouseDragged, .rightMouseDragged:
       let dx = Int(event.getIntegerValueField(.mouseEventDeltaX))
@@ -260,8 +270,9 @@ final class InputRelay {
           type == .leftMouseDown || type == .rightMouseDown,
           Int(event.getIntegerValueField(.mouseEventClickState))))
     case .scrollWheel:
-      let delta = RemotePointer.scrollDelta(event)
-      send(id, .scroll(delta.x, delta.y))
+      if !trackpad.suppressScroll, let packet = RemotePointer.scrollPacket(event) {
+        send(id, .scroll(packet))
+      }
     case .keyDown, .keyUp, .flagsChanged:
       let key = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
       var down = type == .keyDown

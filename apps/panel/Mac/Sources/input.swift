@@ -13,6 +13,7 @@ final class EventTap {
     remove()
     var mask: UInt64 = 1 << 14
     if includeInput {
+      mask |= CGEventMask(NSEvent.EventTypeMask([.gesture, .magnify]).rawValue)
       let types: [CGEventType] = [
         .mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
         .leftMouseDragged, .rightMouseDragged, .scrollWheel, .keyDown, .keyUp, .flagsChanged,
@@ -196,11 +197,57 @@ struct RemoteKeys {
   }
 }
 
+extension ScrollPacket {
+  // vx-bot/NOTE: Quartz and AppKit use different phase values. Keep the Quartz
+  // codes on the wire, including zero-delta markers that delimit a swipe.
+  private static let validPhases = Set(
+    [CGScrollPhase.mayBegin, .began, .changed, .ended, .cancelled].map { Int64($0.rawValue) }
+  )
+  private static let validMomentumPhases = Set(
+    [CGMomentumScrollPhase.none, .begin, .continuous, .end].map { Int64($0.rawValue) }
+  )
+
+  var canForward: Bool {
+    guard (-4096...4096).contains(x), (-4096...4096).contains(y),
+      phase == 0 || Self.validPhases.contains(phase), Self.validMomentumPhases.contains(momentum),
+      phase == 0 || momentum == 0
+    else { return false }
+    return x != 0 || y != 0 || phase != 0 || momentum != 0
+  }
+
+  var interruption: ScrollPacket? {
+    if [CGScrollPhase.mayBegin, .began, .changed].contains(where: { phase == Int64($0.rawValue) }) {
+      return ScrollPacket(x: 0, y: 0, phase: Int64(CGScrollPhase.cancelled.rawValue))
+    }
+    if momentum == Int64(CGMomentumScrollPhase.begin.rawValue)
+      || momentum == Int64(CGMomentumScrollPhase.continuous.rawValue)
+    {
+      return ScrollPacket(x: 0, y: 0, momentum: Int64(CGMomentumScrollPhase.end.rawValue))
+    }
+    return nil
+  }
+
+  func event(source: CGEventSource?) -> CGEvent? {
+    guard canForward,
+      let event = CGEvent(
+        scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(y),
+        wheel2: Int32(x), wheel3: 0)
+    else { return nil }
+    event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+    event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(y))
+    event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(x))
+    event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+    event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+    return event
+  }
+}
+
 @MainActor
 final class RemotePointer {
   private(set) var active = false
   private var cursor = RemoteCursor()
   private var keyboard = RemoteKeys()
+  private var scrollEnd: ScrollPacket?
   private let source = CGEventSource(stateID: .privateState)
   private var bounds: CGRect { CGDisplayBounds(CGMainDisplayID()) }
 
@@ -255,21 +302,24 @@ final class RemotePointer {
       press: press)
   }
 
-  static func scrollDelta(_ event: CGEvent) -> (x: Int, y: Int) {
+  nonisolated static func scrollPacket(_ event: CGEvent) -> ScrollPacket? {
+    guard event.type == .scrollWheel else { return nil }
     let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
     func axis(_ point: CGEventField, _ fixed: CGEventField, _ line: CGEventField) -> Int {
       scrollPoints(
         points: event.getIntegerValueField(point), fixed: event.getDoubleValueField(fixed),
         lines: event.getIntegerValueField(line), continuous: continuous)
     }
-    return (
-      axis(
+    let packet = ScrollPacket(
+      x: axis(
         .scrollWheelEventPointDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis2,
         .scrollWheelEventDeltaAxis2),
-      axis(
+      y: axis(
         .scrollWheelEventPointDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis1,
-        .scrollWheelEventDeltaAxis1)
-    )
+        .scrollWheelEventDeltaAxis1),
+      phase: event.getIntegerValueField(.scrollWheelEventScrollPhase),
+      momentum: event.getIntegerValueField(.scrollWheelEventMomentumPhase))
+    return packet.canForward ? packet : nil
   }
 
   nonisolated static func scrollPoints(points: Int64, fixed: Double, lines: Int64, continuous: Bool)
@@ -281,19 +331,25 @@ final class RemotePointer {
     return Int(max(-4096, min(4096, pixels.rounded())))
   }
 
-  func scroll(_ x: Int, _ y: Int) {
-    guard active, x != 0 || y != 0 else { return }
-    let dx = max(-4096, min(4096, x))
-    let dy = max(-4096, min(4096, y))
-    let event = CGEvent(
-      scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(dy),
-      wheel2: Int32(dx), wheel3: 0)
-    event?.location = cursor.point
-    event?.flags = keyboard.flags
-    event?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-    event?.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(dy))
-    event?.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(dx))
-    event?.post(tap: .cghidEventTap)
+  func scroll(_ packet: ScrollPacket) {
+    guard active, let event = packet.event(source: source) else { return }
+    if packet.phase != 0 || packet.momentum != 0 { scrollEnd = packet.interruption }
+    event.location = cursor.point
+    event.flags = keyboard.flags
+    event.post(tap: .cghidEventTap)
+  }
+
+  func gesture(_ action: TrackpadAction) {
+    guard active, keyboard.flags.isEmpty, cursor.buttons.isEmpty else { return }
+    if let scrollEnd { scroll(scrollEnd) }
+    let chord = action.shortcut
+    guard let down = CGEvent(keyboardEventSource: source, virtualKey: chord.code, keyDown: true),
+      let up = CGEvent(keyboardEventSource: source, virtualKey: chord.code, keyDown: false)
+    else { return }
+    down.flags = chord.flags
+    up.flags = chord.flags
+    down.post(tap: .cghidEventTap)
+    up.post(tap: .cghidEventTap)
   }
 
   nonisolated static func modifierDown(_ code: UInt16, flags: CGEventFlags) -> Bool? {
@@ -316,6 +372,8 @@ final class RemotePointer {
 
   func release() {
     guard active else { return }
+    if let scrollEnd { scroll(scrollEnd) }
+    self.scrollEnd = nil
     for press in cursor.buttons.reversed() {
       button(press.right, down: false, count: press.count)
     }
