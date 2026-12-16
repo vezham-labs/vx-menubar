@@ -31,8 +31,7 @@ private enum GestureStream: Hashable {
       guard [0, 1, 2, 4, 8].contains(event.getIntegerValueField(Self.direction)) else { return nil }
       self = .navigate
     case (Self.gesture, 22): self = .smartZoom
-    case (Self.dock, 23), (Self.dock, 0):
-      // Newer macOS versions carry the Dock payload in the HID record.
+    case (Self.dock, 23):
       // A tap is already sent through the separate mouse path.
       guard event.getIntegerValueField(Self.motion) != 5,
         abs(event.getDoubleValueField(Self.progress)) <= 32
@@ -74,9 +73,14 @@ struct NativeGestureSource {
   }
 
   func capture(_ original: CGEvent) -> NativeGesture? {
-    guard Self.handles(original.type), GestureStream(original) != nil,
-      let event = original.copy()
-    else { return nil }
+    guard Self.handles(original.type), let event = original.copy() else { return nil }
+    if event.type.rawValue == GestureStream.dock,
+      event.getIntegerValueField(GestureStream.subtype) == 0,
+      !DockHID.normalize(event)
+    {
+      return nil
+    }
+    guard GestureStream(event) != nil else { return nil }
     event.location = .zero
     GestureStream.clearRouting(event)
     guard let data = event.data else { return nil }
@@ -87,6 +91,7 @@ struct NativeGestureSource {
 @MainActor
 final class NativeGestureReceiver {
   private let deliver: (CGEvent) -> Void
+  private var dock: DockSwipe
   private let isPreview: () -> Bool
   private var active = [GestureStream: CGEvent]()
   private var timeout: Task<Void, Never>?
@@ -97,11 +102,13 @@ final class NativeGestureReceiver {
   }
 
   init(
+    dock: DockSwipe = DockSwipe(),
     isPreview: @escaping () -> Bool = {
       NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.Preview"
     },
     deliver: @escaping (CGEvent) -> Void
   ) {
+    self.dock = dock
     self.isPreview = isPreview
     self.deliver = deliver
   }
@@ -166,6 +173,11 @@ final class NativeGestureReceiver {
   }
 
   private func send(_ event: CGEvent, at point: CGPoint) {
+    if event.type.rawValue == GestureStream.dock,
+      !dock.forward(event, phase: event.getIntegerValueField(GestureStream.phase))
+    {
+      return
+    }
     event.location = point
     event.timestamp = DispatchTime.now().uptimeNanoseconds
     deliver(event)
