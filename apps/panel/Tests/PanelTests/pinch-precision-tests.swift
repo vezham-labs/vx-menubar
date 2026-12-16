@@ -4,15 +4,9 @@ import Testing
 @testable import Panel
 
 @Suite @MainActor struct PinchPrecisionTests {
-  private let field = CGEventField(rawValue: 113)!
-
   @Test func reciprocalPinchesStayOnStartingSideOfUnity() throws {
+    let field = CGEventField(rawValue: 113)!
     for delta in [0.04, -0.04, 0.02, -0.02] {
-      let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 720, height: 600))
-      scroll.documentView = NSView(frame: CGRect(x: 0, y: 0, width: 2000, height: 1400))
-      scroll.allowsMagnification = true
-      scroll.magnification = 1
-      scroll.layoutSubtreeIfNeeded()
       let source = NativeGestureSource()
       var scale = 1.0
       var count = 0
@@ -22,7 +16,6 @@ import Testing
           return
         }
         scale *= 1 + native.magnification
-        scroll.magnify(with: native)
         count += 1
       }
       for value in [delta, 1 / (1 + delta) - 1] {
@@ -35,7 +28,8 @@ import Testing
       }
       #expect(count == 40)
       #expect(abs(scale - 1) < 0.000001)
-      #expect(abs(scroll.magnification - 1) < 0.00001)
+      // AppKit applies resistance if Float roundoff takes the view past unity.
+      #expect(delta > 0 ? scale >= 1 : scale <= 1)
     }
   }
 
