@@ -1,5 +1,6 @@
 import AppKit
 import LinkKit
+import OSLog
 
 import func Carbon.IsSecureEventInputEnabled
 
@@ -12,6 +13,7 @@ final class InputRelay {
   var canMirror: () -> Bool = { false }
   var mirror: () -> Void = {}
 
+  private let log = Logger(subsystem: "app.vezham.panel", category: "LinkInput")
   private let tap = EventTap()
   private let target = RemotePointer()
   private var routes = [TrustedPeer]()
@@ -26,12 +28,31 @@ final class InputRelay {
 
   init() {
     tap.filter = { [weak self] in self?.handle($0, $1) ?? false }
-    tap.interrupted = { [weak self] in Task { @MainActor in self?.interrupted() } }
+    tap.interrupted = { [weak self] in
+      Task { @MainActor in
+        self?.log.notice("Input tap interrupted")
+        self?.interrupted()
+      }
+    }
   }
 
   func configure(routes: [TrustedPeer], hosts: Set<UUID>, mediaKeys: Bool) {
-    if let controlling, !routes.contains(controlling) { releaseController() }
-    if let receiving, !hosts.contains(receiving) { releaseReceiver() }
+    if let controlling, !routes.contains(controlling) {
+      if IsSecureEventInputEnabled() {
+        log.notice("Controller released for secure input")
+      } else {
+        log.notice("Controller released after route changed")
+      }
+      releaseController()
+    }
+    if let receiving, !hosts.contains(receiving) {
+      if IsSecureEventInputEnabled() {
+        log.notice("Receiver released for secure input")
+      } else {
+        log.notice("Receiver released after route changed")
+      }
+      releaseReceiver()
+    }
     let reinstall =
       routes.isEmpty != self.routes.isEmpty || self.mediaKeys != mediaKeys
       || self.hosts.isEmpty != hosts.isEmpty
@@ -44,7 +65,10 @@ final class InputRelay {
         else { return nil }
         return CGDisplayBounds(id)
       }
-      if controlling != nil && !displays.contains(sourceBounds) { releaseController() }
+      if controlling != nil && !displays.contains(sourceBounds) {
+        log.notice("Controller released after display layout changed")
+        releaseController()
+      }
     }
     self.routes = routes
     self.mediaKeys = mediaKeys
@@ -52,6 +76,7 @@ final class InputRelay {
     if routes.isEmpty && hosts.isEmpty && !mediaKeys {
       tap.remove()
     } else if !tap.install(includeInput: !routes.isEmpty, escape: !hosts.isEmpty) {
+      log.notice("Input tap installation failed")
       interrupted()
     }
   }
@@ -61,8 +86,18 @@ final class InputRelay {
   }
 
   func drop(_ id: UUID) {
-    if controlling?.id == id { restore(localFraction) }
-    if receiving == id { releaseReceiver() }
+    if controlling?.id == id {
+      log.notice("Controller released after peer became unavailable")
+      restore(localFraction)
+    }
+    if receiving == id {
+      if IsSecureEventInputEnabled() {
+        log.notice("Receiver released for secure input")
+      } else {
+        log.notice("Receiver released after peer became unavailable")
+      }
+      releaseReceiver()
+    }
   }
 
   private func releaseController() {
@@ -80,6 +115,7 @@ final class InputRelay {
 
   func returnHome(_ id: UUID, at y: Double) {
     guard let controlling, controlling.id == id else { return }
+    log.notice("Controller returned at receiver request")
     restore(controlling.edge.home(y))
   }
 
@@ -97,25 +133,41 @@ final class InputRelay {
   func receive(_ message: Message, from id: UUID) {
     if case .enter(let y, let edge) = message {
       if receiving == id {
+        log.notice("Receiver released stale session after duplicate entry")
         releaseReceiver()
         return
       }
       guard hosts.contains(id), controlling == nil, receiving == nil, (0...1).contains(y) else {
+        if !hosts.contains(id) {
+          log.notice("Receiver rejected entry because input was unavailable")
+        } else if controlling != nil || receiving != nil {
+          log.notice("Receiver rejected entry while busy")
+        } else {
+          log.notice("Receiver rejected invalid entry")
+        }
         send(id, .leave(y))
         return
       }
       target.enter(at: y, from: edge)
-      if target.active { receiving = id } else { send(id, .leave(y)) }
+      if target.active {
+        log.notice("Receiver accepted entry")
+        receiving = id
+      } else {
+        log.notice("Receiver rejected entry because its display was unavailable")
+        send(id, .leave(y))
+      }
       return
     }
     guard receiving == id, target.active else { return }
     switch message {
     case .leave:
+      log.notice("Receiver released at controller request")
       target.release()
       receiving = nil
       lastReturn = .now
     case .move(let dx, let dy):
       if let y = target.move(dx, dy) {
+        log.notice("Receiver returned control at the edge")
         receiving = nil
         lastReturn = .now
         send(id, .leave(y))
@@ -132,12 +184,14 @@ final class InputRelay {
   private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
     if receiving != nil {
       if type == .keyDown && event.getIntegerValueField(.keyboardEventKeycode) == 53 {
+        log.notice("Receiver cancelled input locally")
         releaseReceiver()
         return true
       }
       return false
     }
     if IsSecureEventInputEnabled() {
+      if controlling != nil { log.notice("Controller released for secure input") }
       releaseController()
       return false
     }
@@ -177,6 +231,7 @@ final class InputRelay {
       CGDisplayHideCursor(CGMainDisplayID())
       CGWarpMouseCursorPosition(CGPoint(x: area.midX, y: area.midY))
       changed()
+      log.notice("Controller attempted entry")
       send(peer.id, .enter(peer.edge.remote(fraction), peer.edge))
       return true
     }
@@ -198,6 +253,7 @@ final class InputRelay {
     case .keyDown, .keyUp, .flagsChanged:
       let key = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
       if key == 53 && type == .keyDown {
+        log.notice("Controller cancelled input locally")
         releaseController()
         return true
       }
