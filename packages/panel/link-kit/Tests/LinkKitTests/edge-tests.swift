@@ -34,7 +34,20 @@ import Testing
     }
     #expect(edge.overlaps(edge))
     #expect(edge.overlaps(.left) == (edge == .left))
-    #expect(edge.overlaps(.full) == (edge != .left))
+    #expect(edge.overlaps(.top) == (edge == .top))
+    #expect(edge.overlaps(.bottom) == (edge == .bottom))
+    #expect(edge.overlaps(.full) == [Edge.full, .upper, .lower].contains(edge))
   }
   #expect(!Edge.upper.overlaps(.lower))
+}
+
+@Test func oppositeEdgesUseTheWholeReturnBoundary() {
+  #expect(Edge.upper.opposite == .left)
+  #expect(Edge.lower.opposite == .left)
+  #expect(Edge.top.opposite == .bottom)
+  #expect(Edge.bottom.opposite == .top)
+  for edge in [Edge.full, .left, .top, .bottom] {
+    #expect(edge.opposite.opposite == edge)
+    #expect(!edge.overlaps(edge.opposite))
+  }
 }

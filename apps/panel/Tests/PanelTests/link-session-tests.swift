@@ -202,3 +202,47 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   link.invite()
   #expect(link.code.isEmpty)
 }
+
+@Test @MainActor func twoWayInputIsOptInForEachPairingAndSurvivesRelaunch() throws {
+  let suite = "link.directions." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+  let mini = TrustedPeer(
+    id: UUID(), name: "Mini", receiving: false, edge: .full, enabled: true, input: true)
+  let other = TrustedPeer(
+    id: UUID(), name: "Work", receiving: true, edge: .top, enabled: true, input: true)
+  for peer in [mini, other] { try store.save(peer, secret: Channel.makeCode()) }
+  let air = LinkModel(defaults: defaults, storage: store)
+  #expect(mini.sendsInput(air.reverseInput))
+  #expect(!mini.acceptsInput(air.reverseInput))
+  #expect(other.acceptsInput(air.reverseInput))
+  #expect(!other.sendsInput(air.reverseInput))
+  air.setReverseInput(mini, true)
+  #expect(mini.acceptsInput(air.reverseInput))
+  #expect(!other.sendsInput(air.reverseInput))
+  air.setReverseInput(other, true)
+  #expect(other.sendsInput(air.reverseInput))
+  let relaunched = LinkModel(defaults: defaults, storage: store)
+  #expect(relaunched.reverseInput == [mini.id, other.id])
+  relaunched.setInput(mini, false)
+  let updated = try #require(relaunched.peers.first { $0.id == mini.id })
+  #expect(!updated.sendsInput(relaunched.reverseInput))
+  #expect(updated.acceptsInput(relaunched.reverseInput))
+  relaunched.forget(mini)
+  #expect(relaunched.reverseInput == [other.id])
+  #expect(LinkModel(defaults: defaults, storage: store).reverseInput == [other.id])
+}
+
+@Test func reverseRoutesCannotStealAssignedEdges() throws {
+  let first = TrustedPeer(
+    id: UUID(), name: "Mini", receiving: false, edge: .top, enabled: true, input: true)
+  var second = TrustedPeer(
+    id: UUID(), name: "Other", receiving: true, edge: .top, enabled: true, input: false)
+  #expect(Routes.reassigning(second, among: [first]) == [])
+  #expect(Routes.reassigning(second, among: [first], reverse: [second.id]) == nil)
+  second.edge = .bottom
+  #expect(Routes.reassigning(second, among: [first], reverse: [second.id]) == [])
+  second.edge = .full
+  #expect(Routes.suggestion([first, second], reverse: [second.id]) == .lower)
+}

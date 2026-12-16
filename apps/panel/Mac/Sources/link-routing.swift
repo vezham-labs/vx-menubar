@@ -2,19 +2,32 @@ import DisplayKit
 import Foundation
 import LinkKit
 
+extension TrustedPeer {
+  // vx-bot/NOTE: The pairing role determines who listens, not who may send input.
+  func sendsInput(_ reverse: Set<UUID>) -> Bool {
+    receiving ? reverse.contains(id) : input
+  }
+
+  func acceptsInput(_ reverse: Set<UUID>) -> Bool {
+    receiving ? input : reverse.contains(id)
+  }
+}
+
 enum Routes {
-  static func suggestion(_ peers: [TrustedPeer]) -> Edge {
-    let used = peers.filter { $0.enabled && !$0.receiving && $0.input }.map(\.edge)
+  static func suggestion(_ peers: [TrustedPeer], reverse: Set<UUID> = []) -> Edge {
+    let used = peers.filter { $0.enabled && $0.sendsInput(reverse) }.map(\.edge)
     if used.contains(.full) { return .lower }
     return Edge.allCases.first { edge in !used.contains(where: edge.overlaps) } ?? .full
   }
 
   // vx-bot/NOTE: Adding a second right-hand Mac splits the edge evenly. A
   // manual change between halves swaps the two without creating a dead zone.
-  static func reassigning(_ new: TrustedPeer, among peers: [TrustedPeer]) -> [TrustedPeer]? {
-    guard new.enabled && new.input && !new.receiving else { return [] }
+  static func reassigning(_ new: TrustedPeer, among peers: [TrustedPeer], reverse: Set<UUID> = [])
+    -> [TrustedPeer]?
+  {
+    guard new.enabled && new.sendsInput(reverse) else { return [] }
     let existing = peers.filter {
-      $0.id != new.id && $0.enabled && $0.input && !$0.receiving
+      $0.id != new.id && $0.enabled && $0.sendsInput(reverse)
     }
     let conflicts = existing.filter { $0.edge.overlaps(new.edge) }
     guard var other = conflicts.first else { return [] }

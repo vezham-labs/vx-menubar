@@ -32,6 +32,7 @@ final class LinkModel: ObservableObject {
   @Published private(set) var discoveryNotice = ""
   @Published private(set) var peers: [TrustedPeer]
   @Published private(set) var online = Set<UUID>()
+  @Published private(set) var reverseInput: Set<UUID> = []
   @Published private(set) var availableInput = Set<UUID>()
   @Published private(set) var remote = [UUID: [RemoteLevels]]()
   @Published private(set) var mediaKeys = false
@@ -70,7 +71,9 @@ final class LinkModel: ObservableObject {
     peers = store.peers
     selected = store.peers.first?.id
     adding = store.peers.isEmpty
-    edge = Routes.suggestion(store.peers)
+    let saved = defaults.stringArray(forKey: "panel.link.reverseInput") ?? []
+    reverseInput = Set(saved.compactMap(UUID.init(uuidString:))).intersection(store.peers.map(\.id))
+    edge = Routes.suggestion(store.peers, reverse: reverseInput)
     connections.status = { [weak self] in self?.status($0, connected: $1) }
     connections.message = { [weak self] in self?.receive($1, from: $0) }
     connections.problem = { [weak self] id, reason in
@@ -207,7 +210,7 @@ final class LinkModel: ObservableObject {
     exchange.onCommit = { [weak self] id in
       guard let self, var peer = store.peers.first(where: { $0.id == id }) else { return }
       peer.enabled = true
-      if let plan = Routes.reassigning(peer, among: peers) {
+      if let plan = Routes.reassigning(peer, among: peers, reverse: reverseInput) {
         for change in plan { store.update(change) }
       } else {
         peer.input = false
@@ -291,7 +294,7 @@ final class LinkModel: ObservableObject {
 
   private func reload() {
     peers = store.peers
-    edge = Routes.suggestion(peers)
+    edge = Routes.suggestion(peers, reverse: reverseInput)
     if !peers.contains(where: { $0.id == selected }) { selected = peers.first?.id }
     adding = peers.isEmpty
     connections.refresh()
@@ -307,6 +310,26 @@ final class LinkModel: ObservableObject {
     update(peer) { $0.input = value }
   }
 
+  func setReverseInput(_ peer: TrustedPeer, _ enabled: Bool) {
+    guard let latest = peers.first(where: { $0.id == peer.id }), latest.enabled else { return }
+    var proposed = reverseInput
+    if enabled { proposed.insert(latest.id) } else { proposed.remove(latest.id) }
+    guard let changes = Routes.reassigning(latest, among: peers, reverse: proposed) else {
+      notice = "That edge is in use. Choose another edge first."
+      return
+    }
+    for changed in changes { store.update(changed) }
+    storeReverse(proposed)
+    inputBlocked = false
+    notice = ""
+    reload()
+  }
+
+  private func storeReverse(_ enabled: Set<UUID>) {
+    reverseInput = enabled
+    defaults.set(enabled.map(\.uuidString).sorted(), forKey: "panel.link.reverseInput")
+  }
+
   func setEdge(_ peer: TrustedPeer, _ edge: Edge) {
     update(peer) { $0.edge = edge }
   }
@@ -314,7 +337,7 @@ final class LinkModel: ObservableObject {
   private func update(_ peer: TrustedPeer, change: (inout TrustedPeer) -> Void) {
     guard var latest = peers.first(where: { $0.id == peer.id }) else { return }
     change(&latest)
-    guard let changes = Routes.reassigning(latest, among: peers) else {
+    guard let changes = Routes.reassigning(latest, among: peers, reverse: reverseInput) else {
       notice = "That edge is in use. Pick a free edge or pause another Mac."
       return
     }
@@ -327,7 +350,10 @@ final class LinkModel: ObservableObject {
 
   func forget(_ peer: TrustedPeer) {
     notice = ""
-    do { try store.forget(peer.id) } catch { notice = error.localizedDescription }
+    do {
+      try store.forget(peer.id)
+      storeReverse(reverseInput.subtracting([peer.id]))
+    } catch { notice = error.localizedDescription }
     reload()
   }
 
@@ -351,7 +377,8 @@ final class LinkModel: ObservableObject {
       return
     } else if !started || !suspensions.isEmpty {
       next = .idle
-    } else if peers.contains(where: { $0.enabled && !$0.receiving }) {
+    } else if peers.contains(where: { $0.enabled && (!$0.receiving || $0.sendsInput(reverseInput)) }
+    ) {
       next = .linked
     } else if peers.contains(where: \.enabled) {
       next = .receiving
@@ -412,11 +439,11 @@ final class LinkModel: ObservableObject {
     let trusted = AXIsProcessTrusted()
     if trusted != accessible { accessible = trusted }
     let allow = safeInput && !inputBlocked
-    let live = peers.filter { $0.enabled && online.contains($0.id) && $0.input && allow }
-    let routes =
-      pairing == nil ? live.filter { !$0.receiving && availableInput.contains($0.id) } : []
-    let hosts = pairing == nil ? Set(live.filter(\.receiving).map(\.id)) : []
-    for peer in peers where peer.receiving && online.contains(peer.id) {
+    let live = peers.filter { $0.enabled && online.contains($0.id) }
+    let eligible = allow && pairing == nil ? live : []
+    let routes = eligible.filter { $0.sendsInput(reverseInput) && availableInput.contains($0.id) }
+    let hosts = Set(eligible.filter { $0.acceptsInput(reverseInput) }.map(\.id))
+    for peer in live {
       let permitted = hosts.contains(peer.id)
       if advertised[peer.id] != permitted {
         advertised[peer.id] = permitted
@@ -441,31 +468,34 @@ final class LinkModel: ObservableObject {
     guard suspensions.isEmpty, online.contains(id),
       let peer = peers.first(where: { $0.id == id && $0.enabled })
     else { return }
-    if !peer.receiving {
-      switch message {
-      case .levels(let values) where RemoteLevels.valid(values):
-        remote[id] = values
-      case .inputAllowed(let permitted):
-        if permitted { availableInput.insert(id) } else { availableInput.remove(id) }
-        configureInput()
-      case .leave(let y): relay.returnHome(id, at: y)
-      default: break
+    switch message {
+    case .inputAllowed(let permitted):
+      if permitted { availableInput.insert(id) } else { availableInput.remove(id) }
+      configureInput()
+    case .leave(let fraction):
+      if relay.receiving == id {
+        relay.receive(message, from: id)
+      } else if (0...1).contains(fraction) {
+        relay.returnHome(id, at: fraction)
       }
-    } else if case .adjust(let target, let raw, let value) = message {
-      guard let key = Control(rawValue: raw), (0...1).contains(value),
+    case .levels(let values):
+      guard !peer.receiving, RemoteLevels.valid(values) else { return }
+      remote[id] = values
+    case .adjust(let target, let raw, let value):
+      guard peer.receiving, let key = Control(rawValue: raw), (0...1).contains(value),
         key != .mute || value == 0 || value == 1,
         lastLevels[id]?.contains(where: { $0.id == target && $0.supports(key) }) == true
       else { return }
       adjust(target, key, value)
       acknowledge.insert(id)
-    } else if peer.input && safeInput && !inputBlocked {
-      relay.receive(message, from: id)
-    } else {
-      relay.drop(id)
-      if advertised[id] != false {
-        advertised[id] = false
-        connections.send(.inputAllowed(false), to: id)
+    case .enter, .move, .button, .scroll, .gesture, .key, .media:
+      guard peer.acceptsInput(reverseInput), safeInput, !inputBlocked, pairing == nil else {
+        if case .enter = message { connections.send(.leave(0.5), to: id) }
+        configureInput()
+        return
       }
+      relay.receive(message, from: id)
+    default: break
     }
   }
 }

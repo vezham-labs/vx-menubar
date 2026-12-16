@@ -23,7 +23,7 @@ final class InputRelay {
   private var routes = [TrustedPeer]()
   private var hosts = Set<UUID>()
   private var mediaKeys = false
-  private var receiving: UUID?
+  private(set) var receiving: UUID?
   private(set) var controlling: TrustedPeer?
   private var displays = [CGRect]()
   private var sourceBounds = CGRect.zero
@@ -119,22 +119,22 @@ final class InputRelay {
     guard let id = receiving else { return }
     target.release()
     receiving = nil
+    lastReturn = .now
     send(id, .leave(0.5))
   }
 
-  func returnHome(_ id: UUID, at y: Double) {
+  func returnHome(_ id: UUID, at fraction: Double) {
     guard let controlling, controlling.id == id else { return }
     log.notice("Controller returned at receiver request")
-    restore(controlling.edge.home(y))
+    restore(controlling.edge.home(fraction))
   }
 
   private func restore(_ fraction: Double) {
     guard let controlling else { return }
     self.controlling = nil
     trackpad = Trackpad()
-    let x = controlling.edge.isLeft ? sourceBounds.minX + 28 : sourceBounds.maxX - 28
-    let y = sourceBounds.minY + max(0, min(1, fraction)) * (sourceBounds.height - 1)
-    if !cursor.release(at: CGPoint(x: x, y: y)) {
+    let point = controlling.edge.position(fraction, in: sourceBounds, inset: 28)
+    if !cursor.release(at: point) {
       log.error("Controller could not fully restore the local cursor")
     }
     lastReturn = .now
@@ -142,13 +142,14 @@ final class InputRelay {
   }
 
   func receive(_ message: Message, from id: UUID) {
-    if case .enter(let y, let edge) = message {
+    if case .enter(let fraction, let edge) = message {
       if receiving == id {
         log.notice("Receiver released stale session after duplicate entry")
         releaseReceiver()
         return
       }
-      guard hosts.contains(id), controlling == nil, receiving == nil, (0...1).contains(y) else {
+      guard hosts.contains(id), controlling == nil, receiving == nil, (0...1).contains(fraction)
+      else {
         if !hosts.contains(id) {
           log.notice("Receiver rejected entry because input was unavailable")
         } else if controlling != nil || receiving != nil {
@@ -156,16 +157,16 @@ final class InputRelay {
         } else {
           log.notice("Receiver rejected invalid entry")
         }
-        send(id, .leave(y))
+        send(id, .leave(fraction))
         return
       }
-      target.enter(at: y, from: edge)
+      target.enter(at: fraction, from: edge)
       if target.active {
         log.notice("Receiver accepted entry")
         receiving = id
       } else {
         log.notice("Receiver rejected entry because its display was unavailable")
-        send(id, .leave(y))
+        send(id, .leave(fraction))
       }
       return
     }
@@ -177,11 +178,11 @@ final class InputRelay {
       receiving = nil
       lastReturn = .now
     case .move(let dx, let dy):
-      if let y = target.move(dx, dy) {
+      if let fraction = target.move(dx, dy) {
         log.notice("Receiver returned control at the edge")
         receiving = nil
         lastReturn = .now
-        send(id, .leave(y))
+        send(id, .leave(fraction))
       }
     case .button(let right, let down, let count): target.button(right, down: down, count: count)
     case .scroll(let packet): target.scroll(packet)
@@ -225,10 +226,11 @@ final class InputRelay {
         event.flags.intersection([.maskCommand, .maskShift, .maskControl, .maskAlternate]).isEmpty
       else { return false }
       let dx = event.getIntegerValueField(.mouseEventDeltaX)
+      let dy = event.getIntegerValueField(.mouseEventDeltaY)
       guard
-        let (area, fraction, left) = SourceEdge.match(
-          point: event.location, dx: dx, displays: displays),
-        let peer = routes.first(where: { $0.edge.isLeft == left && $0.edge.accepts(fraction) })
+        let (area, fraction, edge) = SourceEdge.match(
+          point: event.location, dx: dx, dy: dy, displays: displays),
+        let peer = routes.first(where: { $0.edge.overlaps(edge) && $0.edge.accepts(fraction) })
       else { return false }
       guard cursor.capture(at: CGPoint(x: area.midX, y: area.midY)) else {
         log.notice("Controller retained local input because cursor positioning failed")

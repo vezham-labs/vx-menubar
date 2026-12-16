@@ -158,6 +158,8 @@ private struct EdgePicker: View {
       Text("Upper right").tag(LinkKit.Edge.upper)
       Text("Lower right").tag(LinkKit.Edge.lower)
       Text("Full left").tag(LinkKit.Edge.left)
+      Text("Top").tag(LinkKit.Edge.top)
+      Text("Bottom").tag(LinkKit.Edge.bottom)
     }
   }
 }
@@ -211,32 +213,42 @@ private struct SavedMac: View {
     if !confirming && peer.enabled {
       if connected && !peer.receiving { remote }
       VStack(alignment: .leading, spacing: 8) {
-        Toggle(
-          peer.receiving ? "Allow keyboard and pointer" : "Share keyboard and pointer",
-          isOn: Binding(get: { peer.input }, set: { link.setInput(peer, $0) })
-        )
-        .toggleStyle(.switch).controlSize(.small)
-        if !peer.receiving && peer.input {
+        Toggle("Control the other Mac", isOn: direction(sending: true))
+        if peer.sendsInput(link.reverseInput) || peer.receiving {
           EdgePicker(edge: Binding(get: { peer.edge }, set: { link.setEdge(peer, $0) }))
         }
+        Toggle("Allow control of this Mac", isOn: direction(sending: false))
         Text(inputHint).supporting()
-      }.panelCard()
+      }.toggleStyle(.switch).controlSize(.small).panelCard()
     }
   }
 
+  private func direction(sending: Bool) -> Binding<Bool> {
+    Binding(
+      get: { sending ? peer.sendsInput(link.reverseInput) : peer.acceptsInput(link.reverseInput) },
+      set: { value in
+        if sending == peer.receiving {
+          link.setReverseInput(peer, value)
+        } else {
+          link.setInput(peer, value)
+        }
+      })
+  }
+
   private var inputHint: String {
-    if peer.receiving {
-      return peer.input
-        ? "This Mac accepts typing and clicks from \(peer.name), plus display and sound adjustments."
-        : "\(peer.name) can adjust only this Mac’s displays and sound."
+    if peer.sendsInput(link.reverseInput) {
+      if connected && !link.availableInput.contains(peer.id) {
+        return "Turn on “Allow control of this Mac” in Panel on the other Mac."
+      }
+      let exit = peer.edge.opposite
+      let side =
+        exit == .left ? "left" : exit == .top ? "top" : exit == .bottom ? "bottom" : "right"
+      return "Cross the selected edge to switch. Return through the other Mac’s \(side) edge."
     }
-    guard peer.input else { return "You can still adjust displays and sound." }
-    if connected && !link.availableInput.contains(peer.id) {
-      return "Allow keyboard and pointer access in Panel on the other Mac."
+    if peer.acceptsInput(link.reverseInput) {
+      return "\(peer.name) can type and click on this Mac."
     }
-    let exit = peer.edge.isLeft ? "right" : "left"
-    return
-      "Cross the selected edge to switch Macs. Cross the other Mac’s \(exit) edge to return."
+    return "Keyboard and pointer sharing is off in both directions."
   }
 
   @ViewBuilder private var remote: some View {

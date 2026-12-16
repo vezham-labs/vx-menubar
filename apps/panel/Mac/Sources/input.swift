@@ -58,6 +58,30 @@ final class EventTap {
   }
 }
 
+extension Edge {
+  // vx-bot/NOTE: Quartz measures points from the top left. The fraction runs
+  // along the edge, independent of the dimensions of the other Mac's display.
+  func position(_ fraction: Double, in area: CGRect, inset: CGFloat) -> CGPoint {
+    let x = max(0, area.width - 1)
+    let y = max(0, area.height - 1)
+    let offset = min(inset, (isVertical ? y : x) / 2)
+    let progress = min(1, max(0, fraction))
+    if isVertical {
+      return CGPoint(
+        x: area.minX + x * progress, y: area.minY + (self == .top ? offset : y - offset))
+    }
+    return CGPoint(x: area.minX + (isLeft ? offset : x - offset), y: area.minY + y * progress)
+  }
+
+  func fraction(at point: CGPoint, in area: CGRect) -> Double {
+    let progress =
+      isVertical
+      ? (point.x - area.minX) / max(1, area.width - 1)
+      : (point.y - area.minY) / max(1, area.height - 1)
+    return min(1, max(0, progress))
+  }
+}
+
 struct RemoteCursor {
   struct Press {
     let right: Bool
@@ -80,10 +104,7 @@ struct RemoteCursor {
     // edge. Keep moving the pointer, but require a fresh outward push after handoff.
     returnAllowedAt = now + .milliseconds(200)
     overshoot = 0
-    let inset = min(12, max(0, area.width - 1) / 2)
-    point = CGPoint(
-      x: edge.isLeft ? area.maxX - 1 - inset : area.minX + inset,
-      y: area.minY + max(0, area.height - 1) * min(1, max(0, fraction)))
+    point = edge.opposite.position(fraction, in: area, inset: 12)
   }
 
   mutating func press(right: Bool, down: Bool, count: Int) -> Press? {
@@ -105,20 +126,21 @@ struct RemoteCursor {
   ) -> Double? {
     let dx = CGFloat(max(-4096, min(4096, x)))
     let dy = CGFloat(max(-4096, min(4096, y)))
-    let next = point.x + dx
-    point.x = min(area.maxX - 1, max(area.minX, next))
-    point.y = min(area.maxY - 1, max(area.minY, point.y + dy))
+    let next = CGPoint(x: point.x + dx, y: point.y + dy)
+    point.x = min(area.maxX - 1, max(area.minX, next.x))
+    point.y = min(area.maxY - 1, max(area.minY, next.y))
 
-    // vx-bot/NOTE: Require an outward push. A drag or a vertical pass along the edge
-    // must not prime an immediate return when the button lifts.
-    let past = edge.isLeft ? next - point.x : point.x - next
-    if now >= returnAllowedAt && buttons.isEmpty && past > 0 && abs(dx) >= abs(dy) {
+    // vx-bot/NOTE: A drag or a pass along the edge must not prime an immediate return.
+    let excess = edge.isVertical ? next.y - point.y : next.x - point.x
+    let past = edge.isLeft || edge == .top ? excess : -excess
+    let outward = edge.isVertical ? abs(dy) >= abs(dx) : abs(dx) >= abs(dy)
+    if now >= returnAllowedAt && buttons.isEmpty && past > 0 && outward {
       overshoot += past
     } else {
       overshoot = 0
     }
     guard overshoot >= 5 else { return nil }
-    return (point.y - area.minY) / max(1, area.height - 1)
+    return edge.fraction(at: point, in: area)
   }
 }
 
@@ -383,24 +405,32 @@ final class RemotePointer {
 }
 
 enum SourceEdge {
-  static func match(point: CGPoint, dx: Int64, displays: [CGRect])
-    -> (area: CGRect, fraction: Double, left: Bool)?
+  static func match(point: CGPoint, dx: Int64, dy: Int64 = 0, displays: [CGRect])
+    -> (area: CGRect, fraction: Double, edge: Edge)?
   {
-    guard dx != 0, point.x.isFinite, point.y.isFinite else { return nil }
-    let left = dx < 0
+    guard dx != 0 || dy != 0, point.x.isFinite, point.y.isFinite else { return nil }
     for area in displays where !area.isEmpty && area.contains(point) {
-      let boundary = left ? area.minX : area.maxX
-      guard left ? point.x < boundary + 1 : point.x >= boundary - 1 else { continue }
-      // vx-bot/NOTE: macOS owns the shared part of a seam. Above or below an offset
-      // neighbour the very same side can still lead to a remote Mac.
-      let shared = displays.contains { other in
-        guard !other.isEmpty, point.y >= other.minY, point.y < other.maxY else { return false }
-        if left { return other.minX < boundary && other.maxX >= boundary }
-        return other.minX <= boundary && other.maxX > boundary
+      let edge: Edge
+      var outside = point
+      // vx-bot/NOTE: Prefer the stronger motion at a corner. Probe just beyond
+      // the boundary to keep the shared part of any local monitor seam local.
+      if dy.magnitude > dx.magnitude, dy < 0, point.y < area.minY + 1 {
+        edge = .top
+        outside.y = area.minY - 0.5
+      } else if dy.magnitude > dx.magnitude, dy > 0, point.y >= area.maxY - 1 {
+        edge = .bottom
+        outside.y = area.maxY
+      } else if dx < 0, point.x < area.minX + 1 {
+        edge = .left
+        outside.x = area.minX - 0.5
+      } else if dx > 0, point.x >= area.maxX - 1 {
+        edge = .full
+        outside.x = area.maxX
+      } else {
+        continue
       }
-      guard !shared else { continue }
-      let fraction = (point.y - area.minY) / max(1, area.height - 1)
-      return (area, min(1, max(0, fraction)), left)
+      guard !displays.contains(where: { $0.contains(outside) }) else { continue }
+      return (area, edge.fraction(at: point, in: area), edge)
     }
     return nil
   }

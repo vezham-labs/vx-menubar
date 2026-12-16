@@ -14,10 +14,18 @@ func returnUsesWholeOppositeSide(_ edge: Edge) throws {
   for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
     cursor.enter(
       at: edge.remote(edge.home(fraction)), from: edge, in: remoteArea, now: .now - .seconds(1))
-    #expect((cursor.point.x > remoteArea.midX) == edge.isLeft)
-    let outward = edge.isLeft ? 1 : -1
-    #expect(cursor.move(-100 * outward, 0, in: remoteArea) == nil)
-    let returnedValue = cursor.move(200 * outward, 0, in: remoteArea)
+    let returnedValue: Double?
+    if edge.isVertical {
+      #expect((cursor.point.y > remoteArea.midY) == (edge == .top))
+      let outward = edge == .top ? 1 : -1
+      #expect(cursor.move(0, -100 * outward, in: remoteArea) == nil)
+      returnedValue = cursor.move(0, 200 * outward, in: remoteArea)
+    } else {
+      #expect((cursor.point.x > remoteArea.midX) == edge.isLeft)
+      let outward = edge.isLeft ? 1 : -1
+      #expect(cursor.move(-100 * outward, 0, in: remoteArea) == nil)
+      returnedValue = cursor.move(200 * outward, 0, in: remoteArea)
+    }
     let returned = try #require(returnedValue)
     #expect(returned == fraction)
     #expect(edge.home(returned) == edge.home(fraction))
@@ -27,23 +35,41 @@ func returnUsesWholeOppositeSide(_ edge: Edge) throws {
 @Test(arguments: Edge.allCases)
 func entryCannotImmediatelyBounceBack(_ edge: Edge) {
   let entry = ContinuousClock.now
-  let outward = edge.isLeft ? 1 : -1
+  let outward = edge.isLeft || edge == .top ? 1 : -1
+  let dx = edge.isVertical ? 0 : outward
+  let dy = edge.isVertical ? outward : 0
   var cursor = RemoteCursor()
   cursor.enter(at: 0.5, from: edge, in: remoteArea, now: entry)
   let start = cursor.point
-  #expect(cursor.move(-outward * 8, 6, in: remoteArea, now: entry) == nil)
-  #expect(cursor.point.x == start.x - CGFloat(outward * 8))
-  #expect(cursor.point.y == start.y + 6)
+  let inwardX = edge.isVertical ? 9 : -dx * 8
+  let inwardY = edge.isVertical ? -dy * 8 : 6
+  #expect(cursor.move(inwardX, inwardY, in: remoteArea, now: entry) == nil)
+  #expect(cursor.point.x == start.x + CGFloat(inwardX))
+  #expect(cursor.point.y == start.y + CGFloat(inwardY))
   for ms in [0, 12, 114, 199] {
     let now = entry + .milliseconds(ms)
-    #expect(cursor.move(720 * outward, 0, in: remoteArea, now: now) == nil)
+    #expect(cursor.move(720 * dx, 720 * dy, in: remoteArea, now: now) == nil)
   }
   let ready = entry + .milliseconds(200)
-  #expect(cursor.move(4 * outward, 0, in: remoteArea, now: ready) == nil)
-  #expect(cursor.move(outward, 0, in: remoteArea, now: ready) == 0.51)
+  #expect(cursor.move(4 * dx, 4 * dy, in: remoteArea, now: ready) == nil)
+  #expect(cursor.move(dx, dy, in: remoteArea, now: ready) == 0.51)
 
   cursor.enter(at: 0.5, from: edge, in: remoteArea, now: ready)
-  #expect(cursor.move(720 * outward, 0, in: remoteArea, now: ready) == nil)
+  #expect(cursor.move(720 * dx, 720 * dy, in: remoteArea, now: ready) == nil)
+}
+
+@Test(arguments: [Edge.top, .bottom])
+func verticalReturnIgnoresDraggingAndLateralMotion(_ edge: Edge) {
+  var cursor = RemoteCursor()
+  cursor.enter(at: 0.5, from: edge, in: remoteArea, now: .now - .seconds(1))
+  let sign = edge == .top ? 1 : -1
+  _ = cursor.press(right: false, down: true, count: 1)
+  #expect(cursor.move(0, sign * 200, in: remoteArea) == nil)
+  _ = cursor.press(right: false, down: false, count: 0)
+  #expect(cursor.move(0, sign * 4, in: remoteArea) == nil)
+  #expect(cursor.move(90, sign * 4, in: remoteArea) == nil)
+  #expect(cursor.move(0, sign * 1, in: remoteArea) == nil)
+  #expect(cursor.move(0, sign * 4, in: remoteArea) == 0.6)
 }
 
 @Test func cursorResistsJitterAndEdgeDrags() throws {
@@ -197,10 +223,10 @@ func entryCannotImmediatelyBounceBack(_ edge: Edge) {
     #expect(SourceEdge.match(point: CGPoint(x: 0, y: 500), dx: -2, displays: displays) == nil)
     let outerLeft = try #require(
       SourceEdge.match(point: CGPoint(x: -1200, y: 450), dx: -2, displays: displays))
-    #expect(outerLeft.area == left && outerLeft.left && outerLeft.fraction == 0.5)
+    #expect(outerLeft.area == left && outerLeft.edge == .left && outerLeft.fraction == 0.5)
     let outerRight = try #require(
       SourceEdge.match(point: CGPoint(x: 1439.5, y: 900), dx: 2, displays: displays))
-    #expect(outerRight.area == right && !outerRight.left && outerRight.fraction == 1)
+    #expect(outerRight.area == right && outerRight.edge == .full && outerRight.fraction == 1)
   }
 }
 
@@ -210,12 +236,12 @@ func entryCannotImmediatelyBounceBack(_ edge: Edge) {
   let displays = [high, low]
   let upper = try #require(
     SourceEdge.match(point: CGPoint(x: 899, y: -50), dx: 1, displays: displays))
-  #expect(upper.fraction == 0.25 && !upper.left && upper.area == high)
+  #expect(upper.fraction == 0.25 && upper.edge == .full && upper.area == high)
   #expect(SourceEdge.match(point: CGPoint(x: 899, y: 0), dx: 1, displays: displays) == nil)
   #expect(SourceEdge.match(point: CGPoint(x: 900, y: 700), dx: -1, displays: displays) == nil)
   let lower = try #require(
     SourceEdge.match(point: CGPoint(x: 900, y: 701), dx: -1, displays: displays))
-  #expect(lower.left && lower.area == low && lower.fraction == 701.0 / 900.0)
+  #expect(lower.edge == .left && lower.area == low && lower.fraction == 701.0 / 900.0)
 }
 
 @Test func sourceRequiresOutwardMotionOnTheOutermostPixel() {
@@ -237,4 +263,33 @@ func entryCannotImmediatelyBounceBack(_ edge: Edge) {
   #expect(pressed?.code == 53 && pressed?.down == true)
   #expect(released?.code == 53 && released?.down == false)
   #expect(keys.release().isEmpty)
+}
+
+@Test func verticalEdgesUseOnlyExposedSegmentsOnOffsetDisplays() throws {
+  let top = CGRect(x: -300, y: -600, width: 901, height: 600)
+  let bottom = CGRect(x: 0, y: 0, width: 1201, height: 600)
+  for displays in [[top, bottom], [bottom, top]] {
+    #expect(SourceEdge.match(point: CGPoint(x: 1, y: -1), dx: 0, dy: 2, displays: displays) == nil)
+    #expect(
+      SourceEdge.match(point: CGPoint(x: 600, y: 0), dx: 0, dy: -2, displays: displays) == nil)
+    let above = try #require(
+      SourceEdge.match(point: CGPoint(x: 900, y: 0), dx: 0, dy: -2, displays: displays))
+    #expect(above.area == bottom && above.edge == .top && above.fraction == 0.75)
+    let below = try #require(
+      SourceEdge.match(point: CGPoint(x: -75, y: -1), dx: 0, dy: 2, displays: displays))
+    #expect(below.area == top && below.edge == .bottom && below.fraction == 0.25)
+    #expect(above.edge.position(above.fraction, in: bottom, inset: 28) == CGPoint(x: 900, y: 28))
+    #expect(below.edge.position(below.fraction, in: top, inset: 28) == CGPoint(x: -75, y: -29))
+  }
+}
+
+@Test func verticalHandoffRequiresOutwardMotionAndUsesDominantAxisAtCorner() {
+  let area = CGRect(x: 0, y: 0, width: 101, height: 101)
+  let centerTop = CGPoint(x: 50, y: 0)
+  #expect(SourceEdge.match(point: centerTop, dx: 0, dy: 3, displays: [area]) == nil)
+  #expect(SourceEdge.match(point: centerTop, dx: 4, dy: -1, displays: [area]) == nil)
+  #expect(SourceEdge.match(point: CGPoint(x: 50, y: 1), dx: 0, dy: -3, displays: [area]) == nil)
+  #expect(SourceEdge.match(point: .zero, dx: -1, dy: -3, displays: [area])?.edge == .top)
+  #expect(SourceEdge.match(point: .zero, dx: -3, dy: -1, displays: [area])?.edge == .left)
+  #expect(SourceEdge.match(point: .zero, dx: -3, dy: -3, displays: [area])?.edge == .left)
 }
