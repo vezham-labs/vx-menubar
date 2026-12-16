@@ -16,6 +16,7 @@ final class PinchDelivery {
   private var next = ContinuousClock.now
   private var change: CGEvent?
   private var factor = 1.0
+  private var sourceError = 0.0
   private var end: CGEvent?
   private var timer: Task<Void, Never>?
 
@@ -46,14 +47,15 @@ final class PinchDelivery {
     }
     switch step {
     case 2:
-      let value = 1 + event.getDoubleValueField(magnification)
-      let combined = factor * value
-      guard value > 0, combined > 0, combined <= 33 else {
+      let delta = event.getDoubleValueField(magnification)
+      let combined = factor * (1 + delta)
+      guard delta > -1, combined > 0, combined <= 33 else {
         flush()
         post(event)
         return
       }
       factor = combined
+      sourceError += PinchPrecision.roundingError(for: delta)
       change = event
     case 4:
       end = event
@@ -81,6 +83,7 @@ final class PinchDelivery {
     timer = nil
     change = nil
     factor = 1
+    sourceError = 0
     end = nil
   }
 
@@ -100,19 +103,24 @@ final class PinchDelivery {
   private func sendNext() {
     if let change {
       change.setDoubleValueField(magnification, value: factor - 1)
+      // vx-bot/NOTE: Each input was rounded to Float before batching. Quartz
+      // rounds the combined delta again when we write it back to the event.
+      let encoded = 1 + change.getDoubleValueField(magnification)
+      let batchError = sourceError + abs(encoded - factor) / factor
       self.change = nil
       factor = 1
-      post(change)
+      sourceError = 0
+      post(change, batchError: batchError)
     } else if let end {
       self.end = nil
       post(end)
     }
   }
 
-  private func post(_ event: CGEvent) {
+  private func post(_ event: CGEvent, batchError: Double? = nil) {
     let delta = event.getDoubleValueField(magnification)
     let corrected = precision.delta(
-      delta, phase: event.getIntegerValueField(phase), at: event.location)
+      delta, phase: event.getIntegerValueField(phase), at: event.location, batchError: batchError)
     if delta != corrected { event.setDoubleValueField(magnification, value: corrected) }
     next = .now.advanced(by: spacing)
     event.timestamp = DispatchTime.now().uptimeNanoseconds

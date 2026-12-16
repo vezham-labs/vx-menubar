@@ -26,6 +26,23 @@ import Testing
     #expect(abs(scale - pow(1.04, 18)) < 0.000001)
   }
 
+  @Test func reciprocalBurstsPreserveTheStartingSideOfUnity() {
+    for (delta, count) in [(0.02, 6), (0.04, 14), (-0.04, 10)] {
+      var sent = [CGEvent]()
+      let delivery = PinchDelivery(interval: .seconds(10)) { sent.append($0) }
+      for step in [delta, 1 / (1 + delta) - 1] {
+        delivery.receive(event(1))
+        for _ in 0..<count { delivery.receive(event(2, step)) }
+        delivery.receive(event(4))
+      }
+      delivery.finish()
+      #expect(sent.count == 6)
+      let scale = sent.reduce(1.0) { $0 * (1 + $1.getDoubleValueField(field)) }
+      #expect(abs(scale - 1) < 0.000001)
+      #expect(delta > 0 ? scale >= 1 : scale <= 1)
+    }
+  }
+
   @Test func cancellingAnActivePinchDropsOnlyUndeliveredMotion() throws {
     var sent = [CGEvent]()
     let receiver = NativeGestureReceiver(pinchInterval: .seconds(10)) { sent.append($0) }

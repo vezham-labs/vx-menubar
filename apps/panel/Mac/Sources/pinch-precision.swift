@@ -10,8 +10,13 @@ struct PinchPrecision {
   private var anchor = CGPoint.zero
   private var secondLeg = false
 
+  static func roundingError(for value: Double) -> Double {
+    0.5 * Double(Float(value).ulp) / (1 + value) + 2 * Double.ulpOfOne
+  }
+
   mutating func delta(
-    _ value: Double, phase: Int64, at point: CGPoint, now: ContinuousClock.Instant = .now
+    _ value: Double, phase: Int64, at point: CGPoint, now: ContinuousClock.Instant = .now,
+    batchError: Double? = nil
   ) -> Double {
     if phase == 1 {
       if let lastEnd, now - lastEnd < .seconds(2), anchor == point {
@@ -27,7 +32,7 @@ struct PinchPrecision {
       return value
     }
     let next = scale * (1 + value)
-    errorBound += 0.5 * Double(Float(value).ulp) / (1 + value) + 2 * Double.ulpOfOne
+    errorBound += batchError ?? Self.roundingError(for: value)
     var result = value
     if phase == 2, abs(next - 1) <= min(errorBound, 1e-6),
       (scale > 1 && next < 1) || (scale < 1 && next > 1)
