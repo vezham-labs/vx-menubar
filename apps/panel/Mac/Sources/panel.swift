@@ -8,6 +8,11 @@ struct PanelApp: App {
 
   var body: some Scene {
     Settings { EmptyView() }
+      .commands {
+        CommandGroup(after: .toolbar) {
+          Button("Show Panel") { controller.showPanel() }
+        }
+      }
   }
 }
 
@@ -27,7 +32,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     model.openPreferences = { [weak self] in self?.showPreferences() }
     model.link.presentTransfer = { [weak self] in
       guard let self else { return }
-      self.model.showLink = true
+      self.model.showLink = false
       self.item?.isVisible = true
       if self.window == nil { self.presentControls() }
     }
@@ -96,6 +101,13 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     for screen in model.screens { screen.stop() }
   }
 
+  func showPanel() {
+    guard window == nil else { return }
+    item?.isVisible = true
+    model.showLink = false
+    presentControls()
+  }
+
   @objc private func togglePanel() {
     if NSApp.currentEvent?.type == .rightMouseDown {
       showPreferences()
@@ -108,9 +120,9 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     if let peer = model.link.peers.first(where: { model.link.attention.contains($0.id) }),
       model.link.state != .inviting, model.link.state != .connecting
     {
-      model.link.selected = peer.id
+      model.link.targetMac = peer.id
       model.link.adding = false
-      model.showLink = true
+      model.showLink = false
     }
     presentControls()
   }

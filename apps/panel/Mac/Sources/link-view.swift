@@ -1,5 +1,4 @@
 import AppKit
-import DisplayKit
 import LinkKit
 import SwiftUI
 
@@ -39,15 +38,6 @@ struct LinkView: View {
         Text(link.notice).font(.callout).foregroundStyle(.orange)
           .fixedSize(horizontal: false, vertical: true).panelCard()
       }
-      if link.inputBlocked {
-        Button("Retry input", action: link.retryInput).buttonStyle(.glass)
-      }
-      if !link.accessible {
-        VStack(alignment: .leading, spacing: 5) {
-          Text("Keyboard and pointer sharing needs Accessibility access.").supporting()
-          PrivacyButton()
-        }.panelCard()
-      }
     }.frame(width: 292)
   }
 
@@ -69,7 +59,7 @@ struct LinkView: View {
         }
       } else {
         Picker("Role", selection: $link.receiver) {
-          Text("Control a Mac").tag(false)
+          Text("Link a Mac").tag(false)
           Text("Receive here").tag(true)
         }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
         if link.receiver {
@@ -80,11 +70,6 @@ struct LinkView: View {
           Text(
             "The paired Mac can adjust this Mac’s displays and sound. Only share the key with a Mac you trust."
           ).supporting()
-          Toggle("Allow keyboard and pointer", isOn: $link.allowInput)
-            .toggleStyle(.switch).controlSize(.small)
-          if link.allowInput {
-            Text("The other Mac can also type and click on this Mac.").supporting()
-          }
           Button(
             link.invitationError == nil ? "Create pairing key" : "Create new key",
             action: link.invite
@@ -119,11 +104,7 @@ struct LinkView: View {
       Text(groups.joined(separator: " "))
         .font(.system(size: 15, weight: .semibold, design: .monospaced))
         .lineLimit(1).minimumScaleFactor(0.7).textSelection(.enabled).privacySensitive()
-      Text(
-        link.allowInput
-          ? "Allows display, sound, keyboard and pointer control."
-          : "Allows display and sound control only."
-      ).supporting()
+      Text("Allows display and sound control. Transfers require approval.").supporting()
     }
   }
 
@@ -145,7 +126,7 @@ struct LinkView: View {
     if !link.discoveryNotice.isEmpty { Text(link.discoveryNotice).supporting() }
     SecureField("One-time key", text: $link.code)
       .textFieldStyle(.roundedBorder).controlSize(.large)
-    EdgePicker(edge: $link.edge)
+    Text("Panel checks Universal Control in Displays when this Mac connects.").supporting()
     let hasTarget =
       link.service.isEmpty
       ? !link.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -156,25 +137,10 @@ struct LinkView: View {
   }
 }
 
-private struct EdgePicker: View {
-  @Binding var edge: LinkKit.Edge
-  var body: some View {
-    Picker("Switch edge", selection: $edge) {
-      Text("Full right").tag(LinkKit.Edge.full)
-      Text("Upper right").tag(LinkKit.Edge.upper)
-      Text("Lower right").tag(LinkKit.Edge.lower)
-      Text("Full left").tag(LinkKit.Edge.left)
-      Text("Top").tag(LinkKit.Edge.top)
-      Text("Bottom").tag(LinkKit.Edge.bottom)
-    }
-  }
-}
-
 private struct SavedMac: View {
   @ObservedObject var link: LinkModel
   let peer: TrustedPeer
   @State private var confirming = false
-  @State private var targetID: String?
 
   private var connected: Bool { peer.enabled && link.online.contains(peer.id) }
 
@@ -191,7 +157,7 @@ private struct SavedMac: View {
       if link.peers.count > 1 {
         Picker("Mac", selection: Binding(get: { peer.id }, set: { link.selected = $0 })) {
           ForEach(link.peers) { mac in
-            Text("\(mac.name) · \(link.attention.contains(mac.id) ? "Transfer" : link.status(mac))")
+            Text("\(mac.name) · \(link.status(mac))")
               .tag(mac.id)
           }
         }.labelsHidden().frame(maxWidth: .infinity).lineLimit(1).truncationMode(.middle)
@@ -219,105 +185,29 @@ private struct SavedMac: View {
       }
     }.panelCard()
 
-    if !confirming && !peer.enabled {
-      EdgePicker(edge: Binding(get: { peer.edge }, set: { link.setEdge(peer, $0) })).panelCard()
-    }
-    if !confirming && peer.enabled {
-      if let share = link.shares[peer.id], link.attention.contains(peer.id) {
-        ShareCard(share: share)
-      }
-      if connected && !peer.receiving { remote }
-      if let share = link.shares[peer.id], !link.attention.contains(peer.id) {
-        ShareCard(share: share)
-      }
+    if !confirming && connected {
       VStack(alignment: .leading, spacing: 8) {
-        Toggle("Control the other Mac", isOn: direction(sending: true))
-        EdgePicker(edge: Binding(get: { peer.edge }, set: { link.setEdge(peer, $0) }))
-        Toggle("Allow control of this Mac", isOn: direction(sending: false))
-        Text(inputHint).supporting()
-      }.toggleStyle(.switch).controlSize(.small).panelCard()
-    }
-  }
-
-  private func direction(sending: Bool) -> Binding<Bool> {
-    Binding(
-      get: { sending ? peer.sendsInput(link.reverseInput) : peer.acceptsInput(link.reverseInput) },
-      set: { value in
-        if sending == peer.receiving {
-          link.setReverseInput(peer, value)
+        Label("Universal Control", systemImage: "keyboard").moduleTitle()
+        if peer.receiving {
+          Text("Check Universal Control in Panel on \(peer.name).").supporting()
         } else {
-          link.setInput(peer, value)
+          let status = link.universal[peer.id] ?? .unverified
+          HStack {
+            if status == .checking {
+              ProgressView().controlSize(.small)
+            } else if status.isLinked {
+              Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            }
+            Text(status.title).font(.callout)
+            Spacer()
+            Button("Check & Fix") { link.checkUniversal(peer) }
+              .buttonStyle(.glass).controlSize(.small).disabled(status == .checking)
+          }
+          if !status.detail.isEmpty { Text(status.detail).supporting() }
+          if status == .needsAccess { PrivacyButton() }
         }
-      })
-  }
-
-  private var inputHint: String {
-    if peer.sendsInput(link.reverseInput) {
-      if connected && !link.availableInput.contains(peer.id) {
-        return "Turn on “Allow control of this Mac” in Panel on the other Mac."
-      }
-      let exit = peer.edge.opposite
-      let side =
-        exit == .left ? "left" : exit == .top ? "top" : exit == .bottom ? "bottom" : "right"
-      return "Cross the selected edge to switch. Return through the other Mac’s \(side) edge."
-    }
-    if peer.acceptsInput(link.reverseInput) {
-      return "\(peer.name) can type and click on this Mac."
-    }
-    return "Keyboard and pointer sharing is off in both directions."
-  }
-
-  @ViewBuilder private var remote: some View {
-    let targets = link.remote[peer.id] ?? []
-    let displays = targets.filter { !$0.isSystemOutput }
-    if let target = displays.first(where: { $0.id == targetID }) ?? displays.first {
-      VStack(alignment: .leading, spacing: 6) {
-        if displays.count > 1 {
-          Picker("Display", selection: Binding(get: { target.id }, set: { targetID = $0 })) {
-            ForEach(displays) { Text($0.name).tag($0.id) }
-          }.labelsHidden().frame(maxWidth: .infinity).lineLimit(1).truncationMode(.middle)
-        } else {
-          Text(target.name).moduleTitle().help(target.name)
-        }
-        remoteSliders(target)
       }.panelCard()
     }
-    if let output = targets.first(where: \.isSystemOutput) {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(output.name).moduleTitle().lineLimit(1).truncationMode(.middle).help(output.name)
-        remoteSliders(output)
-      }.panelCard()
-    }
-    if targets.isEmpty {
-      Text("No remote controls available yet.").supporting().panelCard()
-    }
-  }
-
-  private func remoteSliders(_ target: RemoteLevels) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      if let value = target.brightness {
-        ControlSlider(key: .brightness, value: value) {
-          link.setRemote(peer, target, .brightness, $0)
-        }
-      }
-      if let value = target.contrast {
-        ControlSlider(key: .contrast, value: value) {
-          link.setRemote(peer, target, .contrast, $0)
-        }
-      }
-      if let value = target.volume {
-        ControlSlider(key: .volume, value: value) { link.setRemote(peer, target, .volume, $0) }
-          .accessibilityLabel(target.isSystemOutput ? "Sound volume" : "Monitor volume")
-      }
-      if let muted = target.muted {
-        Toggle(
-          target.isSystemOutput ? "Mute" : "Mute monitor",
-          isOn: Binding(
-            get: { muted }, set: { link.setRemote(peer, target, .mute, $0 ? 1 : 0) })
-        )
-        .toggleStyle(.switch).controlSize(.small)
-      }
-    }.id(target.id)
   }
 }
 
@@ -337,7 +227,7 @@ extension LinkModel {
   fileprivate func status(_ peer: TrustedPeer) -> String {
     guard peer.enabled else { return "Paused" }
     guard online.contains(peer.id) else { return "Waiting" }
-    return peer.receiving ? "Receiving" : "Connected"
+    return "Connected"
   }
 
   var shortStatus: String {
@@ -345,7 +235,6 @@ extension LinkModel {
     switch state {
     case .inviting: return "Pairing"
     case .connecting: return "Connecting…"
-    case .controlling: return "Controlling"
     default:
       if online.count > 1 { return "\(online.count) linked" }
       if let active = peers.first(where: { online.contains($0.id) }) { return status(active) }

@@ -49,18 +49,19 @@ final class PanelModel: ObservableObject {
   let hud = LevelHUD()
   init(defaults: UserDefaults = .standard, launch: Bool = false) {
     self.defaults = defaults
-    link = LinkModel(defaults: defaults)
+    link = LinkModel(defaults: defaults, control: launch ? UniversalControl() : nil)
     shortcuts = ShortcutModel(defaults: defaults)
     preferences = Preferences(defaults: defaults, key: "panel.options")
     options = preferences.read(or: PanelOptions())
     shouldRestore = launch && options.startup == .restore
     shortcuts.perform = { [weak self] action in self?.handleShortcut(action) }
+    link.recordingShortcut = { [weak self] in self?.shortcuts.recording != nil }
     link.canMirror = { [weak self] in
       guard let self, shortcuts.brightnessKeys else { return false }
       return screens.lazy.filter { !$0.identity.isVirtual }.prefix(2).count == 2
     }
     link.mirror = { [weak self] in self?.toggleMirroring() }
-    link.media = { [weak self] in self?.handleMedia($0, pressed: $1, remote: $2) ?? false }
+    link.media = { [weak self] in self?.handleMedia($0, pressed: $1) ?? false }
     link.levels = { [weak self] in self?.remoteLevels() ?? [] }
     link.adjust = { [weak self] id, control, amount in
       self?.adjustRemote(id, control: control, amount: amount)

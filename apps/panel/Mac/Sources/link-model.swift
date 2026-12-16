@@ -7,15 +7,24 @@ import SystemConfiguration
 import func Carbon.IsSecureEventInputEnabled
 
 @MainActor
+protocol UniversalChecking: AnyObject {
+  func check(
+    id: UUID, name: String, manual: Bool, completion: @escaping @MainActor (UniversalStatus) -> Void
+  )
+  func cancel(id: UUID)
+  func cancelAll()
+}
+
+extension UniversalControl: UniversalChecking {}
+
+@MainActor
 final class LinkModel: ObservableObject {
-  enum State { case idle, inviting, connecting, receiving, linked, controlling }
+  enum State { case idle, inviting, connecting, receiving, linked }
   @Published private(set) var state = State.idle
   @Published private(set) var pausedAll = false
   @Published var host = ""
   @Published var service = ""
   @Published var code = ""
-  @Published var edge = Edge.full
-  @Published var allowInput = false
   @Published private(set) var invitationInterval: ClosedRange<Date>?
   @Published private(set) var invitationError: String?
   @Published var receiver = false {
@@ -23,18 +32,17 @@ final class LinkModel: ObservableObject {
       guard oldValue != receiver else { return }
       code = ""
       invitationError = nil
-      if !receiver { allowInput = false }
     }
   }
   @Published var adding: Bool
   @Published var selected: UUID?
+  @Published var targetMac: UUID?
   @Published var notice = ""
   @Published private(set) var nearby = [String]()
   @Published private(set) var discoveryNotice = ""
   @Published private(set) var peers: [TrustedPeer]
   @Published private(set) var online = Set<UUID>()
-  @Published private(set) var reverseInput: Set<UUID> = []
-  @Published private(set) var availableInput = Set<UUID>()
+  @Published private(set) var universal = [UUID: UniversalStatus]()
   @Published private(set) var shares = [UUID: LinkShare]()
   @Published private(set) var attention = Set<UUID>()
   @Published private(set) var remote = [UUID: [RemoteLevels]]()
@@ -49,7 +57,8 @@ final class LinkModel: ObservableObject {
   var adjust: (String, Control, Double) -> Void = { _, _, _ in }
   var canMirror: () -> Bool = { false }
   var mirror: () -> Void = {}
-  var media: (Int, Bool, Bool) -> Bool = { _, _, _ in false }
+  var media: (Int, Bool) -> Bool = { _, _ in false }
+  var recordingShortcut: () -> Bool = { false }
   private let defaults: UserDefaults
   private let store: TrustStore
   private let connections: Connections
@@ -62,12 +71,19 @@ final class LinkModel: ObservableObject {
   private var timer: Task<Void, Never>?
   private var lastLevels = [UUID: [RemoteLevels]]()
   private var acknowledge = Set<UUID>()
-  private var advertised = [UUID: Bool]()
-  private let relay = InputRelay()
-  @Published private(set) var inputBlocked = false
-  private var safeInput: Bool { accessible && !IsSecureEventInputEnabled() && suspensions.isEmpty }
+  private let mediaTap = MediaKeyTap()
+  private let control: (any UniversalChecking)?
+  private let secureInput: () -> Bool
+  private var checks = [UUID: UUID]()
+  private var deferredChecks = Set<UUID>()
 
-  init(defaults: UserDefaults = .standard, storage: TrustStore? = nil, pool: Connections? = nil) {
+  init(
+    defaults: UserDefaults = .standard, storage: TrustStore? = nil, pool: Connections? = nil,
+    control: (any UniversalChecking)? = nil,
+    secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() }
+  ) {
+    self.control = control
+    self.secureInput = secureInput
     self.defaults = defaults
     pausedAll = defaults.bool(forKey: "panel.link.pausedAll")
     let store = storage ?? TrustStore(defaults: defaults)
@@ -76,9 +92,6 @@ final class LinkModel: ObservableObject {
     peers = store.peers
     selected = store.peers.first?.id
     adding = store.peers.isEmpty
-    let saved = defaults.stringArray(forKey: "panel.link.reverseInput") ?? []
-    reverseInput = Set(saved.compactMap(UUID.init(uuidString:))).intersection(store.peers.map(\.id))
-    edge = Routes.suggestion(store.peers, reverse: reverseInput)
     connections.status = { [weak self] in self?.status($0, connected: $1) }
     connections.message = { [weak self] in self?.receive($1, from: $0) }
     connections.problem = { [weak self] id, reason in
@@ -91,21 +104,10 @@ final class LinkModel: ObservableObject {
       discoveryNotice = problem ?? ""
       if !service.isEmpty && !names.contains(service) { service = "" }
     }
-    relay.send = { [weak self] in self?.connections.send($1, to: $0) }
-    relay.pauseAll = { [weak self] in self?.setPausedAll(true) }
-    relay.edgeDrop.share = { [weak self] in self?.shares[$0] }
-    relay.edgeDrop.review = { [weak self] id in self?.reviewTransfer(id) }
-    relay.changed = { [weak self] in self?.updateState() }
-    relay.media = { [weak self] in self?.media($0, $1, $2) ?? false }
-    relay.canMirror = { [weak self] in self?.canMirror() ?? false }
-    relay.mirror = { [weak self] in self?.mirror() }
-    relay.interrupted = { [weak self] in
-      guard let self else { return }
-      inputBlocked = true
-      mediaKeys = false
-      relay.stop()
-      notice = "Input paused. Check Accessibility and Input Monitoring, then retry."
-    }
+    mediaTap.media = { [weak self] in self?.media($0, $1) ?? false }
+    mediaTap.canMirror = { [weak self] in self?.canMirror() ?? false }
+    mediaTap.mirror = { [weak self] in self?.mirror() }
+    mediaTap.interrupted = { [weak self] in self?.stopMedia() }
   }
 
   func start() {
@@ -152,13 +154,13 @@ final class LinkModel: ObservableObject {
       suspensions.insert(reason)
       cancelPairing()
       discovery.stop()
-      relay.stop()
+      cancelChecks()
       connections.suspend()
     } else if suspensions.remove(reason) != nil && suspensions.isEmpty && started {
       connections.resume()
       discover(browsing)
-      configureInput()
     }
+    configureMedia()
     updateState()
   }
 
@@ -167,8 +169,9 @@ final class LinkModel: ObservableObject {
     timer?.cancel()
     pairing?.cancel()
     discovery.stop()
+    cancelChecks()
     connections.suspend()
-    relay.stop()
+    mediaTap.remove()
   }
 
   var localHost: String {
@@ -193,11 +196,26 @@ final class LinkModel: ObservableObject {
       notice = "Enable Panel in Privacy & Security → Accessibility, then retry."
       return
     }
-    inputBlocked = false
     mediaKeys = enabled
     notice = ""
-    configureInput()
+    configureMedia()
     if mediaKeys == enabled { defaults.set(enabled, forKey: "panel.mediaKeys") }
+  }
+
+  private func configureMedia() {
+    let trusted = AXIsProcessTrusted()
+    if trusted != accessible { accessible = trusted }
+    guard started, mediaKeys, suspensions.allSatisfy({ $0 == Self.userPause }) else {
+      mediaTap.remove()
+      return
+    }
+    if !trusted || !mediaTap.install() { stopMedia() }
+  }
+
+  private func stopMedia() {
+    mediaTap.remove()
+    mediaKeys = false
+    notice = "Media Keys paused. Check Accessibility and Input Monitoring, then turn them on again."
   }
 
   func restoreMediaKeys() {
@@ -211,12 +229,10 @@ final class LinkModel: ObservableObject {
     guard started, pairing == nil, suspensions.isEmpty else { return }
     let name = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? localHost
     let exchange = Pairing(name: name, receiving: receiving)
-    let useInput = !receiving || allowInput
-    let route = edge
     exchange.onSave = { [weak self] id, name, secret in
       guard let self else { throw CancellationError() }
       let peer = TrustedPeer(
-        id: id, name: name, receiving: receiving, edge: route, enabled: false, input: useInput)
+        id: id, name: name, receiving: receiving, enabled: false)
       try store.save(peer, secret: secret)
     }
     exchange.onRollback = { [weak self] id in
@@ -227,12 +243,6 @@ final class LinkModel: ObservableObject {
     exchange.onCommit = { [weak self] id in
       guard let self, var peer = store.peers.first(where: { $0.id == id }) else { return }
       peer.enabled = true
-      if let plan = Routes.reassigning(peer, among: peers, reverse: reverseInput) {
-        for change in plan { store.update(change) }
-      } else {
-        peer.input = false
-        notice = "That edge is in use. Choose a free edge to enable input."
-      }
       store.update(peer)
       selected = id
       reload()
@@ -255,7 +265,6 @@ final class LinkModel: ObservableObject {
     pairing = exchange
     invitationError = nil
     receiver = receiving
-    configureInput()
     state = receiving ? .inviting : .connecting
     do {
       if receiving {
@@ -299,103 +308,53 @@ final class LinkModel: ObservableObject {
     code = ""
     service = ""
     invitationInterval = nil
-    // vx-bot/NOTE: Keep the chosen access visible for a manual retry. Never issue a new key in the background.
+    // vx-bot/NOTE: Never issue a new key in the background.
     receiver = invitationError != nil
     self.invitationError = invitationError
-    if !receiver { allowInput = false }
     adding = receiver || peers.isEmpty
     if adding { discover(browsing) }
-    configureInput()
     updateState()
+    let pending = deferredChecks
+    deferredChecks.removeAll()
+    for peer in peers where pending.contains(peer.id) { checkUniversal(peer, manual: false) }
   }
 
   private func reload() {
     peers = store.peers
-    edge = Routes.suggestion(peers, reverse: reverseInput)
     if !peers.contains(where: { $0.id == selected }) { selected = peers.first?.id }
     adding = peers.isEmpty
     connections.refresh()
-    configureInput()
     updateState()
   }
 
   func setEnabled(_ peer: TrustedPeer, _ enabled: Bool) {
-    update(peer) { $0.enabled = enabled }
-  }
-
-  func setInput(_ peer: TrustedPeer, _ value: Bool) {
-    update(peer) { $0.input = value }
-  }
-
-  func setReverseInput(_ peer: TrustedPeer, _ enabled: Bool) {
-    guard let latest = peers.first(where: { $0.id == peer.id }), latest.enabled else { return }
-    var proposed = reverseInput
-    if enabled { proposed.insert(latest.id) } else { proposed.remove(latest.id) }
-    guard let changes = Routes.reassigning(latest, among: peers, reverse: proposed) else {
-      notice = "That edge is in use. Choose another edge first."
-      return
-    }
-    for changed in changes { store.update(changed) }
-    storeReverse(proposed)
-    inputBlocked = false
-    notice = ""
-    reload()
-  }
-
-  private func storeReverse(_ enabled: Set<UUID>) {
-    reverseInput = enabled
-    defaults.set(enabled.map(\.uuidString).sorted(), forKey: "panel.link.reverseInput")
-  }
-
-  func setEdge(_ peer: TrustedPeer, _ edge: Edge) {
-    update(peer) { $0.edge = edge }
-  }
-
-  private func update(_ peer: TrustedPeer, change: (inout TrustedPeer) -> Void) {
     guard var latest = peers.first(where: { $0.id == peer.id }) else { return }
-    change(&latest)
-    guard let changes = Routes.reassigning(latest, among: peers, reverse: reverseInput) else {
-      notice = "That edge is in use. Pick a free edge or pause another Mac."
-      return
-    }
-    inputBlocked = false
+    latest.enabled = enabled
     notice = ""
-    for changed in changes { store.update(changed) }
     store.update(latest)
     reload()
   }
 
   func forget(_ peer: TrustedPeer) {
     notice = ""
-    storeReverse(reverseInput.subtracting([peer.id]))
     do {
       try store.forget(peer.id)
     } catch { notice = error.localizedDescription }
     reload()
   }
 
-  func retryInput() {
-    inputBlocked = false
-    notice = ""
-    configureInput()
-  }
-
   func retry(_ peer: TrustedPeer) {
-    inputBlocked = false
     notice = ""
     connections.reconnect(peer.id)
   }
 
   private func updateState() {
     let next: State
-    if relay.controlling != nil {
-      next = .controlling
-    } else if pairing != nil {
+    if pairing != nil {
       return
     } else if !started || !suspensions.isEmpty {
       next = .idle
-    } else if peers.contains(where: { $0.enabled && (!$0.receiving || $0.sendsInput(reverseInput)) }
-    ) {
+    } else if peers.contains(where: { $0.enabled && !$0.receiving }) {
       next = .linked
     } else if peers.contains(where: \.enabled) {
       next = .receiving
@@ -407,29 +366,37 @@ final class LinkModel: ObservableObject {
 
   private func reviewTransfer(_ id: UUID) {
     guard shares[id] != nil, pairing == nil else { return }
-    selected = id
+    targetMac = id
     adding = false
     presentTransfer()
   }
 
   private func status(_ id: UUID, connected: Bool) {
     if connected {
-      if let peer = peers.first(where: { $0.id == id }) {
-        shares[id] = LinkShare(
-          peer: peer.name,
-          allowed: { [weak self] in
-            guard let self else { return false }
-            return self.started && self.suspensions.isEmpty && self.online.contains(id)
-              && !IsSecureEventInputEnabled()
-          },
-          send: { [weak self] in self?.connections.send(.transfer($0), to: id) },
-          attention: { [weak self] needed in
-            if needed { self?.attention.insert(id) } else { self?.attention.remove(id) }
-          })
-        shares[id]?.showReview = { [weak self] in self?.reviewTransfer(id) }
-      }
-      online.insert(id)
+      guard started, suspensions.isEmpty,
+        let peer = peers.first(where: { $0.id == id && $0.enabled }),
+        online.insert(id).inserted
+      else { return }
+      shares[id] = LinkShare(
+        peer: peer.name,
+        allowed: { [weak self] in
+          guard let self else { return false }
+          return self.started && self.suspensions.isEmpty && self.online.contains(id)
+            && !self.secureInput()
+        },
+        send: { [weak self] in self?.connections.send(.transfer($0), to: id) },
+        attention: { [weak self] needed in
+          if needed { self?.attention.insert(id) } else { self?.attention.remove(id) }
+        })
+      shares[id]?.showReview = { [weak self] in self?.reviewTransfer(id) }
       notice = ""
+      if !peer.receiving {
+        if pairing == nil {
+          checkUniversal(peer, manual: false)
+        } else {
+          deferredChecks.insert(id)
+        }
+      }
       if timer == nil { poll() }
     } else {
       shares.removeValue(forKey: id)?.disconnect()
@@ -439,14 +406,15 @@ final class LinkModel: ObservableObject {
         timer?.cancel()
         timer = nil
       }
-      availableInput.remove(id)
+      if targetMac == id { targetMac = nil }
+      deferredChecks.remove(id)
+      checks[id] = nil
+      control?.cancel(id: id)
+      universal[id] = nil
       remote[id] = nil
-      advertised[id] = nil
       lastLevels[id] = nil
       acknowledge.remove(id)
-      relay.drop(id)
     }
-    configureInput()
     publishLevels()
     updateState()
   }
@@ -458,8 +426,14 @@ final class LinkModel: ObservableObject {
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
         guard let self else { return }
         tick += 1
-        configureInput()
+        if !checks.isEmpty && (secureInput() || recordingShortcut()) {
+          let pending = Array(checks.keys)
+          checks.removeAll()
+          control?.cancelAll()
+          for id in pending { universal[id] = .busy }
+        }
         if tick % 4 == 0 {
+          configureMedia()
           for share in shares.values { share.expire() }
         }
         if tick % 4 == 0 || !acknowledge.isEmpty { publishLevels() }
@@ -478,22 +452,40 @@ final class LinkModel: ObservableObject {
     }
   }
 
-  private func configureInput() {
-    let trusted = AXIsProcessTrusted()
-    if trusted != accessible { accessible = trusted }
-    let allow = safeInput && !inputBlocked
-    let live = peers.filter { $0.enabled && online.contains($0.id) }
-    let eligible = allow && pairing == nil ? live : []
-    let routes = eligible.filter { $0.sendsInput(reverseInput) && availableInput.contains($0.id) }
-    let hosts = Set(eligible.filter { $0.acceptsInput(reverseInput) }.map(\.id))
-    for peer in live {
-      let permitted = hosts.contains(peer.id)
-      if advertised[peer.id] != permitted {
-        advertised[peer.id] = permitted
-        connections.send(.inputAllowed(permitted), to: peer.id)
-      }
+  func checkUniversal(_ peer: TrustedPeer, manual: Bool = true) {
+    let id = peer.id
+    guard let control, started, suspensions.isEmpty, online.contains(id),
+      let current = peers.first(where: { $0.id == id && $0.enabled && !$0.receiving }),
+      checks[id] == nil
+    else { return }
+    guard pairing == nil, !secureInput(), !recordingShortcut() else {
+      universal[id] = .busy
+      return
     }
-    relay.configure(routes: routes, hosts: hosts, mediaKeys: mediaKeys && allow)
+    guard
+      !peers.contains(where: {
+        $0.id != id && $0.name.caseInsensitiveCompare(current.name) == .orderedSame
+      })
+    else {
+      universal[id] = .ambiguous
+      return
+    }
+    // vx-bot/NOTE: A delayed result must never affect a newer session with the same Mac.
+    let token = UUID()
+    checks[id] = token
+    universal[id] = .checking
+    control.check(id: id, name: current.name, manual: manual) { [weak self] status in
+      guard let self, checks[id] == token else { return }
+      checks[id] = nil
+      universal[id] = status
+    }
+  }
+
+  private func cancelChecks() {
+    deferredChecks.removeAll()
+    checks.removeAll()
+    control?.cancelAll()
+    universal.removeAll()
   }
 
   func setRemote(_ peer: TrustedPeer, _ target: RemoteLevels, _ key: Control, _ value: Double) {
@@ -514,15 +506,6 @@ final class LinkModel: ObservableObject {
     switch message {
     case .transfer(let wire):
       shares[id]?.receive(wire)
-    case .inputAllowed(let permitted):
-      if permitted { availableInput.insert(id) } else { availableInput.remove(id) }
-      configureInput()
-    case .leave(let fraction):
-      if relay.receiving == id {
-        relay.receive(message, from: id)
-      } else if (0...1).contains(fraction) {
-        relay.returnHome(id, at: fraction)
-      }
     case .levels(let values):
       guard !peer.receiving, RemoteLevels.valid(values) else { return }
       remote[id] = values
@@ -533,13 +516,6 @@ final class LinkModel: ObservableObject {
       else { return }
       adjust(target, key, value)
       acknowledge.insert(id)
-    case .enter, .move, .button, .scroll, .gesture, .key, .media:
-      guard peer.acceptsInput(reverseInput), safeInput, !inputBlocked, pairing == nil else {
-        if case .enter = message { connections.send(.leave(0.5), to: id) }
-        configureInput()
-        return
-      }
-      relay.receive(message, from: id)
     default: break
     }
   }

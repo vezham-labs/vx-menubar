@@ -42,10 +42,10 @@ struct ShareCard: View {
         }
       } else {
         HStack {
+          Button("Send File…", systemImage: "folder", action: share.chooseFile)
           Button("Clipboard", systemImage: "doc.on.clipboard") {
             share.prepare { try await SharedItem.clipboard() }
           }
-          Button("File…", systemImage: "folder", action: share.chooseFile)
         }
         .disabled(!share.ready)
         Text(targeted ? "Release to review" : "Or drop one file, image or text here.").supporting()

@@ -2,6 +2,7 @@ import ScreenCaptureKit
 import SwiftUI
 import Testing
 
+@testable import LinkKit
 @testable import Panel
 
 // vx-bot/NOTE: Only one AppKit window can hold keyboard focus during an interaction test.
@@ -48,6 +49,58 @@ import Testing
     model.error = "Mirroring unavailable"
     model.refresh()
     #expect(model.error == "Mirroring unavailable")
+  }
+
+  @Test func linkedMacControlsStayOnMainPanel() throws {
+    _ = NSApplication.shared
+    let suite = "panel.devices." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+    let mini = TrustedPeer(id: UUID(), name: "Mac mini", receiving: false, enabled: true)
+    try store.save(mini, secret: Channel.makeCode())
+    let pool = Connections(store: store) { _, _, _ in }
+    let link = LinkModel(defaults: defaults, storage: store, pool: pool, secureInput: { false })
+    link.start()
+    defer { link.shutdown() }
+    pool.status(mini.id, true)
+    #expect(link.targetMac == nil)
+    link.targetMac = mini.id
+    func linkSize() -> CGSize {
+      NSHostingView(rootView: LinkView(link: link)).fittingSize
+    }
+    func controlSize() -> CGSize {
+      NSHostingView(rootView: ConnectedMacControls(link: link, peer: mini)).fittingSize
+    }
+    let saved = linkSize()
+    let waiting = controlSize()
+    let display = RemoteLevels(
+      id: "display:1", name: "Display", brightness: 0.4, contrast: 0.5, volume: 1, muted: true)
+    let sound = RemoteLevels(id: "audio:1", name: "Sound", volume: 0.1, muted: false)
+    pool.message(mini.id, .levels([display, sound]))
+    let connected = controlSize()
+    #expect(connected.width == 292 && connected.height > waiting.height)
+    #expect(linkSize() == saved)
+    var sender = Transfer()
+    let message = sender.start(kind: .file, name: "Test.txt", data: Data([1]))
+    let offer = try #require(message)
+    pool.message(mini.id, .transfer(offer))
+    #expect(link.attention == [mini.id])
+    #expect(linkSize() == saved)
+    pool.status(mini.id, false)
+    #expect(link.targetMac == nil)
+  }
+
+  @Test func devicePickerFitsLongNamesAndTransfers() {
+    _ = NSApplication.shared
+    let mini = TrustedPeer(id: UUID(), name: "Mini", receiving: false, enabled: true)
+    let air = TrustedPeer(
+      id: UUID(), name: String(repeating: "MacBook Air ", count: 5), receiving: true, enabled: true)
+    for peers in [[mini], [mini, air]] {
+      let picker = MacPicker(macs: peers, attention: [mini.id], selection: .constant(mini.id))
+      let size = NSHostingView(rootView: picker).fittingSize
+      #expect(size.width == 292 && size.height > 0 && size.height < 65)
+    }
   }
 
   @Test func menuLayouts() async throws {

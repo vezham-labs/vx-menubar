@@ -1,3 +1,4 @@
+import AppKit
 import DisplayKit
 import Foundation
 import Network
@@ -7,7 +8,7 @@ import Testing
 @testable import Panel
 
 @MainActor
-private final class LocalKeys: PeerSecrets {
+final class LocalKeys: PeerSecrets {
   private var keys = [UUID: Data]()
   func insert(_ data: Data, for id: UUID) { keys[id] = data }
   func read(_ id: UUID) throws -> Data { try #require(keys[id]) }
@@ -37,7 +38,7 @@ private func waitForLink(_ predicate: () -> Bool) async throws {
     for id in ids {
       let peer = TrustedPeer(
         id: id, name: id == first ? "Mini" : "Other Mac",
-        receiving: receiving, edge: id == first ? .upper : .lower, enabled: true, input: false)
+        receiving: receiving, enabled: true)
       try store.save(peer, secret: #require(keys[id]))
     }
     let pool = Connections(store: store) { peer, key, channel in
@@ -80,7 +81,7 @@ private func waitForLink(_ predicate: () -> Bool) async throws {
   air.start()
   try await waitForLink { air.remote[first] == [dell, output] && air.remote[second] == [local] }
   #expect(air.online == [first, second])
-  #expect(air.availableInput.isEmpty)
+  #expect(air.universal.isEmpty)
   let mac = try #require(air.peers.first)
   air.setRemote(mac, dell, .brightness, 0.51)
   air.setRemote(mac, dell, .brightness, 0.55)
@@ -119,21 +120,6 @@ private func waitForLink(_ predicate: () -> Bool) async throws {
   #expect(air.online == [second])
 }
 
-@Test func automaticSplitAndManualSwap() throws {
-  var mini = TrustedPeer(
-    id: UUID(), name: "Mini", receiving: false, edge: .full, enabled: true, input: true)
-  var second = TrustedPeer(
-    id: UUID(), name: "Air", receiving: false,
-    edge: Routes.suggestion([mini]), enabled: true, input: true)
-  #expect(second.edge == .lower)
-  mini = try #require(Routes.reassigning(second, among: [mini])?.first)
-  #expect(mini.edge == .upper)
-  second.edge = .upper
-  #expect(Routes.reassigning(second, among: [mini, second])?.first?.edge == .lower)
-  second.edge = .full
-  #expect(Routes.reassigning(second, among: [mini]) == nil)
-}
-
 @Test func validateRemoteSnapshotsAndLargeFrames() throws {
   let many = (0..<12).map {
     RemoteLevels(id: String($0), name: "External Display \($0)", brightness: 0.6)
@@ -153,8 +139,8 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
   if saved {
     let peer = TrustedPeer(
-      id: UUID(), name: "Saved Mac", receiving: true, edge: .full,
-      enabled: false, input: false)
+      id: UUID(), name: "Saved Mac", receiving: true,
+      enabled: false)
     try store.save(peer, secret: Channel.makeCode())
   }
   let link = LinkModel(storage: store)
@@ -164,7 +150,6 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   defer { link.shutdown() }
   link.adding = true
   link.receiver = true
-  link.allowInput = true
   link.invite()
   let original = link.code
   let interval = try #require(link.invitationInterval)
@@ -174,7 +159,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   channel.onClose("This pairing key expired.")
   #expect(attempts.count == 1)
   #expect(link.code.isEmpty && link.invitationInterval == nil)
-  #expect(link.adding && link.receiver && link.allowInput)
+  #expect(link.adding && link.receiver)
   #expect(link.invitationError == "This pairing key expired.")
   link.invite()
   #expect(attempts.count == 2)
@@ -183,7 +168,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   channel.onClose("Stale callback")
   #expect(link.state == .inviting)
   link.dismissInvitation()
-  #expect(!link.receiver && !link.allowInput && link.code.isEmpty)
+  #expect(!link.receiver && link.code.isEmpty)
   #expect(link.invitationInterval == nil && link.invitationError == nil)
   #expect(link.adding != saved)
 }
@@ -195,60 +180,108 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   link.listen = { channel, _, _ in listener = channel }
   link.start()
   defer { link.shutdown() }
-  link.allowInput = true
   link.invite()
   try #require(listener).onReady()
   #expect(link.invitationInterval == nil && link.code.isEmpty)
   #expect(link.state == .inviting)
   link.session(.init("locked"), paused: true)
-  #expect(link.state == .idle && !link.receiver && !link.allowInput)
+  #expect(link.state == .idle && !link.receiver)
   #expect(link.invitationError == nil)
   link.invite()
   #expect(link.code.isEmpty)
 }
 
-@Test @MainActor func twoWayInputIsOptInForEachPairingAndSurvivesRelaunch() throws {
-  let suite = "link.directions." + UUID().uuidString
-  let defaults = try #require(UserDefaults(suiteName: suite))
-  defer { defaults.removePersistentDomain(forName: suite) }
-  let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
-  let mini = TrustedPeer(
-    id: UUID(), name: "Mini", receiving: false, edge: .full, enabled: true, input: true)
-  let other = TrustedPeer(
-    id: UUID(), name: "Work", receiving: true, edge: .top, enabled: true, input: true)
-  for peer in [mini, other] { try store.save(peer, secret: Channel.makeCode()) }
-  let air = LinkModel(defaults: defaults, storage: store)
-  #expect(mini.sendsInput(air.reverseInput))
-  #expect(!mini.acceptsInput(air.reverseInput))
-  #expect(other.acceptsInput(air.reverseInput))
-  #expect(!other.sendsInput(air.reverseInput))
-  air.setReverseInput(mini, true)
-  #expect(mini.acceptsInput(air.reverseInput))
-  #expect(!other.sendsInput(air.reverseInput))
-  air.setReverseInput(other, true)
-  #expect(other.sendsInput(air.reverseInput))
-  let relaunched = LinkModel(defaults: defaults, storage: store)
-  #expect(relaunched.reverseInput == [mini.id, other.id])
-  relaunched.setInput(mini, false)
-  let updated = try #require(relaunched.peers.first { $0.id == mini.id })
-  #expect(!updated.sendsInput(relaunched.reverseInput))
-  #expect(updated.acceptsInput(relaunched.reverseInput))
-  relaunched.forget(mini)
-  #expect(relaunched.reverseInput == [other.id])
-  #expect(LinkModel(defaults: defaults, storage: store).reverseInput == [other.id])
+@MainActor
+private final class CheckRecorder: UniversalChecking {
+  var calls = [(id: UUID, name: String, manual: Bool)]()
+  var results = [@MainActor (UniversalStatus) -> Void]()
+  var cancelled = Set<UUID>()
+  var cancelledAll = false
+  var secure = false
+
+  func check(
+    id: UUID, name: String, manual: Bool, completion: @escaping @MainActor (UniversalStatus) -> Void
+  ) {
+    calls.append((id, name, manual))
+    results.append(completion)
+  }
+
+  func cancel(id: UUID) { cancelled.insert(id) }
+  func cancelAll() { cancelledAll = true }
 }
 
-@Test func reverseRoutesCannotStealAssignedEdges() throws {
-  let first = TrustedPeer(
-    id: UUID(), name: "Mini", receiving: false, edge: .top, enabled: true, input: true)
-  var second = TrustedPeer(
-    id: UUID(), name: "Other", receiving: true, edge: .top, enabled: true, input: false)
-  #expect(Routes.reassigning(second, among: [first]) == [])
-  #expect(Routes.reassigning(second, among: [first], reverse: [second.id]) == nil)
-  second.edge = .bottom
-  #expect(Routes.reassigning(second, among: [first], reverse: [second.id]) == [])
-  second.edge = .full
-  #expect(Routes.suggestion([first, second], reverse: [second.id]) == .lower)
+@Test @MainActor func checksOnlyInitiatingMacOnAuthenticatedConnections() throws {
+  let control = CheckRecorder()
+  let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+  let mini = TrustedPeer(id: UUID(), name: "Mini", receiving: false, enabled: true)
+  let host = TrustedPeer(id: UUID(), name: "Air", receiving: true, enabled: true)
+  for mac in [mini, host] { try store.save(mac, secret: Channel.makeCode()) }
+  let pool = Connections(store: store) { _, _, _ in }
+  let link = LinkModel(
+    storage: store, pool: pool, control: control, secureInput: { control.secure })
+  link.start()
+  defer { link.shutdown() }
+  link.checkUniversal(mini)
+  pool.status(host.id, true)
+  link.checkUniversal(host)
+  #expect(control.calls.isEmpty)
+  pool.status(mini.id, true)
+  pool.status(mini.id, true)
+  link.checkUniversal(mini)
+  try #require(control.calls.count == 1)
+  #expect(control.calls.first?.id == mini.id && control.calls.first?.name == mini.name)
+  #expect(control.calls.first?.manual == false)
+  #expect(link.universal[mini.id] == .checking)
+  control.results[0](.needsAccess)
+  #expect(link.universal[mini.id] == .needsAccess)
+  #expect(link.shares[mini.id] != nil && link.online.contains(mini.id))
+  link.checkUniversal(mini)
+  try #require(control.calls.count == 2 && control.calls.last?.manual == true)
+  link.targetMac = mini.id
+  link.setEnabled(mini, false)
+  #expect(control.cancelled.contains(mini.id) && link.targetMac == nil)
+  #expect(link.universal[mini.id] == nil && !link.online.contains(mini.id))
+  link.setEnabled(mini, true)
+  pool.status(mini.id, true)
+  try #require(control.calls.count == 3 && control.calls.last?.manual == false)
+  control.results[1](.needsAccess)
+  #expect(link.universal[mini.id] == .checking)
+  link.session(.init("lock"), paused: true)
+  control.results[2](.needsAccess)
+  #expect(control.cancelledAll && link.universal.isEmpty)
+}
+
+@Test @MainActor func unavailableOrAmbiguousPeerNeverTriggersAutomation() throws {
+  let control = CheckRecorder()
+  control.secure = true
+  let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+  let mini = TrustedPeer(id: UUID(), name: "Mini", receiving: false, enabled: true)
+  let first = TrustedPeer(id: UUID(), name: "Air", receiving: false, enabled: true)
+  let duplicate = TrustedPeer(id: UUID(), name: "AIR", receiving: false, enabled: true)
+  for mac in [mini, first, duplicate] { try store.save(mac, secret: Channel.makeCode()) }
+  let pool = Connections(store: store) { _, _, _ in }
+  let link = LinkModel(
+    storage: store, pool: pool, control: control, secureInput: { control.secure })
+  link.start()
+  defer { link.shutdown() }
+  pool.status(mini.id, true)
+  #expect(link.universal[mini.id] == .busy)
+  control.secure = false
+  link.recordingShortcut = { true }
+  link.checkUniversal(mini)
+  #expect(link.universal[mini.id] == .busy)
+  link.recordingShortcut = { false }
+  pool.status(first.id, true)
+  #expect(link.universal[first.id] == .ambiguous)
+  #expect(control.calls.isEmpty)
+  link.checkUniversal(mini)
+  #expect(control.calls.count == 1)
+  link.forget(mini)
+  #expect(control.cancelled.contains(mini.id) && link.universal[mini.id] == nil)
+}
+
+@Test @MainActor func mediaKeysTapOnlySubscribesToSystemEvents() {
+  #expect(MediaKeyTap.eventMask == CGEventMask(NSEvent.EventTypeMask.systemDefined.rawValue))
 }
 
 @Test @MainActor func transferRequiresTwoPeopleToApproveAndDiesWithThePair() async throws {
@@ -258,8 +291,8 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   func computer(receiving: Bool) throws -> LinkModel {
     let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
     let peer = TrustedPeer(
-      id: id, name: receiving ? "Air" : "Mini", receiving: receiving, edge: .full,
-      enabled: true, input: false)
+      id: id, name: receiving ? "Air" : "Mini", receiving: receiving,
+      enabled: true)
     try store.save(peer, secret: key)
     let pool = Connections(store: store) { _, key, channel in
       if receiving {
@@ -290,7 +323,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   sender.prepare(reviewAfterPicking: true) { item }
   try await waitForLink { sender.prepared != nil }
   #expect(reviews == 1)
-  #expect(air.selected == id && air.attention == [id])
+  #expect(air.targetMac == id && air.attention == [id])
   #expect(receiver.offer == nil)
   sender.offerPrepared()
   try await waitForLink { receiver.phase == .pending }
@@ -316,7 +349,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   try await waitForLink { receiver.phase == .pending }
   air.session(.init("screen-locked"), paused: true)
   try await waitForLink { mini.shares.isEmpty && air.shares.isEmpty }
-  #expect(air.attention.isEmpty && mini.attention.isEmpty)
+  #expect(air.targetMac == nil && air.attention.isEmpty && mini.attention.isEmpty)
   #expect(sender.ready && receiver.ready)
   #expect(sender.offer == nil && receiver.receivedItem == nil)
   receiver.accept()
@@ -354,26 +387,21 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   #expect(receiver.message.isEmpty)
 }
 
-@Test @MainActor func failedForgetStillRevokesBothInputDirections() throws {
+@Test @MainActor func failedForgetStillDisablesTheMac() throws {
   let suite = "link.revoke." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   let keys = LocalKeys()
   let store = TrustStore(secrets: keys, metadata: nil) { _ in }
   let peer = TrustedPeer(
-    id: UUID(), name: "Peer", receiving: false, edge: .full, enabled: true, input: true)
+    id: UUID(), name: "Peer", receiving: false, enabled: true)
   try store.save(peer, secret: Channel.makeCode())
   let model = LinkModel(defaults: defaults, storage: store)
-  model.setReverseInput(peer, true)
   keys.rejectRemoval = true
   model.forget(peer)
-  #expect(model.reverseInput.isEmpty)
   #expect(!model.notice.isEmpty)
   let retained = try #require(model.peers.first)
-  #expect(!retained.enabled && !retained.input)
-  model.setEnabled(retained, true)
-  let resumed = try #require(model.peers.first)
-  #expect(!resumed.acceptsInput(model.reverseInput) && !resumed.sendsInput(model.reverseInput))
+  #expect(!retained.enabled && model.universal.isEmpty)
 }
 
 @Test @MainActor func pausingAllPreservesIndividualChoicesThroughRestart() throws {
@@ -384,7 +412,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   let enabled = UUID()
   for id in [enabled, UUID()] {
     let peer = TrustedPeer(
-      id: id, name: "Peer", receiving: false, edge: .full, enabled: id == enabled, input: false)
+      id: id, name: "Peer", receiving: false, enabled: id == enabled)
     try store.save(peer, secret: Channel.makeCode())
   }
   var attempts = [UUID]()
