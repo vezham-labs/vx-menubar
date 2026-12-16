@@ -268,10 +268,10 @@ final class InputRelay {
       send(peer.id, .enter(peer.edge.remote(fraction), peer.edge))
       return true
     }
-    if type.rawValue == NSEvent.EventType.gesture.rawValue
-      || type.rawValue == NSEvent.EventType.magnify.rawValue
-    {
-      guard let ns = NSEvent(cgEvent: event) else { return false }
+    if Trackpad.handles(type.rawValue) {
+      guard let ns = NSEvent(cgEvent: event), Trackpad.handles(ns.type.rawValue) else {
+        return false
+      }
       if let action = trackpad.read(ns) { send(id, .gesture(action)) }
       return true
     }

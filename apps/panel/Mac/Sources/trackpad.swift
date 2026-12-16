@@ -3,11 +3,19 @@ import Carbon.HIToolbox
 import LinkKit
 
 struct Trackpad {
+  static let eventMask: NSEvent.EventTypeMask = [.gesture, .swipe, .magnify]
+
+  static func handles<T: BinaryInteger>(_ type: T) -> Bool {
+    type < UInt64.bitWidth && (eventMask.rawValue & (1 << type)) != 0
+  }
+
   private var origin: CGPoint?
   private var fingers = 0
   private var span: CGFloat = 0
   private var zoom: CGFloat = 0
   private var committed = false
+  private var lastSwipeLift: TimeInterval?
+  private var nativeMagnification = false
   private(set) var suppressScroll = false
 
   mutating func read(_ event: NSEvent) -> TrackpadAction? {
@@ -16,36 +24,64 @@ struct Trackpad {
       let touches = event.allTouches().filter {
         $0.type == .indirect && !$0.isResting && !$0.phase.intersection(.touching).isEmpty
       }
-      return update(touches.map(\.normalizedPosition))
+      return update(touches.map(\.normalizedPosition), timestamp: event.timestamp)
+    case .swipe:
+      return swipe(x: event.deltaX, y: event.deltaY, timestamp: event.timestamp)
     case .magnify:
-      // vx-bot/NOTE: A device can report both contacts and a magnify event.
-      // Never translate the same pinch twice.
-      guard fingers < 2 else { return nil }
-      if event.phase.contains(.began) { zoom = 0 }
-      if !event.phase.intersection([.ended, .cancelled]).isEmpty {
-        zoom = 0
-        suppressScroll = false
-        return nil
-      }
-      zoom += event.magnification
-      guard abs(zoom) >= 0.14 else { return nil }
-      let action: TrackpadAction = zoom > 0 ? .zoomIn : .zoomOut
-      zoom = 0
-      suppressScroll = true
-      return action
+      return magnify(event.magnification, phase: event.phase)
     default: return nil
     }
   }
 
+  mutating func swipe(x: CGFloat, y: CGFloat, timestamp: TimeInterval) -> TrackpadAction? {
+    guard !committed, x.isFinite, y.isFinite, (x == 0) != (y == 0) else { return nil }
+    // vx-bot/NOTE: AppKit can report the recognized swipe just after the last
+    // contact lifts. Consume that echo once without throttling standalone swipes.
+    if let lift = lastSwipeLift {
+      lastSwipeLift = nil
+      if (0...0.12).contains(timestamp - lift) { return nil }
+    }
+    if fingers >= 3 { committed = true }
+    // AppKit uses positive deltaX for a leftward swipe.
+    if x != 0 { return x > 0 ? .nextDesktop : .previousDesktop }
+    return y > 0 ? .missionControl : .appWindows
+  }
+
+  mutating func magnify(_ delta: CGFloat, phase: NSEvent.Phase) -> TrackpadAction? {
+    if !phase.intersection([.ended, .cancelled]).isEmpty {
+      if nativeMagnification { self = Trackpad() }
+      return nil
+    }
+    // vx-bot/NOTE: Resting two fingers before a pinch must not block AppKit's
+    // magnify events. Only one stream drives zoom in a given gesture.
+    guard fingers < 3, !committed, nativeMagnification || !suppressScroll, delta.isFinite else {
+      return nil
+    }
+    nativeMagnification = true
+    suppressScroll = true
+    if phase.contains(.began) { zoom = 0 }
+    zoom += delta
+    guard abs(zoom) >= 0.14 else { return nil }
+    let action: TrackpadAction = zoom > 0 ? .zoomIn : .zoomOut
+    zoom = 0
+    return action
+  }
+
   // vx-bot/NOTE: Touch positions stay on the controller. Only the recognized
   // action crosses Link, once per swipe or once per pinch step.
-  mutating func update(_ points: [CGPoint]) -> TrackpadAction? {
+  mutating func update(
+    _ points: [CGPoint], timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
+  ) -> TrackpadAction? {
     guard (2...4).contains(points.count),
       points.allSatisfy({ (0...1).contains($0.x) && (0...1).contains($0.y) })
     else {
+      let lift = committed ? timestamp : lastSwipeLift
       self = Trackpad()
+      lastSwipeLift = lift
       return nil
     }
+    lastSwipeLift = nil
+    if nativeMagnification && points.count == 2 { return nil }
     let count = CGFloat(points.count)
     let center = CGPoint(
       x: points.reduce(0) { $0 + $1.x } / count, y: points.reduce(0) { $0 + $1.y } / count)

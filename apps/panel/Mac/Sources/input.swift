@@ -13,7 +13,7 @@ final class EventTap {
     remove()
     var mask: UInt64 = 1 << 14
     if includeInput {
-      mask |= CGEventMask(NSEvent.EventTypeMask([.gesture, .magnify]).rawValue)
+      mask |= CGEventMask(Trackpad.eventMask.rawValue)
       let types: [CGEventType] = [
         .mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
         .leftMouseDragged, .rightMouseDragged, .scrollWheel, .keyDown, .keyUp, .flagsChanged,

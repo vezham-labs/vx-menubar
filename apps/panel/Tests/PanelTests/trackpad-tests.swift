@@ -66,3 +66,50 @@ func directionalSwipeFiresOnceUntilLift(_ fingers: Int) {
     #expect(try JSONDecoder().decode(Message.self, from: data) == .gesture(action))
   }
 }
+
+@Test func nativeSwipesAreRecognizedWithoutContactSamples() {
+  for type in [NSEvent.EventType.gesture, .swipe, .magnify] {
+    #expect(Trackpad.handles(type.rawValue))
+  }
+  #expect(!Trackpad.handles(CGEventType.scrollWheel.rawValue))
+  #expect(!Trackpad.handles(CGEventType.tapDisabledByTimeout.rawValue))
+  var state = Trackpad()
+  #expect(state.swipe(x: 1, y: 0, timestamp: 1) == .nextDesktop)
+  #expect(state.swipe(x: -1, y: 0, timestamp: 1.1) == .previousDesktop)
+  #expect(state.swipe(x: 0, y: 1, timestamp: 2) == .missionControl)
+  #expect(state.swipe(x: 0, y: -1, timestamp: 3) == .appWindows)
+  #expect(state.swipe(x: 0, y: 0, timestamp: 4) == nil)
+  #expect(state.swipe(x: 1, y: 1, timestamp: 5) == nil)
+  #expect(!state.suppressScroll)
+}
+
+@Test func nativeAndContactSwipesProduceOneAction() {
+  var state = Trackpad()
+  #expect(state.update(contacts(3), timestamp: 1) == nil)
+  #expect(state.update(contacts(3, dx: -0.2), timestamp: 1.1) == .nextDesktop)
+  #expect(state.swipe(x: 1, y: 0, timestamp: 1.11) == nil)
+  #expect(state.update([], timestamp: 1.2) == nil)
+  #expect(state.swipe(x: 1, y: 0, timestamp: 1.21) == nil)
+  #expect(state.update(contacts(4), timestamp: 2) == nil)
+  #expect(state.swipe(x: 0, y: 1, timestamp: 2.1) == .missionControl)
+  #expect(state.update(contacts(4, dy: 0.2), timestamp: 2.2) == nil)
+  #expect(state.update([], timestamp: 2.3) == nil)
+  #expect(state.swipe(x: 0, y: -1, timestamp: 3) == .appWindows)
+}
+
+@Test func nativePinchCanStartAfterRestingFingersWithoutDoubleZoom() {
+  var state = Trackpad()
+  let spread = [CGPoint(x: 0.15, y: 0.5), CGPoint(x: 0.8, y: 0.5)]
+  #expect(state.update(contacts(2)) == nil)
+  #expect(state.magnify(0.05, phase: .began) == nil)
+  #expect(state.magnify(0.10, phase: .changed) == .zoomIn)
+  #expect(state.update(spread) == nil)
+  #expect(state.magnify(-0.20, phase: .changed) == .zoomOut)
+  #expect(state.magnify(0, phase: .ended) == nil)
+  #expect(!state.suppressScroll)
+  #expect(state.update(contacts(2)) == nil)
+  #expect(state.update(spread) == .zoomIn)
+  #expect(state.magnify(0.2, phase: .changed) == nil)
+  #expect(state.update([]) == nil)
+  #expect(!state.suppressScroll)
+}
