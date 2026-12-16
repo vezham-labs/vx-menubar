@@ -37,13 +37,19 @@ public struct ScrollPacket: Codable, Equatable, Sendable {
 
 public struct FrameBuffer {
   static let limit = 16 * 1024
-  private var data = Data()
-  public init() {}
+  private var partial = Data()
+  private let decoder = JSONDecoder()
 
-  static func encode(_ message: Message) throws -> Data {
+  private static let encoder: JSONEncoder = {
     // vx-bot/NOTE: Slash escaping can double the size of a base64 payload.
     let encoder = JSONEncoder()
     encoder.outputFormatting = .withoutEscapingSlashes
+    return encoder
+  }()
+
+  public init() {}
+
+  static func encode(_ message: Message) throws -> Data {
     var bytes = try encoder.encode(message)
     guard bytes.count <= limit else { throw Failure.invalid }
     bytes.append(10)
@@ -51,15 +57,20 @@ public struct FrameBuffer {
   }
 
   public mutating func receive(_ input: Data) throws -> [Message] {
-    data.append(input)
+    // vx-bot/NOTE: Decode complete frames in place. Only a frame crossing a read
+    // boundary needs a copy, even when a burst arrives behind a transfer.
+    var remaining = input
     var result: [Message] = []
-    while let end = data.firstIndex(of: 10) {
-      let frame = data[..<end]
-      guard frame.count <= Self.limit else { throw Failure.invalid }
-      result.append(try JSONDecoder().decode(Message.self, from: frame))
-      data.removeSubrange(...end)
+    while let end = remaining.firstIndex(of: 10) {
+      let bytes = remaining[..<end]
+      guard partial.count + bytes.count <= Self.limit else { throw Failure.invalid }
+      let frame = partial.isEmpty ? bytes : partial + bytes
+      result.append(try decoder.decode(Message.self, from: frame))
+      partial = Data()
+      remaining = remaining[(end + 1)...]
     }
-    if data.count > Self.limit { throw Failure.invalid }
+    guard partial.count + remaining.count <= Self.limit else { throw Failure.invalid }
+    if !remaining.isEmpty { partial.append(remaining) }
     return result
   }
 }
@@ -108,8 +119,10 @@ public final class Channel {
       security, secret as dispatch_data_t, identity as dispatch_data_t)
     let tcp = NWProtocolTCP.Options()
     tcp.noDelay = true
+    tcp.disableAckStretching = true
     tcp.connectionTimeout = 10
     let params = NWParameters(tls: tls, tcp: tcp)
+    params.serviceClass = .responsiveData
     params.allowLocalEndpointReuse = true
     params.prohibitedInterfaceTypes = [.cellular]
     return params
@@ -237,15 +250,19 @@ public final class Channel {
   }
 
   private func receive(_ client: NWConnection) {
-    client.receive(minimumIncompleteLength: 1, maximumLength: 4096) {
+    client.receive(minimumIncompleteLength: 1, maximumLength: FrameBuffer.limit + 1) {
       [weak self, weak client] data, _, done, error in
       MainActor.assumeIsolated {
         guard let self, let client, self.connection === client else { return }
+        // vx-bot/NOTE: Have the next read waiting while AppKit handles this batch.
+        // The serial main queue preserves delivery order with one pending read.
+        let closed = done || error != nil
+        if !closed { self.receive(client) }
         do {
           if let data {
             for message in try self.buffer.receive(data) {
-              self.last = .now
               guard self.connection === client else { return }
+              self.last = .now
               if message != .ping { self.onMessage(message) }
             }
           }
@@ -253,11 +270,7 @@ public final class Channel {
           self.fail("Invalid link message.")
           return
         }
-        if done || error != nil {
-          self.fail("Peer disconnected.")
-        } else if self.connection === client {
-          self.receive(client)
-        }
+        if closed, self.connection === client { self.fail("Peer disconnected.") }
       }
     }
   }
