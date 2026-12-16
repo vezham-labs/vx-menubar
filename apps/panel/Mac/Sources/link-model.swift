@@ -15,6 +15,16 @@ final class LinkModel: ObservableObject {
   @Published var code = ""
   @Published var edge = Edge.full
   @Published var allowInput = false
+  @Published private(set) var invitationInterval: ClosedRange<Date>?
+  @Published private(set) var invitationError: String?
+  @Published var receiver = false {
+    didSet {
+      guard oldValue != receiver else { return }
+      code = ""
+      invitationError = nil
+      if !receiver { allowInput = false }
+    }
+  }
   @Published var adding: Bool
   @Published var selected: UUID?
   @Published var notice = ""
@@ -27,6 +37,9 @@ final class LinkModel: ObservableObject {
   @Published private(set) var mediaKeys = false
   @Published private(set) var accessible = AXIsProcessTrusted()
 
+  var listen: (Channel, String, String) throws -> Void = { channel, code, name in
+    try channel.listen(code: code, service: LinkDiscovery.invitation(name))
+  }
   var levels: () -> [RemoteLevels] = { [] }
   var adjust: (String, Control, Double) -> Void = { _, _, _ in }
   var canMirror: () -> Bool = { false }
@@ -145,7 +158,7 @@ final class LinkModel: ObservableObject {
 
   func discover(_ visible: Bool) {
     browsing = visible
-    guard visible && started && suspensions.isEmpty && pairing == nil else {
+    guard visible && started && suspensions.isEmpty && pairing == nil && !receiver else {
       discovery.stop()
       nearby = []
       discoveryNotice = ""
@@ -204,19 +217,33 @@ final class LinkModel: ObservableObject {
       selected = id
       reload()
     }
+    exchange.onAuthenticated = { [weak self] in
+      self?.invitationInterval = nil
+      self?.code = ""
+    }
     exchange.onEnd = { [weak self] reason in
-      self?.cancelPairing()
-      if !reason.isEmpty { self?.notice = reason }
+      guard let self else { return }
+      if receiving && !reason.isEmpty {
+        finishPairing(invitationError: reason)
+      } else {
+        cancelPairing()
+        if !reason.isEmpty { notice = reason }
+      }
     }
     notice = ""
     discovery.stop()
     pairing = exchange
+    invitationError = nil
+    receiver = receiving
     configureInput()
     state = receiving ? .inviting : .connecting
     do {
       if receiving {
         code = Channel.makeCode()
-        try exchange.channel.listen(code: code, service: LinkDiscovery.invitation(name))
+        let start = Date.now
+        invitationInterval =
+          start...start.addingTimeInterval(TimeInterval(Channel.invitationSeconds))
+        try listen(exchange.channel, code, name)
       } else {
         let key = code
         code = ""
@@ -228,20 +255,35 @@ final class LinkModel: ObservableObject {
         }
       }
     } catch {
-      cancelPairing()
-      notice =
-        receiving ? "Cannot accept connections here." : "Check the host and 24-character key."
+      if receiving {
+        finishPairing(invitationError: "Cannot accept connections here.")
+      } else {
+        cancelPairing()
+        notice = "Check the host and 24-character key."
+      }
     }
   }
 
+  func dismissInvitation() {
+    if receiver { cancelPairing() }
+  }
+
   func cancelPairing() {
+    finishPairing(invitationError: nil)
+  }
+
+  private func finishPairing(invitationError: String?) {
     pairing?.cancel()
     pairing = nil
     host = ""
     code = ""
     service = ""
-    allowInput = false
-    adding = peers.isEmpty
+    invitationInterval = nil
+    // vx-bot/NOTE: Keep the chosen access visible for a manual retry. Never issue a new key in the background.
+    receiver = invitationError != nil
+    self.invitationError = invitationError
+    if !receiver { allowInput = false }
+    adding = receiver || peers.isEmpty
     if adding { discover(browsing) }
     configureInput()
     updateState()

@@ -98,11 +98,14 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   func windowDidResignKey(_ notification: Notification) {
+    // vx-bot/NOTE: Moving to the other Mac during pairing can take focus away from the menu.
+    if model.showLink && model.link.state == .inviting { return }
     if let anchor = item?.button?.window, anchor.frame.contains(NSEvent.mouseLocation) { return }
     window?.close()
   }
 
   func windowWillClose(_ notification: Notification) {
+    model.link.dismissInvitation()
     window?.delegate = nil
     window = nil
     item?.button?.highlight(false)
@@ -124,6 +127,7 @@ final class ControlWindow: NSPanel {
       contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered, defer: false)
     isReleasedWhenClosed = false
+    hidesOnDeactivate = false
     backgroundColor = .clear
     isOpaque = false
     hasShadow = false

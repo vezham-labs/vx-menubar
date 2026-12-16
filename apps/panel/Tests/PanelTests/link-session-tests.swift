@@ -143,3 +143,62 @@ private func waitForLink(_ predicate: () -> Bool) async throws {
   #expect(!RemoteLevels.valid(many + many))
   #expect(!RemoteLevels.valid([RemoteLevels(id: "a", name: "Speaker", volume: 2)]))
 }
+
+@Test(arguments: [false, true]) @MainActor
+func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
+  let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+  if saved {
+    let peer = TrustedPeer(
+      id: UUID(), name: "Saved Mac", receiving: true, edge: .full,
+      enabled: false, input: false)
+    try store.save(peer, secret: Channel.makeCode())
+  }
+  let link = LinkModel(storage: store)
+  var attempts = [Channel]()
+  link.listen = { channel, _, _ in attempts.append(channel) }
+  link.start()
+  defer { link.shutdown() }
+  link.adding = true
+  link.receiver = true
+  link.allowInput = true
+  link.invite()
+  let original = link.code
+  let interval = try #require(link.invitationInterval)
+  #expect(interval.upperBound.timeIntervalSince(interval.lowerBound) == 120)
+  #expect(link.state == .inviting && link.code.count == 24)
+  let channel = try #require(attempts.first)
+  channel.onClose("This pairing key expired.")
+  #expect(attempts.count == 1)
+  #expect(link.code.isEmpty && link.invitationInterval == nil)
+  #expect(link.adding && link.receiver && link.allowInput)
+  #expect(link.invitationError == "This pairing key expired.")
+  link.invite()
+  #expect(attempts.count == 2)
+  #expect(link.invitationError == nil && link.invitationInterval != nil)
+  #expect(link.code.count == 24 && link.code != original)
+  channel.onClose("Stale callback")
+  #expect(link.state == .inviting)
+  link.dismissInvitation()
+  #expect(!link.receiver && !link.allowInput && link.code.isEmpty)
+  #expect(link.invitationInterval == nil && link.invitationError == nil)
+  #expect(link.adding != saved)
+}
+
+@Test @MainActor func authenticatedInvitationHidesKeyAndLockClearsIt() throws {
+  let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+  let link = LinkModel(storage: store)
+  var listener: Channel?
+  link.listen = { channel, _, _ in listener = channel }
+  link.start()
+  defer { link.shutdown() }
+  link.allowInput = true
+  link.invite()
+  try #require(listener).onReady()
+  #expect(link.invitationInterval == nil && link.code.isEmpty)
+  #expect(link.state == .inviting)
+  link.session(.init("locked"), paused: true)
+  #expect(link.state == .idle && !link.receiver && !link.allowInput)
+  #expect(link.invitationError == nil)
+  link.invite()
+  #expect(link.code.isEmpty)
+}

@@ -26,6 +26,7 @@ public final class Pairing {
   public var onSave: (UUID, String, String) throws -> Void = { _, _, _ in throw Failure.invalid }
   public var onCommit: (UUID) -> Void = { _ in }
   public var onRollback: (UUID) -> Void = { _ in }
+  public var onAuthenticated: () -> Void = {}
   public var onEnd: (String) -> Void = { _ in }
   private let key = PairingKey()
   private let id = UUID()
@@ -41,6 +42,7 @@ public final class Pairing {
     self.receiving = receiving
     channel.onReady = { [weak self] in
       guard let self else { return }
+      self.onAuthenticated()
       self.timeout = Task { [weak self] in
         do { try await Task.sleep(for: .seconds(15)) } catch { return }
         self?.finish("Pairing timed out.")

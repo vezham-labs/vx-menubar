@@ -34,6 +34,7 @@ struct PanelView: View {
         Group {
           if model.showLink {
             Button {
+              model.link.dismissInvitation()
               model.showLink = false
             } label: {
               Label("Back to Panel", systemImage: "chevron.left")

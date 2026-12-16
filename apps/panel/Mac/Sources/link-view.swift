@@ -5,7 +5,6 @@ import SwiftUI
 
 struct LinkView: View {
   @ObservedObject var link: LinkModel
-  @State private var receiver = false
 
   private var selected: TrustedPeer? {
     link.peers.first { $0.id == link.selected } ?? link.peers.first
@@ -17,9 +16,8 @@ struct LinkView: View {
       ScrollView { modules }.frame(height: 530)
     }
     .frame(width: 292).frame(maxHeight: 530).fixedSize(horizontal: false, vertical: true)
-    .onChange(of: link.adding, initial: true) { _, adding in
-      link.discover(adding)
-      if !adding { receiver = false }
+    .onChange(of: link.adding && !link.receiver, initial: true) { _, browsing in
+      link.discover(browsing)
     }
     .onDisappear { link.discover(false) }
   }
@@ -52,24 +50,27 @@ struct LinkView: View {
       HStack {
         Label("Add Mac", systemImage: "link").moduleTitle()
         Spacer()
-        if !link.peers.isEmpty || link.state == .connecting || link.state == .inviting {
+        if !link.peers.isEmpty || link.state == .connecting || link.receiver {
           Button("Cancel", action: link.cancelPairing).buttonStyle(.borderless)
         }
       }
-      if link.state == .inviting {
-        invitation
-      } else if link.state == .connecting {
+      if let interval = link.invitationInterval {
+        invitation(interval)
+      } else if link.state == .connecting || link.state == .inviting {
         HStack {
           ProgressView().controlSize(.small)
           Text("Pairing with the other Mac…").supporting()
         }
       } else {
-        Picker("Role", selection: $receiver) {
+        Picker("Role", selection: $link.receiver) {
           Text("Control a Mac").tag(false)
           Text("Receive here").tag(true)
         }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
-          .onChange(of: receiver) { _, _ in link.code = "" }
-        if receiver {
+        if link.receiver {
+          if let error = link.invitationError {
+            Label(error, systemImage: "clock.badge.exclamationmark")
+              .font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+          }
           Text(
             "The paired Mac can adjust this Mac’s displays and sound. Only share the key with a Mac you trust."
           ).supporting()
@@ -78,8 +79,11 @@ struct LinkView: View {
           if link.allowInput {
             Text("The other Mac can also type and click on this Mac.").supporting()
           }
-          Button("Create pairing key", action: link.invite)
-            .buttonStyle(.glassProminent).controlSize(.large).frame(maxWidth: .infinity)
+          Button(
+            link.invitationError == nil ? "Create pairing key" : "Create new key",
+            action: link.invite
+          )
+          .buttonStyle(.glassProminent).controlSize(.large).frame(maxWidth: .infinity)
         } else {
           controller
         }
@@ -91,11 +95,15 @@ struct LinkView: View {
     .supporting().panelCard()
   }
 
-  private var invitation: some View {
+  private func invitation(_ interval: ClosedRange<Date>) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text(
-        "Choose this Mac on the controller or enter its host name. Enter the key within two minutes."
-      ).supporting()
+      HStack {
+        Label("Key expires in", systemImage: "timer")
+        Spacer()
+        Text(timerInterval: interval, countsDown: true, showsHours: false)
+          .monospacedDigit().multilineTextAlignment(.trailing).frame(width: 55)
+      }.font(.callout.weight(.medium)).accessibilityElement(children: .combine)
+      Text("On the other Mac, choose this Mac under Nearby and enter the key.").supporting()
       Text(link.localHost).font(.body.monospaced()).textSelection(.enabled)
         .lineLimit(1).truncationMode(.middle).help(link.localHost)
       let characters = Array(link.code)

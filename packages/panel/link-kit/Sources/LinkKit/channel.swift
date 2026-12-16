@@ -41,6 +41,7 @@ enum Failure: Error { case invalid }
 
 @MainActor
 public final class Channel {
+  public static let invitationSeconds = 120
   public static let port: NWEndpoint.Port = 49284
   public var onReady: () -> Void = {}
   public var onMessage: (Message) -> Void = { _ in }
@@ -121,7 +122,7 @@ public final class Channel {
         if case .ready = state { self.listeningPort = server.port }
       }
     }
-    arm(timeout: invitation ? 120 : nil)
+    arm(timeout: invitation ? Self.invitationSeconds : nil)
     server.start(queue: .main)
   }
 
@@ -147,10 +148,13 @@ public final class Channel {
         try? await Task.sleep(for: .seconds(1))
         guard !Task.isCancelled, let self else { return }
         if let limit = ready ? 4 : timeout, last.duration(to: .now) > .seconds(limit) {
-          fail(
-            ready
-              ? "Link interrupted. Control returned to this Mac."
-              : "Pairing expired. Check both Macs and try again.")
+          if ready {
+            fail("Link interrupted. Control returned to this Mac.")
+          } else if listener != nil {
+            fail("This pairing key expired.")
+          } else {
+            fail("Connection timed out. Check both Macs and try again.")
+          }
           return
         }
         if ready { send(.ping) }
