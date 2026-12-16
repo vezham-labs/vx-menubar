@@ -1,6 +1,6 @@
 # Vezham Panel
 
-Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. You can also link two Macs to share a keyboard and trackpad.
+Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. Link lets one Mac control other Macs’ displays, sound, keyboard and pointer on the local network.
 
 ## Local build
 
@@ -66,16 +66,28 @@ Filter the display list, hide system sound, or enable slider percentages, quarte
 
 Use **Panel Settings → Mirror Displays** or Command with Brightness Down when brightness media keys are enabled. This mirrors eligible physical displays from the main screen for the current session. **Stop Mirroring** attempts to restore the previous positions and modes if Panel started mirroring and the same displays remain connected. Hardware controls stay separate. Pointer and focused-window targeting apply to the mirror group. Software overlays affect the whole group, with the strongest requested dimming applied once.
 
-## Link two Macs
+## Link your Macs
 
-Link is experimental. It uses a direct connection between two Macs and sends input events and control levels. No screen capture, relay, Apple Account, SSH or cloud service is needed. Display controls on a single Mac work independently of Link.
+Link is optional. Run the same build on each Mac, keep them awake and unlocked, and allow Local Network access when prompted. Panel sends control values and input events directly between Macs. It doesn’t stream the screen or require an Apple Account, SSH, Rex or Full Disk Access.
 
-1. Run the same build on both Macs. Grant Accessibility on both, plus Local Network and Input Monitoring if macOS requests them. Keep both Macs awake and unlocked. Disconnect any Universal Control link on the same edge to avoid competing input handlers.
-2. On the receiving Mac, choose **Link → Receive here → Create pairing key**. Treat the key as private. Whoever connects with it can control the desktop. Invitations expire after two minutes.
-3. On the controller, choose **Link → Control a Mac**. Enter the receiver's local host name or IP and the one-time key. Choose the full right edge or one half and click **Connect**. Both Macs must have a local route to TCP port 49284.
-4. Adjust the receiver's main display from the Link pane, or push through the selected edge of the controller's main screen. Cross anywhere on the receiver's left edge or press Escape to return. The link icon in the menu bar indicates a session. Choose **End session** to close it.
+1. On the Mac you want to control, open **Panel → Link → Receive here**. For typing and clicking, turn on **Allow keyboard and pointer**. Leave it off to share just display and sound controls. Choose **Create pairing key**.
+2. On your controlling Mac, open **Link → Control a Mac**. Choose the receiver under **Nearby**, or type its local host name or address. Enter the private 24-character key within two minutes, choose a switching edge and click **Pair Mac**. Anyone who has the key during this window can request the selected access.
+3. Choose the Mac and its display or sound output in **Link**. Each display exposes its own supported brightness, contrast, volume and mute controls. The system sound output is a separate choice when adjustable. Each remote slider follows the receiving Mac’s local calibration, including its hardware and software brightness crossover.
+4. For keyboard and trackpad sharing, allow Accessibility on both Macs and Input Monitoring if requested. Enable **Share keyboard and pointer** on the controller. Disconnect Universal Control on the same edge if it interferes. Move the pointer through the selected outer edge to switch. Return through the opposite edge of the remote main display or press **Esc** on either Mac.
 
-Link forwards keyboard events, pointer movement, left and right clicks, dragging, scrolling and media keys. The receiver uses its own keyboard layout. The two halves are alternative activation areas for one peer. Concurrent peers, full multi-touch gestures, clipboard sharing, and automatic re-pairing are outside this build. Lock, sleep, protected input or a lost connection can end the session. Pair again to resume. Keys are session-only and are never saved to disk by Panel.
+### Multiple Macs and reconnecting
+
+Use **Add Mac** to pair another receiver. For a Mac mini and another MacBook, assign **Upper right** to the mini and **Lower right** to the MacBook. Adding a lower-right connection splits an existing full-right route automatically. Each half maps to the entire left edge of its receiver. **Full left** returns through the right edge. Link leaves shared edges between local monitors alone. Only one remote Mac receives input at a time.
+
+Link supports left and right clicks, dragging within a remote desktop, two-axis scrolling, keyboard modifiers and media keys. The receiving Mac uses its own keyboard layout. Link doesn’t transfer clipboard contents, files or multi-touch gestures.
+
+**Pause** disconnects one Mac and disables its automatic reconnection. **Resume** re-enables it. **Forget Mac** revokes the local pairing and removes its key. Forget the entry on the other Mac to clear its saved settings too. Lock and sleep suspend sessions. Panel releases held input on disconnection and pauses input during protected entry. Enabled peers reconnect when both Macs are available and Panel is running, including after relaunch. **Retry** starts a new connection attempt.
+
+### Network and pairing
+
+Invitations use TCP port 49284. Trusted connections use Bonjour (`_vx-panel._tcp`) and dynamically assigned ports so an IP change doesn’t require another pairing. If a Mac stays on **Waiting**, check Local Network access on both Macs and ensure the network allows Bonjour and direct peer connections. An IP address only substitutes for discovery during the initial invitation.
+
+The one-time key authenticates the initial TLS connection. The Macs use Curve25519 and HKDF to derive a separate secret for each relationship. Panel stores that secret in the local login Keychain. Names, edge assignments and access choices are stored in preferences. A saved link grants continuing access while enabled, so pair only Macs you trust.
 
 ## Development
 
@@ -83,7 +95,7 @@ Nx runs each Swift package from its project directory. Open [Package.swift](./Pa
 
 - [Mac/Sources](./Mac/Sources) holds the macOS entry point, SwiftUI views and app logic. [Mac/Resources](./Mac/Resources) holds bundled resources. Panel only targets macOS.
 - [DisplayKit](../../packages/panel/display-kit/Package.swift) owns display matching, DDC/CI, native brightness and Core Audio.
-- [LinkKit](../../packages/panel/link-kit/Package.swift) owns routing, message framing and Network.framework transport with TLS and a random pre-shared key.
+- [LinkKit](../../packages/panel/link-kit/Package.swift) owns edge mapping, discovery, pairing, trust storage and TLS connections.
 - Each package owns its tests. Keep local dependencies in [Package.swift](./Package.swift) and `implicitDependencies` in [project.json](./project.json) in sync so Nx can include dependent apps in affected runs.
 
 Panel follows the Apple workspace’s `generate` → `build-mac` sequence. SwiftPM compiles the app directly, so this workflow needs no XcodeGen project. [Scripts/panel.sh](./Scripts/panel.sh) generates the icon and Info.plist under `dist/panel/Mac` using [vx.app.yaml](./vx.app.yaml) for identity and [vx.deploy.yaml](./vx.deploy.yaml) for macOS settings. Keep the deployment target aligned with the minimum in the Swift manifests. SwiftPM builds under `dist/<project>/swift`.
