@@ -20,30 +20,44 @@ struct DockSwipe {
     self.init(overviewVisible: Self.dockOverviewVisible, toggleWindows: Self.windowAction)
   }
 
-  // vx-bot/NOTE: Previewing a desktop and switching Spaces remain interactive.
-  // App Exposé may be disabled for a Mac without its own trackpad. In that
-  // case let the Dock show the front app's windows once, on a completed swipe.
-  mutating func forward(_ event: CGEvent, phase: Int64) -> Bool {
-    let motion = event.getIntegerValueField(CGEventField(rawValue: 123)!)
-    guard motion == 2, let toggleWindows else { return true }
+  // vx-bot/NOTE: Let the Dock track progress in both directions. A Mac without
+  // the App Exposé gesture enabled can ignore a downward stream entirely.
+  mutating func forward(_ event: CGEvent, phase: Int64, post: (CGEvent) -> Void) {
+    guard event.getIntegerValueField(CGEventField(rawValue: 123)!) == 2 else {
+      post(event)
+      return
+    }
     let progress = event.getDoubleValueField(CGEventField(rawValue: 124)!)
     if phase == 1 { route = .waiting }
     if phase == 4 || phase == 8 {
       defer { route = .idle }
-      if phase == 4,
-        (route == .openWindows && progress <= -0.25)
-          || (route == .closeWindows && progress >= 0.25)
-      {
-        openedWindows = route == .openWindows
-        toggleWindows()
+      switch route {
+      case .openWindows:
+        if phase == 4, progress <= -0.25, let toggleWindows, !overviewVisible() {
+          // Cancel before invoking the release action so a late native end
+          // cannot reopen the overview. Never toggle an interactive overview.
+          setPhase(event, 8)
+          post(event)
+          openedWindows = true
+          toggleWindows()
+        } else {
+          post(event)
+        }
+      case .closeWindows:
+        if phase == 4, progress >= 0.25, overviewVisible() {
+          openedWindows = false
+          toggleWindows?()
+        }
+      case .native: post(event)
+      case .idle, .waiting: break
       }
-      return route == .native
+      return
     }
-    guard phase == 1 || phase == 2 else { return false }
+    guard phase == 1 || phase == 2 else { return }
     if route == .waiting {
-      guard progress != 0 else { return false }
-      // A down swipe exits Mission Control when the overview is already open.
-      let visible = overviewVisible()
+      guard progress != 0 else { return }
+      // Ordinary Mission Control swipes require no WindowServer query.
+      let visible = (progress < 0 || openedWindows) && overviewVisible()
       if !visible { openedWindows = false }
       if progress < 0 && !visible {
         route = .openWindows
@@ -52,12 +66,15 @@ struct DockSwipe {
       } else {
         route = .native
       }
-      if phase == 2 && route == .native {
-        event.setIntegerValueField(CGEventField(rawValue: 132)!, value: 1)
-        event.setIntegerValueField(CGEventField(rawValue: 134)!, value: 1)
-      }
+      if phase == 2 { setPhase(event, 1) }
     }
-    return route == .native
+    if route == .native || route == .openWindows { post(event) }
+  }
+
+  private func setPhase(_ event: CGEvent, _ phase: Int64) {
+    for field: UInt32 in [132, 134] {
+      event.setIntegerValueField(CGEventField(rawValue: field)!, value: phase)
+    }
   }
 
   private static func dockOverviewVisible() -> Bool {

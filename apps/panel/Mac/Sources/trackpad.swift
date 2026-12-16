@@ -192,12 +192,15 @@ final class NativeGestureReceiver {
   }
 
   private func send(_ event: CGEvent, at point: CGPoint) {
-    if event.type.rawValue == GestureStream.dock,
-      !dock.forward(event, phase: event.getIntegerValueField(GestureStream.phase))
-    {
+    event.location = point
+    if event.type.rawValue == GestureStream.dock {
+      dock.forward(event, phase: event.getIntegerValueField(GestureStream.phase)) {
+        [deliver] event in
+        event.timestamp = DispatchTime.now().uptimeNanoseconds
+        deliver(event)
+      }
       return
     }
-    event.location = point
     if GestureStream(event) == .magnify {
       pinch.receive(event)
       return
