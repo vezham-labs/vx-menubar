@@ -81,12 +81,14 @@ Use **Panel Settings → Mirror Displays** or Command with Brightness Down when 
 
 ## Link your Macs
 
-Link is optional. Run the same build on each Mac, keep them awake and unlocked, and allow Local Network access when prompted. Panel sends control values and input events directly between Macs. It doesn’t stream the screen or require an Apple Account, SSH, Rex or Full Disk Access.
+Link is optional. Run the same build on each Mac, keep them awake and unlocked, and allow Local Network access when prompted. Panel sends input, control values and approved transfers directly between Macs. See [Mac-to-Mac scope and release checks](LINK.md). It doesn’t stream the screen or require an Apple Account, SSH, Rex or Full Disk Access.
 
-1. On the Mac you want to control, open **Panel → Link → Receive here**. For typing and clicking, turn on **Allow keyboard and pointer**. Leave it off to share just display and sound controls. Choose **Create pairing key**.
+1. On the Mac you want to control, open **Panel → Link → Receive here**. For typing and clicking, turn on **Allow keyboard and pointer**. Leave it off to pair without granting keyboard and pointer access. Each transfer requires approval. Choose **Create pairing key**.
 2. On your controlling Mac, open **Link → Control a Mac**. Choose the receiver under **Nearby**, or type its local host name or address. Enter the private 24-character key within two minutes, choose a switching edge and click **Pair Mac**. Anyone who has the key during this window can request the selected access. The countdown shows how long the key is valid. If it expires, choose **Create new key** on the receiver. Closing the receiving menu or choosing **Back to Panel** cancels an open invitation.
 3. Choose the Mac in **Link**. Its **Sound** card controls the active audio output when adjustable. The display card shows brightness, contrast and any separate monitor volume and mute controls. Volume and mute keys follow the receiving Mac’s active audio output. If the output has fixed volume, Link looks for a single matching monitor with hardware controls. Each remote slider follows the receiving Mac’s local calibration, including its hardware and software brightness crossover.
-4. For keyboard and trackpad sharing, allow Accessibility on both Macs and Input Monitoring if requested. Enable **Share keyboard and pointer** on the controller. Disconnect Universal Control on the same edge if it interferes. Move the pointer through the selected outer edge to switch. Return through the opposite edge of the remote main display. **Esc** works in the app you’re controlling.
+4. For keyboard and trackpad sharing, allow Accessibility on both Macs and Input Monitoring if requested. Enable **Control the other Mac** on the controller and **Allow control of this Mac** on the receiver. Disconnect Universal Control on the same edge if it interferes. Move the pointer through the selected outer edge to switch. Return through the opposite edge of the remote main display. **Esc** works in the app you’re controlling.
+
+To switch in both directions, enable the same two controls with the roles reversed. Each Mac chooses its own outgoing edge. For example, choose **Full right** on the laptop and **Full left** on the desktop. The initial pairing determines which Mac can adjust the other’s displays and sound. Enabling reverse input leaves that permission unchanged.
 
 Panel keeps the pointer on the controlling Mac stationary without switching apps. If Panel can’t hold the pointer in place, control returns to the local Mac. A lost connection, a lock or secure input also ends the handoff.
 
@@ -94,15 +96,25 @@ Link starts in a signed-in user session. **Open Panel at login** can reconnect y
 
 ### Multiple Macs and reconnecting
 
-Use **Add Mac** to pair another receiver. For a Mac mini and another MacBook, assign **Upper right** to the mini and **Lower right** to the MacBook. Adding a lower-right connection splits an existing full-right route automatically. Each half maps to the entire left edge of its receiver. **Full left** returns through the right edge. Link leaves shared edges between local monitors alone. Only one remote Mac receives input at a time.
+Use **Add Mac** to pair another receiver. For a Mac mini and another MacBook, assign **Upper right** to the mini and **Lower right** to the MacBook. Adding a lower-right connection splits an existing full-right route automatically. Each half maps to the entire left edge of its receiver. **Full left** returns through the right edge. For stacked displays, choose **Top** or **Bottom**. The return edge is opposite the one you crossed. Link leaves shared edges between local monitors alone. Only one remote Mac receives input at a time.
 
 Link supports left and right clicks, dragging within a remote desktop, keyboard modifiers and media keys. Two-finger scrolling carries both axes, gesture phases and momentum so apps can handle horizontal page navigation. The receiving app decides when a swipe changes pages.
 
 When macOS delivers trackpad gestures to Panel, Link translates them into shortcuts on the receiving Mac. Swipe left or right with three or four fingers to change desktops (Control–Right or Control–Left). Swipe up for Mission Control (Control–Up) or down for app windows (Control–Down). Spread or pinch two fingers to zoom in steps (Command–Equal or Command–Minus). The focused app and keyboard layout determine whether zoom is supported. macOS can reserve system gestures locally. In that case, use the shortcuts directly while controlling the other Mac.
 
-Touch positions stay on the controlling Mac. Link doesn’t transfer clipboard contents or files.
+Touch positions stay on the controlling Mac.
+
+**Pause All** disconnects every Link peer on this Mac. While controlling another Mac, **Control–Option–Command–Delete** also pauses all Link sessions on the controller. Choose **Resume All** to restore the previously enabled connections. This choice survives relaunch.
 
 **Pause** disconnects one Mac and disables its automatic reconnection. **Resume** re-enables it. **Forget Mac** revokes the local pairing and removes its key. Forget the entry on the other Mac to clear its saved settings too. Lock and sleep suspend sessions. Panel releases held input on disconnection and pauses input during protected entry. Enabled peers reconnect when both Macs are available and Panel is running, including after relaunch. **Retry** starts a new connection attempt.
+
+### Send a file, image or text
+
+1. Open **Link**, choose the receiving Mac and select **Clipboard** or **File…**. You can also drag one item onto the share card. With pointer sharing active, drag it to the assigned edge and release over **Drop to review**.
+2. Check the destination, name and size, then choose **Send**. Panel sends an offer including a digest of the content. The other Mac must accept before Panel sends the contents.
+3. On the receiving Mac, open Panel when the tray icon appears. Choose **Accept** or **Decline**. After verification, drag a file to Finder or choose **Save…**. Drag text or an image into a compatible app or choose **Copy** and paste it yourself.
+
+Transfers work in either direction. Each pair can transfer one item at a time. Limits are 32 MiB for a regular file, 12 MiB and 16 megapixels for a still image, and 1 MiB for UTF-8 text. Use **File…** to preserve an image’s original file. Panel reads the clipboard only on request and rejects known private and transient clipboard types. It never opens received files automatically. Unused items expire after two minutes of inactivity. Disconnecting a Mac or locking the session clears pending transfers.
 
 ### Network and pairing
 

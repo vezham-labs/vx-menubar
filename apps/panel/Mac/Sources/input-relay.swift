@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import LinkKit
 import OSLog
@@ -10,6 +11,7 @@ final class InputRelay {
   var send: (UUID, Message) -> Void = { _, _ in }
   var changed: () -> Void = {}
   var interrupted: () -> Void = {}
+  var pauseAll: () -> Void = {}
   var media: (Int, Bool, Bool) -> Bool = { _, _, _ in false }
   var canMirror: () -> Bool = { false }
   var mirror: () -> Void = {}
@@ -196,6 +198,12 @@ final class InputRelay {
     }
   }
 
+  static func isPauseShortcut(_ key: UInt16, flags: CGEventFlags) -> Bool {
+    let relevant: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate]
+    return key == kVK_Delete
+      && flags.intersection(relevant) == [.maskCommand, .maskControl, .maskAlternate]
+  }
+
   private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
     if receiving != nil { return false }
     if IsSecureEventInputEnabled() {
@@ -290,6 +298,11 @@ final class InputRelay {
       }
     case .keyDown, .keyUp, .flagsChanged:
       let key = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
+      if type == .keyDown && Self.isPauseShortcut(key, flags: event.flags) {
+        releaseController()
+        Task { @MainActor [weak self] in self?.pauseAll() }
+        return true
+      }
       var down = type == .keyDown
       if type == .flagsChanged {
         guard let pressed = RemotePointer.modifierDown(key, flags: event.flags) else {

@@ -10,6 +10,7 @@ import func Carbon.IsSecureEventInputEnabled
 final class LinkModel: ObservableObject {
   enum State { case idle, inviting, connecting, receiving, linked, controlling }
   @Published private(set) var state = State.idle
+  @Published private(set) var pausedAll = false
   @Published var host = ""
   @Published var service = ""
   @Published var code = ""
@@ -68,6 +69,7 @@ final class LinkModel: ObservableObject {
 
   init(defaults: UserDefaults = .standard, storage: TrustStore? = nil, pool: Connections? = nil) {
     self.defaults = defaults
+    pausedAll = defaults.bool(forKey: "panel.link.pausedAll")
     let store = storage ?? TrustStore(defaults: defaults)
     self.store = store
     connections = pool ?? Connections(store: store)
@@ -90,6 +92,7 @@ final class LinkModel: ObservableObject {
       if !service.isEmpty && !names.contains(service) { service = "" }
     }
     relay.send = { [weak self] in self?.connections.send($1, to: $0) }
+    relay.pauseAll = { [weak self] in self?.setPausedAll(true) }
     relay.edgeDrop.share = { [weak self] in self?.shares[$0] }
     relay.edgeDrop.review = { [weak self] id in
       guard let self, self.shares[id] != nil, self.pairing == nil else { return }
@@ -123,7 +126,8 @@ final class LinkModel: ObservableObject {
     observe(
       DistributedNotificationCenter.default(), .init("com.apple.screenIsLocked"),
       .init("com.apple.screenIsUnlocked"))
-    connections.resume()
+    if pausedAll { suspensions.insert(Self.userPause) }
+    if suspensions.isEmpty { connections.resume() }
     updateState()
   }
 
@@ -138,6 +142,14 @@ final class LinkModel: ObservableObject {
           }
         })
     }
+  }
+
+  private static let userPause = Notification.Name("app.vezham.panel.link.paused")
+  func setPausedAll(_ paused: Bool) {
+    guard pausedAll != paused else { return }
+    pausedAll = paused
+    defaults.set(paused, forKey: "panel.link.pausedAll")
+    session(Self.userPause, paused: paused)
   }
 
   func session(_ reason: Notification.Name, paused: Bool) {
@@ -360,9 +372,9 @@ final class LinkModel: ObservableObject {
 
   func forget(_ peer: TrustedPeer) {
     notice = ""
+    storeReverse(reverseInput.subtracting([peer.id]))
     do {
       try store.forget(peer.id)
-      storeReverse(reverseInput.subtracting([peer.id]))
     } catch { notice = error.localizedDescription }
     reload()
   }

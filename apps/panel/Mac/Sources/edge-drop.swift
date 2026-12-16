@@ -8,22 +8,23 @@ final class EdgeDrop {
   var share: (UUID) -> LinkShare? = { _ in nil }
   var review: (UUID) -> Void = { _ in }
   private var window: NSPanel?
-  private var peer: UUID?
+  private(set) var destination: TrustedPeer?
   private var pending: Task<Void, Never>?
   private var dismissal: Task<Void, Never>?
   private var dragging = false
 
   func check(_ routes: [TrustedPeer]) {
-    if let peer, !routes.contains(where: { $0.id == peer }) { close() }
+    if let destination, !routes.contains(destination) { close() }
   }
 
   func move(to route: TrustedPeer?) {
+    if let route, let destination, route != destination { close() }
     if let window {
       if window.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation) { return }
       close()
     }
     guard let route, pending == nil else { return }
-    peer = route.id
+    destination = route
     dragging = true
     // vx-bot/NOTE: Keep pasteboard and window work out of the event tap.
     pending = Task { @MainActor [weak self] in
@@ -56,7 +57,7 @@ final class EdgeDrop {
     window?.orderOut(nil)
     window = nil
     dragging = false
-    peer = nil
+    destination = nil
   }
 
   static func frame(in area: CGRect, at point: CGPoint, edge: LinkKit.Edge) -> CGRect {
@@ -94,7 +95,7 @@ final class EdgeDrop {
     .padding(.horizontal, 12).frame(width: frame.width, height: frame.height)
     .glassEffect(.regular, in: .rect(cornerRadius: 18)).contentShape(Rectangle())
     .onDrop(of: [UTType.fileURL, .plainText, .image], isTargeted: nil) { [weak self] providers in
-      guard let self, peer == route.id, share.drop(providers) else { return false }
+      guard let self, destination == route, share.drop(providers) else { return false }
       Task { @MainActor [weak self] in
         self?.close()
         self?.review(route.id)

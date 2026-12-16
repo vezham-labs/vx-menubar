@@ -24,7 +24,13 @@ struct LinkView: View {
 
   private var modules: some View {
     VStack(spacing: PanelView.spacing) {
-      if !link.adding, let selected {
+      if link.pausedAll {
+        VStack(alignment: .leading, spacing: 8) {
+          Label("All Macs paused", systemImage: "pause.circle").moduleTitle()
+          Text("Resume to reconnect the Macs that were enabled.").supporting()
+          Button("Resume All") { link.setPausedAll(false) }.buttonStyle(.glassProminent)
+        }.panelCard()
+      } else if !link.adding, let selected {
         SavedMac(link: link, peer: selected).id(selected.id)
       } else {
         pair
@@ -177,6 +183,8 @@ private struct SavedMac: View {
       HStack {
         Text("Saved Macs").moduleTitle()
         Spacer()
+        Button("Pause All") { link.setPausedAll(true) }
+          .buttonStyle(.borderless).controlSize(.small)
         Button("Add Mac", systemImage: "plus") { link.adding = true }
           .buttonStyle(.glass).controlSize(.small)
       }
@@ -211,6 +219,9 @@ private struct SavedMac: View {
       }
     }.panelCard()
 
+    if !confirming && !peer.enabled {
+      EdgePicker(edge: Binding(get: { peer.edge }, set: { link.setEdge(peer, $0) })).panelCard()
+    }
     if !confirming && peer.enabled {
       if let share = link.shares[peer.id], link.attention.contains(peer.id) {
         ShareCard(share: share)
@@ -221,9 +232,7 @@ private struct SavedMac: View {
       }
       VStack(alignment: .leading, spacing: 8) {
         Toggle("Control the other Mac", isOn: direction(sending: true))
-        if peer.sendsInput(link.reverseInput) || peer.receiving {
-          EdgePicker(edge: Binding(get: { peer.edge }, set: { link.setEdge(peer, $0) }))
-        }
+        EdgePicker(edge: Binding(get: { peer.edge }, set: { link.setEdge(peer, $0) }))
         Toggle("Allow control of this Mac", isOn: direction(sending: false))
         Text(inputHint).supporting()
       }.toggleStyle(.switch).controlSize(.small).panelCard()
@@ -332,6 +341,7 @@ extension LinkModel {
   }
 
   var shortStatus: String {
+    if pausedAll { return "Paused" }
     switch state {
     case .inviting: return "Pairing"
     case .connecting: return "Connecting…"

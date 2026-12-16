@@ -62,8 +62,9 @@ final class LinkShare: ObservableObject {
     message = "Transfer expired."
   }
 
-  func prepare(_ load: @escaping @MainActor () async throws -> SharedItem) {
-    guard connected, ready, allowed() else { return }
+  @discardableResult
+  func prepare(_ load: @escaping @MainActor () async throws -> SharedItem) -> Bool {
+    guard connected, ready, allowed() else { return false }
     let operation = UUID()
     activeOperation = operation
     message = ""
@@ -76,6 +77,7 @@ final class LinkShare: ObservableObject {
         }
       }
       do {
+        guard activeOperation == operation, connected, allowed() else { return }
         let item = try await load()
         guard activeOperation == operation, connected, allowed() else { return }
         prepared = item
@@ -87,6 +89,7 @@ final class LinkShare: ObservableObject {
         message = error.localizedDescription
       }
     }
+    return true
   }
 
   func chooseFile() {

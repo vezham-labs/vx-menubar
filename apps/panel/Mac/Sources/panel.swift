@@ -61,7 +61,9 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
 
   private func updateVisibility() {
     guard let item else { return }
-    let visible = window != nil || model.menuIconVisible || !model.link.attention.isEmpty
+    let visible =
+      window != nil || model.menuIconVisible || !model.link.attention.isEmpty
+      || model.link.pausedAll
     if item.isVisible != visible { item.isVisible = visible }
   }
 

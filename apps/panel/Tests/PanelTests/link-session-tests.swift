@@ -11,7 +11,11 @@ private final class LocalKeys: PeerSecrets {
   private var keys = [UUID: Data]()
   func insert(_ data: Data, for id: UUID) { keys[id] = data }
   func read(_ id: UUID) throws -> Data { try #require(keys[id]) }
-  func remove(_ id: UUID) { keys[id] = nil }
+  var rejectRemoval = false
+  func remove(_ id: UUID) throws {
+    if rejectRemoval { throw CancellationError() }
+    keys[id] = nil
+  }
 }
 
 @MainActor
@@ -327,4 +331,65 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   sender.receive(.accept(offer.id))
   #expect(messages == [.offer(offer), .cancel(offer.id)])
   #expect(sender.ready && sender.receivedItem == nil)
+}
+
+@Test @MainActor func failedForgetStillRevokesBothInputDirections() throws {
+  let suite = "link.revoke." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let keys = LocalKeys()
+  let store = TrustStore(secrets: keys, metadata: nil) { _ in }
+  let peer = TrustedPeer(
+    id: UUID(), name: "Peer", receiving: false, edge: .full, enabled: true, input: true)
+  try store.save(peer, secret: Channel.makeCode())
+  let model = LinkModel(defaults: defaults, storage: store)
+  model.setReverseInput(peer, true)
+  keys.rejectRemoval = true
+  model.forget(peer)
+  #expect(model.reverseInput.isEmpty)
+  #expect(!model.notice.isEmpty)
+  let retained = try #require(model.peers.first)
+  #expect(!retained.enabled && !retained.input)
+  model.setEnabled(retained, true)
+  let resumed = try #require(model.peers.first)
+  #expect(!resumed.acceptsInput(model.reverseInput) && !resumed.sendsInput(model.reverseInput))
+}
+
+@Test @MainActor func pausingAllPreservesIndividualChoicesThroughRestart() throws {
+  let suite = "link.pause." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+  let enabled = UUID()
+  for id in [enabled, UUID()] {
+    let peer = TrustedPeer(
+      id: id, name: "Peer", receiving: false, edge: .full, enabled: id == enabled, input: false)
+    try store.save(peer, secret: Channel.makeCode())
+  }
+  var attempts = [UUID]()
+  let pool = Connections(store: store) { peer, _, _ in attempts.append(peer.id) }
+  let first = LinkModel(defaults: defaults, storage: store, pool: pool)
+  first.start()
+  first.setPausedAll(true)
+  first.shutdown()
+  let second = LinkModel(defaults: defaults, storage: store, pool: pool)
+  second.start()
+  defer { second.shutdown() }
+  #expect(second.pausedAll)
+  #expect(attempts == [enabled])
+  let lock = Notification.Name("Test Lock")
+  second.session(lock, paused: true)
+  second.setPausedAll(false)
+  #expect(attempts == [enabled])
+  second.session(lock, paused: false)
+  #expect(attempts == [enabled, enabled])
+}
+
+@Test @MainActor func disconnectedOrLockedShareRefusesDrop() {
+  let share = LinkShare(
+    peer: "Other", allowed: { false }, send: { _ in Issue.record("No upload expected") },
+    attention: { _ in })
+  #expect(!share.prepare { SharedItem(kind: .file, name: "a", data: Data()) })
+  share.disconnect()
+  #expect(!share.prepare { SharedItem(kind: .file, name: "b", data: Data()) })
 }

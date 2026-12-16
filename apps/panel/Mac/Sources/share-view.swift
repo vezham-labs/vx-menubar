@@ -104,7 +104,6 @@ struct ShareCard: View {
 extension LinkShare {
   func drop(_ providers: [NSItemProvider]) -> Bool {
     guard ready, providers.count == 1, let provider = providers.first else { return false }
-    prepare { try await SharedItem.load(provider) }
-    return true
+    return prepare { try await SharedItem.load(provider) }
   }
 }

@@ -308,3 +308,27 @@ func verticalReturnIgnoresDraggingAndLateralMotion(_ edge: Edge) {
     }
   }
 }
+
+@Test @MainActor func dragChangesDestinationAcrossTheHalfwayPoint() {
+  let drop = EdgeDrop()
+  let first = TrustedPeer(
+    id: UUID(), name: "First", receiving: false, edge: .upper, enabled: true, input: true)
+  var second = TrustedPeer(
+    id: UUID(), name: "Second", receiving: false, edge: .lower, enabled: true, input: true)
+  drop.move(to: first)
+  #expect(drop.destination == first)
+  drop.move(to: second)
+  #expect(drop.destination == second)
+  second.edge = .left
+  drop.check([first, second])
+  #expect(drop.destination == nil)
+}
+
+@Test @MainActor func pauseShortcutLeavesEscapeAndOtherChordsAlone() {
+  let keys: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate]
+  #expect(InputRelay.isPauseShortcut(51, flags: keys))
+  #expect(!InputRelay.isPauseShortcut(53, flags: keys))
+  #expect(!InputRelay.isPauseShortcut(53, flags: []))
+  #expect(!InputRelay.isPauseShortcut(51, flags: [.maskCommand]))
+  #expect(!InputRelay.isPauseShortcut(51, flags: keys.union(.maskShift)))
+}
