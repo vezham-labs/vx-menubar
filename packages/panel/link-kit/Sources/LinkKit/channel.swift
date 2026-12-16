@@ -66,6 +66,7 @@ public final class Channel {
   private var connection: NWConnection?
   private var buffer = FrameBuffer()
   private var watchdog: Task<Void, Never>?
+  private var handshake: Task<Void, Never>?
   private var last = ContinuousClock.now
   private var outstanding = 0
   public init() {}
@@ -101,7 +102,10 @@ public final class Channel {
     return params
   }
 
-  public func listen(code: String, port: NWEndpoint.Port = Channel.port, loopback: Bool = false)
+  public func listen(
+    code: String, port: NWEndpoint.Port = Channel.port, loopback: Bool = false,
+    service: String? = nil, invitation: Bool = true
+  )
     throws
   {
     stop()
@@ -109,6 +113,10 @@ public final class Channel {
     params.acceptLocalOnly = true
     if loopback { params.requiredInterfaceType = .loopback }
     let server = try NWListener(using: params, on: port)
+    if let service {
+      server.service = NWListener.Service(
+        name: service, type: LinkDiscovery.serviceType, domain: "local.")
+    }
     listener = server
     server.newConnectionHandler = { [weak self, weak server] client in
       MainActor.assumeIsolated {
@@ -128,7 +136,7 @@ public final class Channel {
         if case .ready = state { self.listeningPort = server.port }
       }
     }
-    arm(timeout: 120)
+    arm(timeout: invitation ? 120 : nil)
     server.start(queue: .main)
   }
 
@@ -139,13 +147,21 @@ public final class Channel {
     arm(timeout: 15)
   }
 
-  private func arm(timeout: Int) {
+  public func connect(service: String, code: String) throws {
+    stop()
+    let endpoint = NWEndpoint.service(
+      name: service, type: LinkDiscovery.serviceType, domain: "local.", interface: nil)
+    start(NWConnection(to: endpoint, using: try parameters(code)))
+    arm(timeout: 15)
+  }
+
+  private func arm(timeout: Int?) {
     last = .now
     watchdog = Task { [weak self] in
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(1))
         guard !Task.isCancelled, let self else { return }
-        if last.duration(to: .now) > .seconds(ready ? 4 : timeout) {
+        if let limit = ready ? 4 : timeout, last.duration(to: .now) > .seconds(limit) {
           fail(
             ready
               ? "Link interrupted. Control returned to this Mac."
@@ -159,6 +175,15 @@ public final class Channel {
 
   private func start(_ client: NWConnection) {
     connection = client
+    if listener != nil {
+      // vx-bot/NOTE: An unverified client must not monopolize a long-lived listener.
+      handshake = Task { [weak self, weak client] in
+        do { try await Task.sleep(for: .seconds(8)) } catch { return }
+        guard let self, let client, connection === client, !ready else { return }
+        connection = nil
+        client.cancel()
+      }
+    }
     client.stateUpdateHandler = { [weak self, weak client] state in
       MainActor.assumeIsolated {
         guard let self, let client, self.connection === client else { return }
@@ -173,13 +198,20 @@ public final class Channel {
             self.fail("Pairing authentication failed.")
             return
           }
+          self.handshake?.cancel()
           self.listener?.cancel()
           self.listener = nil
           self.ready = true
           self.last = .now
           self.receive(client)
           self.onReady()
-        case .failed, .cancelled:
+        case .waiting, .failed, .cancelled:
+          if self.listener != nil, !self.ready {
+            self.handshake?.cancel()
+            self.connection = nil
+            client.cancel()
+            return
+          }
           self.fail("Link closed. Check the host and pairing key.")
         default: break
         }
@@ -195,8 +227,8 @@ public final class Channel {
         guard let self, let client, self.connection === client else { return }
         do {
           if let data {
-            self.last = .now
             for message in try self.buffer.receive(data) {
+              self.last = .now
               guard self.connection === client else { return }
               if message != .ping { self.onMessage(message) }
             }
@@ -240,6 +272,8 @@ public final class Channel {
   public func stop() {
     ready = false
     outstanding = 0
+    handshake?.cancel()
+    handshake = nil
     watchdog?.cancel()
     watchdog = nil
     listener?.cancel()

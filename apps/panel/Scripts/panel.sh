@@ -25,7 +25,8 @@ console.log(JSON.stringify({
   CFBundleShortVersionString: String(core.version), CFBundleVersion: '1',
   CFBundleIconFile: 'Panel', CFBundlePackageType: 'APPL', LSUIElement: true,
   LSMinimumSystemVersion: macos.deploymentTarget, NSHighResolutionCapable: true,
-  NSLocalNetworkUsageDescription: 'Connect to another Mac on your local network when you start a Link session.'
+  NSBonjourServices: ['_vx-panel._tcp'],
+  NSLocalNetworkUsageDescription: 'Find Macs for Link and reconnect to your trusted Macs on the local network.'
 }))
 JS
     plutil -convert xml1 -o "$generated/Info.plist" "$generated/Info.json"
