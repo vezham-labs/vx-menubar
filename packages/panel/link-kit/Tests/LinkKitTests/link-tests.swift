@@ -2,13 +2,17 @@ import Foundation
 import LinkKit
 import Testing
 
-@Test func fragmentedAndBatchedFrames() throws {
-  let adjustment = Message.adjust("Display", 1, 0.5)
-  var data = try JSONEncoder().encode(adjustment)
+@Test(arguments: [
+  Message.adjust("Display", 1, 0.5), .inputAllowed(true), .enter(0.35, .upper),
+  .move(-9, 40), .button(false, true, 1), .key(12, true, 0, false), .media(2),
+  .scroll(ScrollPacket(x: 1, y: -2, phase: 2)), .leave(0.5),
+])
+func fragmentedAndBatchedFrames(_ message: Message) throws {
+  var data = try JSONEncoder().encode(message)
   data.append(10)
   var buffer = FrameBuffer()
   #expect(try buffer.receive(data.prefix(3)).isEmpty)
-  #expect(try buffer.receive(data.dropFirst(3) + data) == [adjustment, adjustment])
+  #expect(try buffer.receive(data.dropFirst(3) + data) == [message, message])
   #expect(throws: (any Error).self) {
     _ = try buffer.receive(Data(repeating: 1, count: 16 * 1024 + 1))
   }
@@ -21,29 +25,48 @@ import Testing
     receiver.stop()
     sender.stop()
   }
-  var result: Message?
+  var received = [Message]()
   var error = ""
   sender.onClose = { error = $0 }
   receiver.onClose = { error = $0 }
-  receiver.onMessage = { result = $0 }
+  receiver.onMessage = { received.append($0) }
   let secret = Channel.makeCode()
   try receiver.listen(code: secret, port: .any, loopback: true)
   for _ in 0..<60 where receiver.listeningPort == nil {
     try await Task.sleep(for: .milliseconds(50))
   }
   let port = try #require(receiver.listeningPort)
-  let adjustment = Message.adjust("Display", 1, 0.5)
-  sender.onReady = { [weak sender] in sender?.send(adjustment) }
+  // vx-bot/NOTE: 0xFF encodes as base64 slashes, the worst case for JSON escaping.
+  // A full-size gesture must cross multiple receive buffers without losing adjacent frames.
+  let gesture = try #require(NativeGesture(Data(repeating: 0xFF, count: NativeGesture.maximumSize)))
+  let frames: [Message] = [
+    .adjust("Display", 1, 0.5), .enter(0.4, .full), .gesture(gesture), .leave(0.25),
+  ]
+  sender.onReady = { [weak sender] in
+    for frame in frames { sender?.send(frame) }
+  }
   try sender.connect(host: "127.0.0.1", code: matchingKey ? secret : Channel.makeCode(), port: port)
-  for _ in 0..<100 where result == nil && error.isEmpty {
+  for _ in 0..<100 where received.count < frames.count && error.isEmpty {
     try await Task.sleep(for: .milliseconds(50))
   }
   if !matchingKey {
     #expect(!error.isEmpty)
     #expect(!receiver.ready)
-    #expect(result == nil)
+    #expect(received.isEmpty)
     return
   }
   #expect(error.isEmpty)
-  #expect(result == adjustment)
+  #expect(received == frames)
+}
+
+@Test func pairingMetadataNeverGrantsInput() throws {
+  var peer = TrustedPeer(id: UUID(), name: "Mini", receiving: true, enabled: true)
+  peer.input = true
+  peer.edge = .upper
+  let data = try JSONEncoder().encode(peer)
+  let metadata = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  #expect(Set(metadata.keys) == ["id", "name", "receiving", "enabled"])
+  let restored = try JSONDecoder().decode(TrustedPeer.self, from: data)
+  #expect(restored.id == peer.id && restored.enabled && restored.receiving)
+  #expect(!restored.input && restored.edge == .full)
 }

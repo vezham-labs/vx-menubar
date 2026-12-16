@@ -1,0 +1,146 @@
+import AppKit
+import LinkKit
+
+// vx-bot/NOTE: These are Quartz stream numbers, not NSEvent.Type. Quartz
+// flattens the embedded HID record together with phase, velocity and progress.
+// The gesture selectors are undocumented. Drop unknown combinations.
+private enum GestureStream: Hashable {
+  case rotate, magnify, navigate, smartZoom, desktop, fluid
+
+  static let gesture: UInt32 = 29
+  static let dock: UInt32 = 30
+  static let fluidTouch: UInt32 = 31
+  static let subtype = CGEventField(rawValue: 110)!
+  static let phase = CGEventField(rawValue: 132)!
+  static let motion = CGEventField(rawValue: 123)!
+  static let zoom = CGEventField(rawValue: 113)!
+  static let rotation = CGEventField(rawValue: 114)!
+  static let direction = CGEventField(rawValue: 115)!
+  static let progress = CGEventField(rawValue: 124)!
+
+  init?(_ event: CGEvent) {
+    let kind = event.getIntegerValueField(Self.subtype)
+    switch (event.type.rawValue, kind) {
+    case (Self.gesture, 5):
+      guard abs(event.getDoubleValueField(Self.rotation)) <= 360 else { return nil }
+      self = .rotate
+    case (Self.gesture, 8):
+      guard abs(event.getDoubleValueField(Self.zoom)) <= 32 else { return nil }
+      self = .magnify
+    case (Self.gesture, 16):
+      guard [0, 1, 2, 4, 8].contains(event.getIntegerValueField(Self.direction)) else { return nil }
+      self = .navigate
+    case (Self.gesture, 22): self = .smartZoom
+    case (Self.dock, 23), (Self.dock, 0):
+      // Newer macOS versions carry the Dock payload in the HID record.
+      // A tap is already sent through the separate mouse path.
+      guard event.getIntegerValueField(Self.motion) != 5,
+        abs(event.getDoubleValueField(Self.progress)) <= 32
+      else { return nil }
+      self = .desktop
+    case (Self.fluidTouch, 27): self = .fluid
+    default: return nil
+    }
+  }
+
+  static func clearRouting(_ event: CGEvent) {
+    event.setIntegerValueField(.eventTargetProcessSerialNumber, value: 0)
+    event.setIntegerValueField(.eventTargetUnixProcessID, value: 0)
+    event.setIntegerValueField(.eventSourceUserData, value: 0)
+  }
+
+  func cancellation(_ original: CGEvent) -> CGEvent? {
+    guard let event = original.copy() else { return nil }
+    event.setIntegerValueField(Self.phase, value: 8)
+    switch self {
+    case .rotate: event.setDoubleValueField(Self.rotation, value: 0)
+    case .magnify: event.setDoubleValueField(Self.zoom, value: 0)
+    case .navigate: event.setIntegerValueField(Self.direction, value: 0)
+    case .desktop, .fluid: event.setIntegerValueField(CGEventField(rawValue: 134)!, value: 8)
+    case .smartZoom: return nil
+    }
+    return event
+  }
+}
+
+struct NativeGestureSource {
+  static let eventMask: CGEventMask = [
+    GestureStream.gesture, GestureStream.dock, GestureStream.fluidTouch,
+  ]
+  .reduce(0) { $0 | (1 << $1) }
+
+  static func handles(_ type: CGEventType) -> Bool {
+    type.rawValue < 64 && eventMask & (1 << type.rawValue) != 0
+  }
+
+  func capture(_ original: CGEvent) -> NativeGesture? {
+    guard Self.handles(original.type), GestureStream(original) != nil,
+      let event = original.copy()
+    else { return nil }
+    event.location = .zero
+    GestureStream.clearRouting(event)
+    guard let data = event.data else { return nil }
+    return NativeGesture(data as Data)
+  }
+}
+
+@MainActor
+final class NativeGestureReceiver {
+  private let deliver: (CGEvent) -> Void
+  private var active = [GestureStream: CGEvent]()
+  private var timeout: Task<Void, Never>?
+  private var lastPoint = CGPoint.zero
+
+  init(deliver: @escaping (CGEvent) -> Void = { $0.post(tap: .cgSessionEventTap) }) {
+    self.deliver = deliver
+  }
+
+  @discardableResult
+  func receive(_ packet: NativeGesture, at point: CGPoint) -> Bool {
+    guard point.x.isFinite, point.y.isFinite,
+      let event = CGEvent(withDataAllocator: nil, data: packet.archive as CFData),
+      let stream = GestureStream(event)
+    else { return false }
+    GestureStream.clearRouting(event)
+    event.flags = []
+    let phase = event.getIntegerValueField(GestureStream.phase)
+    if phase & 1 != 0, let prior = active.removeValue(forKey: stream),
+      let end = stream.cancellation(prior)
+    {
+      send(end, at: point)
+    }
+    if phase & 12 != 0 {
+      active.removeValue(forKey: stream)
+    } else if phase & 3 != 0 && stream != .smartZoom {
+      active[stream] = event
+    }
+    send(event, at: point)
+    lastPoint = point
+    timeout?.cancel()
+    timeout = nil
+    if !active.isEmpty {
+      timeout = Task { [weak self] in
+        do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        guard let self, !Task.isCancelled else { return }
+        cancel(at: lastPoint)
+      }
+    }
+    return true
+  }
+
+  func cancel(at point: CGPoint) {
+    timeout?.cancel()
+    timeout = nil
+    let pending = active
+    active.removeAll()
+    for (stream, event) in pending {
+      if let end = stream.cancellation(event) { send(end, at: point) }
+    }
+  }
+
+  private func send(_ event: CGEvent, at point: CGPoint) {
+    event.location = point
+    event.timestamp = DispatchTime.now().uptimeNanoseconds
+    deliver(event)
+  }
+}
