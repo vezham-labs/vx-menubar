@@ -192,16 +192,17 @@ struct SharedItem: Sendable {
     let permission = url.startAccessingSecurityScopedResource()
     defer { if permission { url.stopAccessingSecurityScopedResource() } }
     let directory = URL(fileURLWithPath: Self.localPath(url)).deletingLastPathComponent()
-    let parent = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+    let parent = open(directory.path, O_SEARCH | O_NOFOLLOW_ANY | O_CLOEXEC)
     guard parent >= 0 else { throw Failure.save }
     defer { close(parent) }
 
     // vx-bot/NOTE: Never expose the final file before quarantine succeeds.
     // A competing save must lose the race rather than overwrite another file.
-    let folder = directory.appending(component: ".panel-" + UUID().uuidString)
+    // Stage on the destination volume without creating siblings in the user's
+    // folder. The save panel grants access to the selected file only.
     let manager = FileManager.default
-    try manager.createDirectory(
-      at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let folder = try manager.url(
+      for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
     defer { try? manager.removeItem(at: folder) }
     var staged = folder.appending(component: "download")
     try data.write(to: staged, options: .withoutOverwriting)

@@ -80,3 +80,22 @@ import UniformTypeIdentifiers
   try handle.close()
   await #expect(throws: SharedItem.Failure.file) { try await SharedItem.load(file: huge) }
 }
+
+@Test func savedFilesRejectLinkedDirectoriesAndPreserveExistingPaths() async throws {
+  let manager = FileManager.default
+  let root = manager.temporaryDirectory.appending(component: UUID().uuidString)
+  let folder = root.appending(component: "Target")
+  try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+  defer { try? manager.removeItem(at: root) }
+  let alias = root.appending(component: "Alias")
+  try manager.createSymbolicLink(at: alias, withDestinationURL: folder)
+  let item = SharedItem(kind: .file, name: "Test.txt", data: Data("Panel".utf8))
+  await #expect(throws: SharedItem.Failure.save) {
+    try await item.save(to: alias.appending(component: item.name))
+  }
+  #expect(try manager.contentsOfDirectory(atPath: folder.path).isEmpty)
+  let url = folder.appending(component: item.name)
+  try await item.save(to: url)
+  #expect(try manager.contentsOfDirectory(atPath: folder.path) == [item.name])
+  #expect(try Data(contentsOf: url) == item.data)
+}
