@@ -498,7 +498,7 @@ final class LinkModel: ObservableObject {
     }
   }
 
-  private func publishLevels() {
+  func publishLevels() {
     let receivers = peers.filter { $0.receiving && online.contains($0.id) }
     guard !receivers.isEmpty, suspensions.isEmpty else { return }
     let current = levels()

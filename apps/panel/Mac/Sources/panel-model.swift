@@ -6,8 +6,11 @@ import SwiftUI
 @MainActor
 final class PanelModel: ObservableObject {
   @Published var screens: [Screen] = []
+  private var audioPoll: Task<Void, Never>?
+  private var audioRevision: UInt64 = 0
   @Published var audio = OutputAudio() {
     didSet {
+      audioRevision &+= 1
       if oldValue.id != audio.id || oldValue.name != audio.name {
         remoteControls.detach(.output(oldValue.id, oldValue.name))
       }
@@ -82,6 +85,7 @@ final class PanelModel: ObservableObject {
           MainActor.assumeIsolated {
             guard let self else { return }
             self.suspensions.insert(pause)
+            self.audioRevision &+= 1
             self.refreshTask?.cancel()
             for screen in self.screens { screen.suspendDimming() }
           }
@@ -228,8 +232,32 @@ final class PanelModel: ObservableObject {
   }
 
   func poll() {
-    let latest = OutputAudio()
-    if latest != audio { audio = latest }
+    guard suspensions.isEmpty else { return }
+    pollAudio()
     for screen in screens { screen.updateNative() }
+  }
+
+  // vx-bot/NOTE: CoreAudio property reads can wait for another process. Never
+  // let the periodic refresh block Link input or overwrite a newer key press.
+  @concurrent private static func readAudio() async -> OutputAudio { OutputAudio() }
+
+  @discardableResult
+  func pollAudio(
+    read: @escaping @Sendable () async -> OutputAudio = PanelModel.readAudio
+  ) -> Task<Void, Never> {
+    if let audioPoll { return audioPoll }
+    let revision = audioRevision
+    let task = Task { @MainActor [weak self] in
+      let latest = await read()
+      guard let self else { return }
+      defer { self.audioPoll = nil }
+      guard self.audioRevision == revision, self.suspensions.isEmpty,
+        !Task.isCancelled, latest != self.audio
+      else { return }
+      self.audio = latest
+      self.link.publishLevels()
+    }
+    audioPoll = task
+    return task
   }
 }
