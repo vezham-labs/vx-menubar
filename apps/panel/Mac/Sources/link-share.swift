@@ -154,6 +154,7 @@ final class LinkShare: ObservableObject {
     lastChange = .now
     if phase != transfer.phase {
       phase = transfer.phase
+      if phase == .pending { message = "" }
       attention(phase == .pending || phase == .received)
     }
     if transfer.progress == 1 || abs(progress - transfer.progress) >= 0.01 {

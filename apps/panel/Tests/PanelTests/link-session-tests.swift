@@ -338,6 +338,22 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   #expect(sender.ready && sender.receivedItem == nil)
 }
 
+@Test @MainActor func freshOfferClearsExpiredTransferMessage() throws {
+  func offer(_ name: String) throws -> TransferMessage {
+    var sender = Transfer()
+    let message = sender.start(kind: .file, name: name, data: Data([1]))
+    return try #require(message)
+  }
+  let receiver = LinkShare(
+    peer: "Air", allowed: { true }, send: { _ in }, attention: { _ in })
+  receiver.receive(try offer("First.txt"))
+  receiver.expire(now: .now + .seconds(121))
+  #expect(receiver.ready && receiver.message == "Transfer expired.")
+  receiver.receive(try offer("Next.txt"))
+  #expect(receiver.phase == .pending && receiver.offer?.name == "Next.txt")
+  #expect(receiver.message.isEmpty)
+}
+
 @Test @MainActor func failedForgetStillRevokesBothInputDirections() throws {
   let suite = "link.revoke." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
