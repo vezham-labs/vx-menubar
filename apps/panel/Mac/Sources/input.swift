@@ -70,9 +70,15 @@ struct RemoteCursor {
   private var edge = Edge.full
   private var sequence: UInt16 = 0
   private var overshoot: CGFloat = 0
+  private var returnAllowedAt = ContinuousClock.now
 
-  mutating func enter(at fraction: Double, from edge: Edge, in area: CGRect) {
+  mutating func enter(
+    at fraction: Double, from edge: Edge, in area: CGRect, now: ContinuousClock.Instant = .now
+  ) {
     self.edge = edge
+    // vx-bot/NOTE: The first burst of trackpad motion can cross back over the entry
+    // edge. Keep moving the pointer, but require a fresh outward push after handoff.
+    returnAllowedAt = now + .milliseconds(200)
     overshoot = 0
     let inset = min(12, max(0, area.width - 1) / 2)
     point = CGPoint(
@@ -94,7 +100,9 @@ struct RemoteCursor {
     return press
   }
 
-  mutating func move(_ x: Int, _ y: Int, in area: CGRect) -> Double? {
+  mutating func move(
+    _ x: Int, _ y: Int, in area: CGRect, now: ContinuousClock.Instant = .now
+  ) -> Double? {
     let dx = CGFloat(max(-4096, min(4096, x)))
     let dy = CGFloat(max(-4096, min(4096, y)))
     let next = point.x + dx
@@ -104,7 +112,7 @@ struct RemoteCursor {
     // vx-bot/NOTE: Require an outward push. A drag or a vertical pass along the edge
     // must not prime an immediate return when the button lifts.
     let past = edge.isLeft ? next - point.x : point.x - next
-    if buttons.isEmpty && past > 0 && abs(dx) >= abs(dy) {
+    if now >= returnAllowedAt && buttons.isEmpty && past > 0 && abs(dx) >= abs(dy) {
       overshoot += past
     } else {
       overshoot = 0

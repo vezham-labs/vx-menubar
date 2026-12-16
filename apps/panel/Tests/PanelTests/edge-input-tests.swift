@@ -11,7 +11,8 @@ private let remoteArea = CGRect(x: -300, y: 90, width: 901, height: 601)
 func returnUsesWholeOppositeSide(_ edge: Edge) throws {
   var cursor = RemoteCursor()
   for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
-    cursor.enter(at: edge.remote(edge.home(fraction)), from: edge, in: remoteArea)
+    cursor.enter(
+      at: edge.remote(edge.home(fraction)), from: edge, in: remoteArea, now: .now - .seconds(1))
     #expect((cursor.point.x > remoteArea.midX) == edge.isLeft)
     let outward = edge.isLeft ? 1 : -1
     #expect(cursor.move(-100 * outward, 0, in: remoteArea) == nil)
@@ -22,9 +23,31 @@ func returnUsesWholeOppositeSide(_ edge: Edge) throws {
   }
 }
 
+@Test(arguments: Edge.allCases)
+func entryCannotImmediatelyBounceBack(_ edge: Edge) {
+  let entry = ContinuousClock.now
+  let outward = edge.isLeft ? 1 : -1
+  var cursor = RemoteCursor()
+  cursor.enter(at: 0.5, from: edge, in: remoteArea, now: entry)
+  let start = cursor.point
+  #expect(cursor.move(-outward * 8, 6, in: remoteArea, now: entry) == nil)
+  #expect(cursor.point.x == start.x - CGFloat(outward * 8))
+  #expect(cursor.point.y == start.y + 6)
+  for ms in [0, 12, 114, 199] {
+    let now = entry + .milliseconds(ms)
+    #expect(cursor.move(720 * outward, 0, in: remoteArea, now: now) == nil)
+  }
+  let ready = entry + .milliseconds(200)
+  #expect(cursor.move(4 * outward, 0, in: remoteArea, now: ready) == nil)
+  #expect(cursor.move(outward, 0, in: remoteArea, now: ready) == 0.51)
+
+  cursor.enter(at: 0.5, from: edge, in: remoteArea, now: ready)
+  #expect(cursor.move(720 * outward, 0, in: remoteArea, now: ready) == nil)
+}
+
 @Test func cursorResistsJitterAndEdgeDrags() throws {
   var cursor = RemoteCursor()
-  cursor.enter(at: 0.5, from: .upper, in: remoteArea)
+  cursor.enter(at: 0.5, from: .upper, in: remoteArea, now: .now - .seconds(1))
   let leftValue = cursor.press(right: false, down: true, count: 2)
   let left = try #require(leftValue)
   #expect(cursor.press(right: false, down: true, count: 1) == nil)
