@@ -88,6 +88,10 @@ Link is optional. Run the same build on each Mac, keep them awake and unlocked, 
 3. Choose the Mac and its display or sound output in **Link**. Each display exposes its own supported brightness, contrast, volume and mute controls. The system sound output is a separate choice when adjustable. Each remote slider follows the receiving Mac’s local calibration, including its hardware and software brightness crossover.
 4. For keyboard and trackpad sharing, allow Accessibility on both Macs and Input Monitoring if requested. Enable **Share keyboard and pointer** on the controller. Disconnect Universal Control on the same edge if it interferes. Move the pointer through the selected outer edge to switch. Return through the opposite edge of the remote main display or press **Esc** on either Mac.
 
+During a handoff, Panel takes focus on the controlling Mac and holds its pointer still. If macOS refuses the handoff, input stays local. Switching to another app on the controlling Mac releases control. On a normal return, Panel gives focus back to the previous app.
+
+Link starts in a signed-in user session. **Open Panel at login** can reconnect your Macs after sign-in. The FileVault unlock screen and macOS login window are outside that session.
+
 ### Multiple Macs and reconnecting
 
 Use **Add Mac** to pair another receiver. For a Mac mini and another MacBook, assign **Upper right** to the mini and **Lower right** to the MacBook. Adding a lower-right connection splits an existing full-right route automatically. Each half maps to the entire left edge of its receiver. **Full left** returns through the right edge. Link leaves shared edges between local monitors alone. Only one remote Mac receives input at a time.
