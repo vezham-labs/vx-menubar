@@ -64,6 +64,16 @@ public enum ApplePanel {
 }
 
 #if arch(arm64)
+  enum AppleSiliconDDCAddress: UInt32 {
+    case standard = 0x37
+    case mcdp29xx = 0xB7
+
+    init(providerClass: String?) {
+      // vx-bot/REF: waydabber/m1ddc#60. Only this bridge routes DDC through 0xB7.
+      self = providerClass == "AppleDCPMCDP29XX" ? .mcdp29xx : .standard
+    }
+  }
+
   private final class AppleSiliconBus: DDCTransport {
     typealias Create = @convention(c) (CFAllocator?, io_service_t) -> Unmanaged<CFTypeRef>?
     typealias Transfer =
@@ -75,14 +85,28 @@ public enum ApplePanel {
     static let receive = symbol(
       UnsafeMutableRawPointer(bitPattern: -2), "IOAVServiceReadI2C", as: Transfer.self)
 
-    let handle: CFTypeRef
-    init(_ handle: CFTypeRef) { self.handle = handle }
+    private let handle: CFTypeRef
+    private let chipAddress: UInt32
+
+    private init(_ handle: CFTypeRef, proxy: io_registry_entry_t) {
+      self.handle = handle
+      chipAddress = AppleSiliconDDCAddress(providerClass: Self.providerClass(of: proxy)).rawValue
+    }
+
+    private static func providerClass(of proxy: io_registry_entry_t) -> String? {
+      var parent: io_registry_entry_t = 0
+      guard IORegistryEntryGetParentEntry(proxy, kIOServicePlane, &parent) == KERN_SUCCESS else {
+        return nil
+      }
+      defer { IOObjectRelease(parent) }
+      return property(parent, "EPICProviderClass") as? String
+    }
 
     private func send(code: UInt8, value: UInt16?) -> Bool {
       var packet = DDC.packet(code: code, value: value)
       return packet.withUnsafeMutableBytes { bytes in
         guard let base = bytes.baseAddress else { return false }
-        return Self.send?(handle, 0x37, 0x51, base, UInt32(bytes.count)) == 0
+        return Self.send?(handle, chipAddress, 0x51, base, UInt32(bytes.count)) == 0
       }
     }
 
@@ -94,7 +118,7 @@ public enum ApplePanel {
       guard send(code: code, value: nil) else { return nil }
       usleep(useconds_t(delayMilliseconds * 1000))
       var reply = [UInt8](repeating: 0, count: 11)
-      guard Self.receive?(handle, 0x37, 0, &reply, 11) == 0 else { return nil }
+      guard Self.receive?(handle, chipAddress, 0, &reply, 11) == 0 else { return nil }
       return reply
     }
 
@@ -141,7 +165,7 @@ public enum ApplePanel {
           guard let framebuffer, property(entry, "Location") as? String == "External",
             let service = create?(nil, entry)?.takeRetainedValue()
           else { continue }
-          ports[framebuffer] = AppleSiliconBus(service)
+          ports[framebuffer] = AppleSiliconBus(service, proxy: entry)
         default: continue
         }
       }

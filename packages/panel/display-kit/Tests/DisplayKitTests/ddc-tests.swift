@@ -33,6 +33,34 @@ private func singleControl(_ control: Control) -> DDCSettings {
   return settings
 }
 
+#if arch(arm64)
+  @Test func eachAppleSiliconPortUsesItsOwnBridgeAddress() {
+    let providers: [String?] = [
+      nil, "AppleDCPMCDP29XX", "AppleDCPDPDevice", "AppleDCPMCDP29XX-Other", "HDMI",
+    ]
+    let addresses = providers.map { AppleSiliconDDCAddress(providerClass: $0).rawValue }
+    #expect(addresses == [0x37, 0xB7, 0x37, 0x37, 0x37])
+  }
+#endif
+
+@Test func hdmiBridgeRequiresAValidMonitorReply() throws {
+  // vx-bot/NOTE: The bridge itself can acknowledge a request without returning the Dell's level.
+  let bridge: [UInt8] = [110, 133, 194, 0, 0, 3, 0, 113, 110, 0, 0]
+  let monitor: [UInt8] = [110, 136, 2, 0, 16, 0, 0, 100, 0, 30, 222]
+  let bus = MonitorStub()
+  let session = DDCConnection(transport: bus, settings: singleControl(.brightness))
+  bus.replies = [bridge, bridge]
+  session.probe()
+  #expect(!session.write(.brightness, value: 29))
+  #expect(bus.writes.isEmpty)
+  bus.replies = [monitor]
+  session.probe()
+  let level = try #require(session.levels[.brightness])
+  #expect(!level.isAssumed && level.current == 30 && level.maximum == 100)
+  #expect(session.write(.brightness, value: 29))
+  #expect(session.levels[.brightness]?.current == 29)
+}
+
 @Test func intelPacketsIncludeHostBeforeChecksumming() {
   let get = DDC.packet(code: 0x10, value: nil, includeHost: true)
   let set = DDC.packet(code: 0x10, value: 50, includeHost: true)
