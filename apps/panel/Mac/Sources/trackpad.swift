@@ -91,7 +91,8 @@ struct NativeGestureSource {
 @MainActor
 final class NativeGestureReceiver {
   private let deliver: (CGEvent) -> Void
-  private var pinch = PinchPrecision()
+  private let pinch: PinchDelivery
+  private var deadline = ContinuousClock.now
   private var dock: DockSwipe
   private let isPreview: () -> Bool
   private var active = [GestureStream: CGEvent]()
@@ -99,11 +100,12 @@ final class NativeGestureReceiver {
   private var lastPoint = CGPoint.zero
 
   convenience init() {
-    self.init(deliver: { $0.post(tap: .cgSessionEventTap) })
+    self.init(pinchInterval: .milliseconds(16), deliver: { $0.post(tap: .cgSessionEventTap) })
   }
 
   init(
     dock: DockSwipe = DockSwipe(),
+    pinchInterval: Duration = .zero,
     isPreview: @escaping () -> Bool = {
       NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.Preview"
     },
@@ -112,6 +114,7 @@ final class NativeGestureReceiver {
     self.dock = dock
     self.isPreview = isPreview
     self.deliver = deliver
+    self.pinch = PinchDelivery(interval: pinchInterval, deliver: deliver)
   }
 
   @discardableResult
@@ -123,13 +126,7 @@ final class NativeGestureReceiver {
     GestureStream.clearRouting(event)
     event.flags = []
     let phase = event.getIntegerValueField(GestureStream.phase)
-    if stream == .magnify {
-      let value = event.getDoubleValueField(GestureStream.zoom)
-      let corrected = pinch.delta(value, phase: phase, at: point)
-      if value != corrected { event.setDoubleValueField(GestureStream.zoom, value: corrected) }
-    } else {
-      pinch = PinchPrecision()
-    }
+    if stream != .magnify { pinch.finish() }
     if stream == .navigate {
       navigate(event, phase: phase, at: point)
       return true
@@ -146,16 +143,29 @@ final class NativeGestureReceiver {
     }
     send(event, at: point)
     lastPoint = point
-    timeout?.cancel()
-    timeout = nil
-    if !active.isEmpty {
-      timeout = Task { [weak self] in
-        do { try await Task.sleep(for: .seconds(3)) } catch { return }
-        guard let self, !Task.isCancelled else { return }
-        cancel(at: lastPoint)
+    updateTimeout()
+    return true
+  }
+
+  // One watchdog for the whole gesture instead of a new sleeping task per event.
+  private func updateTimeout() {
+    if active.isEmpty {
+      timeout?.cancel()
+      timeout = nil
+      return
+    }
+    deadline = .now.advanced(by: .seconds(3))
+    guard timeout == nil else { return }
+    timeout = Task { [weak self] in
+      while let due = self?.deadline {
+        do { try await Task.sleep(until: due, clock: .continuous) } catch { return }
+        guard !Task.isCancelled, let self else { return }
+        if ContinuousClock.now >= self.deadline {
+          self.cancel(at: self.lastPoint)
+          return
+        }
       }
     }
-    return true
   }
 
   private func navigate(_ event: CGEvent, phase: Int64, at point: CGPoint) {
@@ -171,7 +181,6 @@ final class NativeGestureReceiver {
   }
 
   func cancel(at point: CGPoint) {
-    pinch = PinchPrecision()
     timeout?.cancel()
     timeout = nil
     let pending = active
@@ -179,6 +188,7 @@ final class NativeGestureReceiver {
     for (stream, event) in pending {
       if let end = stream.cancellation(event) { send(end, at: point) }
     }
+    pinch.finish()
   }
 
   private func send(_ event: CGEvent, at point: CGPoint) {
@@ -188,6 +198,10 @@ final class NativeGestureReceiver {
       return
     }
     event.location = point
+    if GestureStream(event) == .magnify {
+      pinch.receive(event)
+      return
+    }
     event.timestamp = DispatchTime.now().uptimeNanoseconds
     deliver(event)
   }
