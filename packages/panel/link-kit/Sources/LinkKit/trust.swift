@@ -7,6 +7,13 @@ public struct TrustedPeer: Identifiable, Equatable, Sendable, Codable {
   public let receiving: Bool
   public var enabled: Bool
 
+  // vx-bot/NOTE: Input access and edge placement belong to this Mac. They are
+  // never authorized by decoding a trusted pairing.
+  public var input = false
+  public var edge: Edge = .full
+
+  private enum CodingKeys: CodingKey { case id, name, receiving, enabled }
+
   public init(id: UUID, name: String, receiving: Bool, enabled: Bool) {
     self.id = id
     self.name = name

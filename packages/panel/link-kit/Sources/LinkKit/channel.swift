@@ -7,9 +7,32 @@ public enum Message: Codable, Equatable, Sendable {
   case accept(String, Data)
   case paired
   case levels([RemoteLevels])
+  case inputAllowed(Bool)
   case adjust(String, UInt8, Double)
   case ping
+  case enter(Double, Edge)
+  case leave(Double)
+  case move(Int, Int)
+  case button(Bool, Bool, Int)
+  case scroll(ScrollPacket)
+  case gesture(NativeGesture)
+  case key(UInt16, Bool, UInt64, Bool)
+  case media(Int)
   case transfer(TransferMessage)
+}
+
+public struct ScrollPacket: Codable, Equatable, Sendable {
+  public let x: Int
+  public let y: Int
+  public let phase: Int64
+  public let momentum: Int64
+
+  public init(x: Int, y: Int, phase: Int64 = 0, momentum: Int64 = 0) {
+    self.x = x
+    self.y = y
+    self.phase = phase
+    self.momentum = momentum
+  }
 }
 
 public struct FrameBuffer {
@@ -153,7 +176,7 @@ public final class Channel {
         guard !Task.isCancelled, let self else { return }
         if let limit = ready ? 4 : timeout, last.duration(to: .now) > .seconds(limit) {
           if ready {
-            fail("Link interrupted.")
+            fail("Link interrupted. Control returned to this Mac.")
           } else if listener != nil {
             fail("This pairing key expired.")
           } else {
