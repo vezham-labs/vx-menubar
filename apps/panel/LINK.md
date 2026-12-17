@@ -77,6 +77,29 @@ The revised channel queues the next read before processing the current batch and
 
 In a separate local test on the Air, encoding and decoding 64 mixed scroll and gesture messages per batch took 2.58–2.76 ms at p95 before and 1.99–2.47 ms after, across two runs per version with 1,000 measured batches each. This stress test isolates frame handling and does not measure network latency.
 
+#### Preview and scroll follow-up
+
+The Air ran macOS 27.2 and the mini ran macOS 26.7.4. These tests used generated native events and a disposable striped PDF. They exclude physical trackpad recognition.
+
+- Preview can absorb part of a pinch while laying out the page. For two reciprocal pinches within two seconds at the same point, Panel can compare the first page’s size before and after. The measurement runs off the input thread and never reads document text. It skips a late starting measurement, a different page, changed proportions, an error at or below half a point, or a correction over 20%. It sends at most two more magnify updates before the end phase. Interrupted gestures cancel the check. A slow or unavailable Preview response can still leave drift.
+- In five local pairs on the Air, the starting width was 1098.648 points. Each zoom changed the scale and each return was within 0.00001 point of the original. Over Link, a separate zoom on the mini changed stripe spacing from 114.875 to 232.75 pixels and back. Five subsequent reciprocal pairs at mixed speeds ended between 114.875 and 115 pixels, measured in the Screen Sharing window. These are screen measurements, with limited pixel precision.
+- Panel moves periodic audio reads off the main thread and combines adjacent, same-direction scroll changes already in a single network read. A simulated 64-frame burst produced three Quartz events, retaining the initial and final phases and all 310 pixels of motion.
+
+Local processing time in milliseconds for that burst, measured separately on each Mac. Each of three runs interleaved both modes and measured 1,000 bursts per mode after warmup. Each column shows the median of the three runs for that percentile.
+
+| Mac  | p95 before | p95 after | p99 before | p99 after |
+| ---- | ---------: | --------: | ---------: | --------: |
+| Air  |      1.531 |     1.406 |      2.453 |     2.280 |
+| mini |      0.637 |     0.622 |      0.985 |     0.931 |
+
+These timings include decoding and Quartz event construction. They exclude posting, network travel, rendering and the audio poll. Some individual p99 and maximum times increased. The runs do not demonstrate an end-to-end latency guarantee.
+
+#### App Exposé with the receiving Mac’s gesture enabled
+
+Panel passes vertical motion, reversals and completion to the Dock without keyboard shortcuts. With the mini’s App Exposé gesture unset, the windows stayed still during both pauses. Panel used the release action described above. After enabling the gesture on the mini and relaunching its Dock, we repeated the same Air → mini sequences. The first Preview window started at 1,122 points wide, held near 1,055 and 1,004 at the two pauses and reached 965 before release. Reversal and cancellation restored both original widths. Swiping up also dismissed the completed overview interactively.
+
+This test used an explicit change to the mini’s gesture preference. Panel leaves system preferences alone. See [Apple’s trackpad settings](https://support.apple.com/guide/mac-help/mchlp1226/mac) and [Mac Mouse Fix’s App Exposé notes](https://github.com/noah-nuebling/mac-mouse-fix/blob/master/Readme.md#L148-L156).
+
 ### Physical checks
 
 Use a physical trackpad and watch both screens. Record any unsupported gesture or local action, including the app and macOS version. A decoded event alone cannot demonstrate that a remote app or the Dock accepted it.

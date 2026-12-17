@@ -100,7 +100,7 @@ To share the other way, repeat with the roles reversed. Each Mac has its own out
 
 While controlling another Mac, the brightness keys adjust its main display. Volume and mute follow its active audio output where supported. The **Media Keys** switch in the main menu controls local handling on this Mac.
 
-Link forwards trackpad gestures without translating them into keyboard shortcuts. Try scrolling in both directions, pinching, rotating and swiping in apps that support those gestures. Switching Spaces and opening Mission Control are experimental. macOS can reserve gestures locally, and gesture handling may differ across macOS versions.
+Link forwards trackpad gestures without translating them into keyboard shortcuts. Try scrolling in both directions, pinching, rotating and swiping in apps that support those gestures. Switching Spaces, Mission Control and App Exposé are experimental. For interactive App Exposé, enable the [App Exposé gesture](https://support.apple.com/guide/mac-help/mchlp1226/mac) on the receiving Mac. If the Dock ignores the swipe, Panel attempts to open App Exposé on release. Panel leaves the Mac’s gesture settings unchanged. macOS can reserve gestures locally, and gesture handling may differ across macOS versions.
 
 ### Pause and reconnect
 
