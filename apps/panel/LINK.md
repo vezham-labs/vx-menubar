@@ -77,6 +77,16 @@ The revised channel queues the next read before processing the current batch and
 
 In a separate local test on the Air, encoding and decoding 64 mixed scroll and gesture messages per batch took 2.58–2.76 ms at p95 before and 1.99–2.47 ms after, across two runs per version with 1,000 measured batches each. This stress test isolates frame handling and does not measure network latency.
 
+#### Two-finger PDF navigation
+
+A trackpad can send a sequence of horizontal scroll events without a separate swipe. Panel forwards every scroll event immediately. On finger lift it considers a page turn after at least 80 points of net horizontal travel, rejecting diagonal movement, substantial reversals, cancelled gestures and momentum. A simultaneous horizontal swipe cannot turn the same spread twice.
+
+Panel checks the focused PDF's layout on the receiving Mac. The pointer must be over the document, and the full spread must fit the scroll area horizontally. Panel leaves panning alone when zoomed beyond the available width or when the layout cannot be verified. It emits a native Quartz swipe without keyboard shortcuts. Preview chooses how far to advance. The swipe uses the same undocumented Quartz gesture fields as the other Link gestures.
+
+On the Air, generated horizontal scrolls moved through pages 1 → 2 → 3 → 2 → 1 in Single Page and 1 → 3 → 5 → 3 → 1 in Two Pages. At high zoom the PDF stayed on page 1 through repeated pans at both limits. Continuous Scroll sometimes ignored an immediate swipe after scroll-end. All eight swipes at each of 25, 55 and 90 ms worked, including momentum tests. Panel waits at least 30 ms and drops turns older than 200 ms.
+
+On the mini, Preview’s elastic scrolling briefly shifted an 834-point PDF by 227 points within an 834-point viewport. The width still fit. After correcting for this offset, generated scrolls sent from the Air through Link over direct Wi-Fi advanced the mini’s Continuous Scroll counter from 4 → 5 → 6 → 5 → 4. With the same document zoomed in, the stripes moved horizontally and four swipes left the counter at 4, including at the pan limit. In Two Pages, a separate PDF advanced from 26 to 28 and returned to 26. The checks used the receiving Mac’s visible page counter and rendered content. They do not test physical finger recognition.
+
 #### Preview and scroll follow-up
 
 The Air ran macOS 27.2 and the mini ran macOS 26.7.4. These tests used generated native events and a disposable striped PDF. They exclude physical trackpad recognition.

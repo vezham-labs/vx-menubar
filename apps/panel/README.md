@@ -110,6 +110,8 @@ While controlling another Mac, the brightness keys adjust its main display. Volu
 
 Link forwards trackpad gestures without translating them into keyboard shortcuts. Try scrolling in both directions, pinching, rotating and swiping in apps that support those gestures. Switching Spaces, Mission Control and App Exposé are experimental. For interactive App Exposé, enable the [App Exposé gesture](https://support.apple.com/guide/mac-help/mchlp1226/mac) on the receiving Mac. If the Dock ignores the swipe, Panel attempts to open App Exposé on release. Panel leaves the Mac’s gesture settings unchanged. macOS can reserve gestures locally, and gesture handling may differ across macOS versions.
 
+In Preview on the receiving Mac, place the pointer over the PDF and swipe left with two fingers to go forward or right to go back. With **Two Pages** selected, each swipe turns one spread. If the PDF is wider than the window, horizontal swipes pan the document even at its edges. Use **View → Zoom to Fit** to turn pages again.
+
 ### Pause and reconnect
 
 Use **Pause** for one Mac or **Pause All** for every connection. While controlling another Mac, press **Control–Option–Command–Delete** to return immediately and pause all connections on the controller. **Resume All** restores the previously enabled Macs. **Forget Mac** removes the local key and input permissions.
