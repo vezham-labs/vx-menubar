@@ -84,6 +84,28 @@ import Testing
     #expect(PreviewPage.spreadTargets(visible: 27..<29, count: 267).previous == 25)
   }
 
+  @Test func counterFollowsTheSelectedPageInBothDirections() {
+    for selected in [25, 26] {
+      let next = PreviewPage.counterIndex(from: selected, toward: .next, count: 267)
+      #expect(next == selected + 2)
+      #expect(PreviewPage.counterIndex(from: next, toward: .previous, count: 267) == selected)
+    }
+    #expect(PreviewPage.counterIndex(from: 0, toward: .next, count: 68) == 2)
+    #expect(PreviewPage.counterIndex(from: 1, toward: .previous, count: 68) == 0)
+    #expect(PreviewPage.counterIndex(from: 66, toward: .next, count: 68) == 67)
+    #expect(PreviewPage.counterIndex(from: 67, toward: .previous, count: 68) == 65)
+  }
+
+  @Test func counterUsesPreviewLabelsAndIgnoresEarlierFilenameMatches() {
+    let offset = PreviewPage.selectedOffset
+    #expect(offset("Page 27.pdf – Page 26 of 267", "Page 26", "Page 27") == 0)
+    #expect(offset("Page 26.pdf – Page 27 of 267", "Page 26", "Page 27") == 1)
+    #expect(offset("Dokument.pdf – Seite 7 von 68", "Seite 6", "Seite 7") == 1)
+    #expect(offset("Source.pdf – Page iii", "Page ii", "Page iii") == 1)
+    #expect(offset("Source.pdf", "", "") == 0)
+    #expect(offset("Source.pdf", "Page 8", "Page 9") == 0)
+  }
+
   @Test func spreadTargetsRespectCoverAndUnpairedLastPage() {
     let cover = PreviewPage.spreadTargets(visible: 0..<1, count: 6)
     #expect(cover.previous == nil)

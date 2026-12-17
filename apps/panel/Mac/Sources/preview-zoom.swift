@@ -190,6 +190,8 @@ actor PreviewPage {
     let document: AXUIElement
     let viewport: CGRect
     let origin: AXUIElement
+    let selectedIndex: Int
+    let count: Int
     let previous: AXUIElement?
     let next: AXUIElement?
     var shown: AXUIElement
@@ -217,6 +219,33 @@ actor PreviewPage {
     let previous = before > 0 ? max(0, before - 2) : nil
     let next = after < count ? min(count - 1, after + 1) : nil
     return (previous, next)
+  }
+
+  // vx-bot/NOTE: Either member of a pair can be current. Preview exposes
+  // localized page labels and includes the current one after the filename.
+  nonisolated static func selectedOffset(title: String, first: String, second: String) -> Int {
+    guard !first.isEmpty, !second.isEmpty, first != second,
+      let right = title.range(of: second, options: .backwards)
+    else { return 0 }
+    guard let left = title.range(of: first, options: .backwards) else { return 1 }
+    return right.upperBound > left.upperBound ? 1 : 0
+  }
+
+  private func selectedOffset(in document: AXUIElement, visible: [AXUIElement]) -> Int {
+    guard visible.count == 2, let owner = element(document, kAXWindowAttribute),
+      let title = value(owner, kAXTitleAttribute) as? String
+    else { return 0 }
+    func label(_ page: AXUIElement) -> String {
+      let text = value(page, "AXPageIndexDescription")
+      return (text as? NSAttributedString)?.string ?? (text as? String) ?? ""
+    }
+    return Self.selectedOffset(title: title, first: label(visible[0]), second: label(visible[1]))
+  }
+
+  nonisolated static func counterIndex(
+    from selected: Int, toward direction: PreviewSwipe.Direction, count: Int
+  ) -> Int {
+    direction == .next ? min(count - 1, selected + 2) : max(0, selected - 2)
   }
 
   // Preview exposes a page index and a Show action for each PDF page.
@@ -247,9 +276,12 @@ actor PreviewPage {
     let next = targets.next.flatMap { self.page(document, $0) }
     guard targets.previous == nil || previous != nil, targets.next == nil || next != nil
     else { return nil }
+    let offset = selectedOffset(in: document, visible: visible)
+    let selected = visible[offset]
     spread = Spread(
-      document: document, viewport: viewport, origin: origin,
-      previous: previous, next: next, shown: origin)
+      document: document, viewport: viewport, origin: selected,
+      selectedIndex: index + offset, count: count,
+      previous: previous, next: next, shown: selected)
     return .spread { direction in await self.showSpread(direction) }
   }
 
@@ -273,13 +305,31 @@ actor PreviewPage {
     case nil: target = spread.origin
     }
     if CFEqual(target, spread.shown) { return true }
-    guard !Task.isCancelled,
-      AXUIElementPerformAction(
-        target, NSAccessibility.Action.scrollToVisibleAction.rawValue as CFString)
-        == .success
-    else { return false }
+    guard reveal(target) else { return false }
     self.spread?.shown = target
+
+    // vx-bot/NOTE: Select the native counter only within the just-rendered
+    // pair. Never send a second turn or schedule a correction after lift.
+    guard let direction, !CFEqual(target, spread.origin), !Task.isCancelled else { return true }
+    let desired = Self.counterIndex(
+      from: spread.selectedIndex, toward: direction, count: spread.count)
+    let pair = visiblePages(document)
+    guard pair.count == 2, let far = pair.firstIndex(where: { CFEqual($0, target) }),
+      let focused = element(app, kAXFocusedWindowAttribute), CFEqual(focused, window)
+    else { return true }
+    let counter = pair[1 - far]
+    if value(counter, "AXPageIndex") as? Int == desired, reveal(counter) {
+      self.spread?.shown = counter
+    }
     return true
+  }
+
+  private func reveal(_ page: AXUIElement) -> Bool {
+    guard !Task.isCancelled else { return false }
+    // Rendering a scanned page can take longer than a geometry query.
+    AXUIElementSetMessagingTimeout(page, 0.45)
+    return AXUIElementPerformAction(
+      page, NSAccessibility.Action.scrollToVisibleAction.rawValue as CFString) == .success
   }
 
   private func seek(_ progress: Double) -> Bool {
