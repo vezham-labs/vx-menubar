@@ -186,14 +186,17 @@ actor PreviewPage {
     return .continuous { progress in await self.seek(progress) }
   }
 
+  private struct SpreadTarget {
+    let page: AXUIElement
+    let counter: AXUIElement?
+  }
+
   private struct Spread {
     let document: AXUIElement
     let viewport: CGRect
     let origin: AXUIElement
-    let selectedIndex: Int
-    let count: Int
-    let previous: AXUIElement?
-    let next: AXUIElement?
+    let previous: SpreadTarget?
+    let next: SpreadTarget?
     var shown: AXUIElement
   }
 
@@ -272,15 +275,19 @@ actor PreviewPage {
         : index == 0 || index == count - 1
     else { return nil }
     let targets = Self.spreadTargets(visible: index..<(index + visible.count), count: count)
-    let previous = targets.previous.flatMap { self.page(document, $0) }
-    let next = targets.next.flatMap { self.page(document, $0) }
-    guard targets.previous == nil || previous != nil, targets.next == nil || next != nil
-    else { return nil }
     let offset = selectedOffset(in: document, visible: visible)
     let selected = visible[offset]
+    func target(_ far: Int?, toward direction: PreviewSwipe.Direction) -> SpreadTarget? {
+      guard let far, let page = self.page(document, far) else { return nil }
+      let desired = Self.counterIndex(from: index + offset, toward: direction, count: count)
+      return SpreadTarget(page: page, counter: desired == far ? nil : self.page(document, desired))
+    }
+    let previous = target(targets.previous, toward: .previous)
+    let next = target(targets.next, toward: .next)
+    guard targets.previous == nil || previous != nil, targets.next == nil || next != nil
+    else { return nil }
     spread = Spread(
       document: document, viewport: viewport, origin: selected,
-      selectedIndex: index + offset, count: count,
       previous: previous, next: next, shown: selected)
     return .spread { direction in await self.showSpread(direction) }
   }
@@ -298,36 +305,38 @@ actor PreviewPage {
       bounds.width <= spread.viewport.width + 1, bounds.height <= spread.viewport.height + 1,
       visiblePages(document).contains(where: { CFEqual($0, spread.shown) })
     else { return false }
-    let target: AXUIElement
+    let destination: SpreadTarget?
     switch direction {
-    case .next: target = spread.next ?? spread.origin
-    case .previous: target = spread.previous ?? spread.origin
-    case nil: target = spread.origin
+    case .next: destination = spread.next
+    case .previous: destination = spread.previous
+    case nil: destination = nil
     }
+    let target = destination?.page ?? spread.origin
     if CFEqual(target, spread.shown) { return true }
     guard reveal(target) else { return false }
     self.spread?.shown = target
 
-    // vx-bot/NOTE: Select the native counter only within the just-rendered
-    // pair. Never send a second turn or schedule a correction after lift.
-    guard let direction, !CFEqual(target, spread.origin), !Task.isCancelled else { return true }
-    let desired = Self.counterIndex(
-      from: spread.selectedIndex, toward: direction, count: spread.count)
+    // vx-bot/NOTE: Preview can still be decoding the scan when the Show
+    // action returns. Give the visibility check the same timeout as Show.
+    // Keep the far page as the spread marker even if its partner is selected.
+    guard let counter = destination?.counter, !Task.isCancelled else { return true }
+    AXUIElementSetMessagingTimeout(document, Self.renderTimeout)
+    defer { AXUIElementSetMessagingTimeout(document, 0.06) }
+    AXUIElementSetMessagingTimeout(app, Self.renderTimeout)
     let pair = visiblePages(document)
-    guard pair.count == 2, let far = pair.firstIndex(where: { CFEqual($0, target) }),
+    guard pair.count == 2, pair.contains(where: { CFEqual($0, target) }),
+      pair.contains(where: { CFEqual($0, counter) }),
       let focused = element(app, kAXFocusedWindowAttribute), CFEqual(focused, window)
     else { return true }
-    let counter = pair[1 - far]
-    if value(counter, "AXPageIndex") as? Int == desired, reveal(counter) {
-      self.spread?.shown = counter
-    }
+    _ = reveal(counter)
     return true
   }
 
+  private static let renderTimeout: Float = 0.45
+
   private func reveal(_ page: AXUIElement) -> Bool {
     guard !Task.isCancelled else { return false }
-    // Rendering a scanned page can take longer than a geometry query.
-    AXUIElementSetMessagingTimeout(page, 0.45)
+    AXUIElementSetMessagingTimeout(page, Self.renderTimeout)
     return AXUIElementPerformAction(
       page, NSAccessibility.Action.scrollToVisibleAction.rawValue as CFString) == .success
   }
