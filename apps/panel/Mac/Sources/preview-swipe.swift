@@ -4,6 +4,7 @@ import LinkKit
 struct PreviewSwipe {
   enum Direction { case next, previous }
 
+  private var start: ContinuousClock.Instant?
   private var last: ContinuousClock.Instant?
   private var x = 0
   private var horizontal = 0
@@ -12,6 +13,7 @@ struct PreviewSwipe {
   mutating func update(_ packet: ScrollPacket, now: ContinuousClock.Instant = .now) -> Direction? {
     if packet.phase == Int64(CGScrollPhase.began.rawValue) {
       self = Self()
+      start = now
     } else {
       guard let last, now - last < .seconds(1),
         packet.phase == Int64(CGScrollPhase.changed.rawValue)
@@ -29,7 +31,8 @@ struct PreviewSwipe {
     defer { self = Self() }
     // vx-bot/NOTE: Require intentional travel in one direction. A reversal
     // or a mostly vertical scroll must not flip the page on finger lift.
-    guard abs(x) >= 80, abs(x) * 2 > vertical * 3, abs(x) * 3 >= horizontal * 2 else {
+    let flick = abs(x) >= 60 && now - (start ?? now) <= .milliseconds(140)
+    guard abs(x) >= 80 || flick, abs(x) * 2 > vertical * 3, abs(x) * 3 >= horizontal * 2 else {
       return nil
     }
     return x < 0 ? .next : .previous
@@ -43,6 +46,7 @@ final class PreviewPageTurn {
   private let canTurn: @MainActor (pid_t, CGPoint) async -> Bool
   private var swipe = PreviewSwipe()
   private var target: pid_t?
+  private var anchor: CGPoint?
   private var ended: (pid_t, ContinuousClock.Instant)?
   private var queue = [Request]()
   private(set) var pending: Task<Void, Never>?
@@ -69,6 +73,7 @@ final class PreviewPageTurn {
   ) {
     if packet.phase == Int64(CGScrollPhase.began.rawValue) {
       target = active()
+      anchor = target == nil ? nil : point
       ended = nil
     }
     guard let pid = target else { return }
@@ -114,7 +119,14 @@ final class PreviewPageTurn {
     return active() == pid
   }
 
+  func moved(to point: CGPoint) {
+    // vx-bot/NOTE: Lifting the second finger can produce a final mouse delta.
+    guard let anchor, hypot(point.x - anchor.x, point.y - anchor.y) > 5 else { return }
+    cancel()
+  }
+
   func cancel() {
+    anchor = nil
     pending?.cancel()
     pending = nil
     queue.removeAll()

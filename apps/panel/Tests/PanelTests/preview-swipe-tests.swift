@@ -38,7 +38,7 @@ import Testing
 
   @Test func jitterReversalAndNonHorizontalMovementStayScrolls() {
     for movement in [
-      [packet(2, x: 79)], [packet(2, x: -150), packet(2, x: 140)],
+      [packet(2, x: 59)], [packet(2, x: -150), packet(2, x: 140)],
       [packet(2, x: 100, y: -200)], [packet(2, x: -120, y: 120)],
     ] {
       var swipe = PreviewSwipe()
@@ -55,6 +55,17 @@ import Testing
       packet(1), packet(2, x: -120), packet(8), packet(4),
     ] {
       #expect(swipe.update(event) == nil)
+    }
+  }
+
+  @Test func shortFlickNeedsSpeedAndDirection() {
+    let start = ContinuousClock.now
+    for (x, ms, expected): (Int, Int, PreviewSwipe.Direction?) in [
+      (-72, 75, .next), (72, 75, .previous), (-72, 230, nil), (39, 20, nil),
+    ] {
+      var swipe = PreviewSwipe()
+      _ = swipe.update(packet(1, x: x), now: start)
+      #expect(swipe.update(packet(4), now: start + .milliseconds(ms)) == expected)
     }
   }
 
@@ -175,6 +186,19 @@ import Testing
     receiver.scroll(ScrollPacket(x: 0, y: 0, phase: 4), at: point)
     await pages.pending?.value
     #expect(time > start)
+  }
+
+  @Test func smallLiftOffDriftDoesNotCancelPendingInput() async {
+    for delta: CGFloat in [1, 4, 20] {
+      var deliveries = 0
+      let pages = PreviewPageTurn(now: { start }, active: { 12 }, canTurn: { _, _ in true })
+      let receiver = NativeGestureReceiver(pages: pages, deliver: { _ in deliveries += 1 })
+      receiver.scroll(ScrollPacket(x: -150, y: 0, phase: 1), at: point)
+      receiver.scroll(ScrollPacket(x: 0, y: 0, phase: 4), at: point)
+      pages.moved(to: CGPoint(x: point.x + delta, y: point.y))
+      await pages.pending?.value
+      #expect(deliveries == (delta > 5 ? 0 : 1))
+    }
   }
 
   @Test func interruptedOrUnfocusedSwipeNeverPostsLate() async {

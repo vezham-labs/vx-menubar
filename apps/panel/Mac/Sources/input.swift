@@ -326,7 +326,7 @@ final class RemotePointer {
       return fraction
     }
     guard cursor.point != previous else { return nil }
-    gestures.pages.cancel()
+    gestures.pages.moved(to: cursor.point)
     let delta = CGPoint(x: cursor.point.x - previous.x, y: cursor.point.y - previous.y)
     if let press = cursor.buttons.last {
       mouse(press.right ? .rightMouseDragged : .leftMouseDragged, press: press, delta: delta)
