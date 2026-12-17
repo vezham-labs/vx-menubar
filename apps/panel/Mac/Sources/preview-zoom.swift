@@ -188,28 +188,7 @@ actor PreviewPage {
 
   private struct SpreadTarget {
     let page: AXUIElement
-    let counter: (page: AXUIElement, selection: AXUIElement)?
-  }
-
-  // vx-bot/NOTE: Showing the already visible partner as a whole page can
-  // make Preview redraw it before updating the counter. Resolve its content
-  // group ahead of time, but never use that group to turn the spread.
-  private func counterSelection(in page: AXUIElement) -> AXUIElement {
-    var children: CFArray?
-    guard
-      AXUIElementCopyAttributeValues(
-        page, kAXChildrenAttribute as CFString, 0, 2, &children
-      ) == .success, let items = children as? [AXUIElement], items.count == 1,
-      let group = items.first
-    else { return page }
-    AXUIElementSetMessagingTimeout(group, 0.06)
-    var names: CFArray?
-    guard value(group, kAXRoleAttribute) as? String == kAXGroupRole,
-      let parent = element(group, kAXParentAttribute), CFEqual(parent, page),
-      AXUIElementCopyActionNames(group, &names) == .success,
-      (names as? [String])?.contains(NSAccessibility.Action.scrollToVisibleAction.rawValue) == true
-    else { return page }
-    return group
+    let counter: AXUIElement?
   }
 
   private struct Spread {
@@ -301,10 +280,7 @@ actor PreviewPage {
     func target(_ far: Int?, toward direction: PreviewSwipe.Direction) -> SpreadTarget? {
       guard let far, let page = self.page(document, far) else { return nil }
       let desired = Self.counterIndex(from: index + offset, toward: direction, count: count)
-      guard desired != far, let partner = self.page(document, desired) else {
-        return SpreadTarget(page: page, counter: nil)
-      }
-      return SpreadTarget(page: page, counter: (partner, counterSelection(in: partner)))
+      return SpreadTarget(page: page, counter: desired == far ? nil : self.page(document, desired))
     }
     let previous = target(targets.previous, toward: .previous)
     let next = target(targets.next, toward: .next)
@@ -349,11 +325,34 @@ actor PreviewPage {
     AXUIElementSetMessagingTimeout(app, Self.renderTimeout)
     let pair = visiblePages(document)
     guard pair.count == 2, pair.contains(where: { CFEqual($0, target) }),
-      pair.contains(where: { CFEqual($0, counter.page) }),
-      let focused = element(app, kAXFocusedWindowAttribute), CFEqual(focused, window)
+      pair.contains(where: { CFEqual($0, counter) })
     else { return true }
-    _ = reveal(counter.selection)
+    let selection = counterSelection(in: counter)
+    guard let focused = element(app, kAXFocusedWindowAttribute), CFEqual(focused, window)
+    else { return true }
+    _ = reveal(selection)
     return true
+  }
+
+  // vx-bot/NOTE: Showing the already visible partner as a whole page can
+  // make Preview redraw it before updating the counter. Inspect the content
+  // group only after the turn so offscreen pages need no extra work.
+  private func counterSelection(in page: AXUIElement) -> AXUIElement {
+    var children: CFArray?
+    guard
+      AXUIElementCopyAttributeValues(
+        page, kAXChildrenAttribute as CFString, 0, 2, &children
+      ) == .success, let items = children as? [AXUIElement], items.count == 1,
+      let group = items.first
+    else { return page }
+    AXUIElementSetMessagingTimeout(group, 0.06)
+    var names: CFArray?
+    guard value(group, kAXRoleAttribute) as? String == kAXGroupRole,
+      let parent = element(group, kAXParentAttribute), CFEqual(parent, page),
+      AXUIElementCopyActionNames(group, &names) == .success,
+      (names as? [String])?.contains(NSAccessibility.Action.scrollToVisibleAction.rawValue) == true
+    else { return page }
+    return group
   }
 
   private static let renderTimeout: Float = 0.45
