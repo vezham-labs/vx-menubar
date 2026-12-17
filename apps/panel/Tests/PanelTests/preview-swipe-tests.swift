@@ -1,0 +1,181 @@
+import AppKit
+import LinkKit
+import Testing
+
+@testable import Panel
+
+@Suite struct PreviewSwipeTests {
+  private func packet(_ phase: Int64, x: Int = 0, y: Int = 0, momentum: Int64 = 0) -> ScrollPacket {
+    ScrollPacket(x: x, y: y, phase: phase, momentum: momentum)
+  }
+
+  @Test func coalescingPreservesTheThresholdAndTurnsOnlyOnRelease() {
+    for deltas in [[-80], [-10, -30, -40]] {
+      var swipe = PreviewSwipe()
+      #expect(swipe.update(packet(128)) == nil)
+      #expect(swipe.update(packet(1)) == nil)
+      for x in deltas {
+        #expect(swipe.update(packet(2, x: x, y: 1)) == nil)
+      }
+      #expect(swipe.update(packet(4)) == .next)
+      #expect(swipe.update(packet(4)) == nil)
+    }
+  }
+
+  @Test func momentumCannotRepeatATurnOrBlockTheNextSwipe() {
+    var swipe = PreviewSwipe()
+    let start = ContinuousClock.now
+    #expect(swipe.update(packet(1, x: -100), now: start) == nil)
+    #expect(swipe.update(packet(4), now: start) == .next)
+    for phase: Int64 in [1, 2, 3] {
+      #expect(swipe.update(packet(0, x: -120, momentum: phase), now: start) == nil)
+    }
+    let next = start + .milliseconds(40)
+    #expect(swipe.update(packet(1), now: next) == nil)
+    #expect(swipe.update(packet(2, x: 120), now: next) == nil)
+    #expect(swipe.update(packet(4), now: next) == .previous)
+  }
+
+  @Test func jitterReversalAndNonHorizontalMovementStayScrolls() {
+    for movement in [
+      [packet(2, x: 79)], [packet(2, x: -150), packet(2, x: 140)],
+      [packet(2, x: 100, y: -200)], [packet(2, x: -120, y: 120)],
+    ] {
+      var swipe = PreviewSwipe()
+      for event in [packet(1)] + movement + [packet(4)] {
+        #expect(swipe.update(event) == nil)
+      }
+    }
+  }
+
+  @Test func wheelsMissingStartsAndCancellationsCannotTurn() {
+    var swipe = PreviewSwipe()
+    for event in [
+      packet(0, x: 120), packet(128), packet(2, x: 120), packet(4),
+      packet(1), packet(2, x: -120), packet(8), packet(4),
+    ] {
+      #expect(swipe.update(event) == nil)
+    }
+  }
+
+  @Test func staleReleaseCannotCompleteASwipe() {
+    var swipe = PreviewSwipe()
+    let start = ContinuousClock.now
+    #expect(swipe.update(packet(1), now: start) == nil)
+    #expect(swipe.update(packet(2, x: 120), now: start) == nil)
+    #expect(swipe.update(packet(4), now: start + .seconds(2)) == nil)
+  }
+
+  @Test func horizontalFitAllowsOnePointOfRoundingAndVerticalOverflow() {
+    let viewport = CGRect(x: 100, y: 50, width: 600, height: 400)
+    let point = CGPoint(x: 300, y: 200)
+    func fits(_ width: CGFloat, x: CGFloat = 100) -> Bool {
+      let document = CGRect(x: x, y: 0, width: width, height: 900)
+      return PreviewPage.fits(document: document, viewport: viewport, at: point)
+    }
+    #expect(fits(600))
+    #expect(fits(601))
+    #expect(!fits(601.5))
+    #expect(!fits(602, x: 99))
+    #expect(!fits(900))
+    #expect(!fits(900, x: -200))
+  }
+
+  @Test func pointerMustBeInsideBothDocumentAndViewport() {
+    let viewport = CGRect(x: 100, y: 50, width: 600, height: 400)
+    let document = CGRect(x: 150, y: 0, width: 500, height: 900)
+    let point = CGPoint(x: 300, y: 200)
+    #expect(PreviewPage.fits(document: document, viewport: viewport, at: point))
+    #expect(!PreviewPage.fits(document: .zero, viewport: viewport, at: point))
+    #expect(!PreviewPage.fits(document: document, viewport: .zero, at: point))
+    for outside in [CGPoint(x: 120, y: 200), CGPoint(x: 300, y: 500)] {
+      #expect(!PreviewPage.fits(document: document, viewport: viewport, at: outside))
+    }
+  }
+}
+
+@Suite @MainActor struct PreviewSwipeDeliveryTests {
+  private let point = CGPoint(x: 150, y: 67)
+  private let start = ContinuousClock.now
+
+  @Test func twoSwipesInOneBatchDeliverOrderedNativeEventsAndAllScrolls() async throws {
+    var swipes = [CGEvent]()
+    var scrolls = [CGEvent]()
+    let pages = PreviewPageTurn(now: { start }, active: { 12 }, canTurn: { _, _ in true })
+    let gestures = NativeGestureReceiver(pages: pages, deliver: { swipes.append($0) })
+    let pointer = RemotePointer(
+      gestures: gestures, bounds: { CGRect(x: 0, y: 0, width: 400, height: 301) },
+      post: { scrolls.append($0) })
+    pointer.enter(at: 0.5, from: .full)
+    scrolls.removeAll()
+    for x in [-100, 100] {
+      pointer.scroll(ScrollPacket(x: 0, y: 0, phase: 1))
+      pointer.scroll(ScrollPacket(x: x, y: 0, phase: 2))
+      pointer.scroll(ScrollPacket(x: 0, y: 0, phase: 4))
+      pointer.scroll(ScrollPacket(x: x, y: 0, momentum: 1))
+      pointer.scroll(ScrollPacket(x: 0, y: 0, momentum: 3))
+    }
+    #expect(scrolls.count == 10 && scrolls.allSatisfy { $0.type == .scrollWheel })
+    #expect(swipes.isEmpty)
+    await pages.pending?.value
+    #expect(swipes.count == 2)
+    #expect(swipes.allSatisfy { $0.location == CGPoint(x: 12, y: 150) && $0.flags.isEmpty })
+    let events = swipes.compactMap { NSEvent(cgEvent: $0) }
+    #expect(events.allSatisfy { $0.type == .swipe && $0.deltaX == 0 })
+    #expect(events.map { $0.deltaY } == [-1, 1])
+  }
+
+  @Test func simultaneousDiscreteSwipeCannotDoubleTurnOrOverridePan() async throws {
+    let event = makeTestGesture(kind: 16, phase: 1)
+    event.setIntegerValueField(CGEventField(rawValue: 115)!, value: 4)
+    let packet = try #require(NativeGestureSource().capture(event))
+    for fits in [true, false] {
+      for during in [true, false] {
+        var output = [CGEvent]()
+        let pages = PreviewPageTurn(now: { start }, active: { 12 }, canTurn: { _, _ in fits })
+        let receiver = NativeGestureReceiver(
+          pages: pages, isPreview: { true }, deliver: { output.append($0) })
+        receiver.scroll(ScrollPacket(x: -150, y: 0, phase: 1), at: point)
+        if during { receiver.receive(packet, at: point) }
+        receiver.scroll(ScrollPacket(x: 0, y: 0, phase: 4), at: point)
+        await pages.pending?.value
+        if !during { receiver.receive(packet, at: point) }
+        #expect(output.count == (fits ? 1 : 0))
+      }
+    }
+  }
+
+  @Test func slowLayoutCheckDropsAnExpiredTurn() async {
+    var time = start
+    let pages = PreviewPageTurn(
+      now: { time }, active: { 12 },
+      canTurn: { _, _ in
+        time += .milliseconds(201)
+        return true
+      })
+    let receiver = NativeGestureReceiver(
+      pages: pages,
+      deliver: { _ in
+        Issue.record("Posted a late swipe")
+      })
+    receiver.scroll(ScrollPacket(x: -150, y: 0, phase: 1), at: point)
+    receiver.scroll(ScrollPacket(x: 0, y: 0, phase: 4), at: point)
+    await pages.pending?.value
+    #expect(time > start)
+  }
+
+  @Test func interruptedOrUnfocusedSwipeNeverPostsLate() async {
+    for interrupt in [true, false] {
+      var output = [CGEvent]()
+      var front: pid_t? = 12
+      let pages = PreviewPageTurn(now: { start }, active: { front }, canTurn: { _, _ in true })
+      let receiver = NativeGestureReceiver(pages: pages, deliver: { output.append($0) })
+      receiver.scroll(ScrollPacket(x: -150, y: 0, phase: 1), at: point)
+      receiver.scroll(ScrollPacket(x: 0, y: 0, phase: 4), at: point)
+      let pending = pages.pending
+      if interrupt { receiver.cancel(at: point) } else { front = nil }
+      await pending?.value
+      #expect(output.isEmpty)
+    }
+  }
+}

@@ -92,6 +92,7 @@ struct NativeGestureSource {
 final class NativeGestureReceiver {
   private let deliver: (CGEvent) -> Void
   private let pinch: PinchDelivery
+  let pages: PreviewPageTurn
   private var deadline = ContinuousClock.now
   private var dock: DockSwipe
   private let isPreview: () -> Bool
@@ -105,6 +106,7 @@ final class NativeGestureReceiver {
 
   init(
     dock: DockSwipe = DockSwipe(),
+    pages: PreviewPageTurn = PreviewPageTurn(),
     pinchInterval: Duration = .zero,
     isPreview: @escaping () -> Bool = {
       NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.Preview"
@@ -112,9 +114,22 @@ final class NativeGestureReceiver {
     deliver: @escaping (CGEvent) -> Void
   ) {
     self.dock = dock
+    self.pages = pages
     self.isPreview = isPreview
     self.deliver = deliver
     self.pinch = PinchDelivery(interval: pinchInterval, isPreview: isPreview, deliver: deliver)
+  }
+
+  func scroll(_ packet: ScrollPacket, at point: CGPoint) {
+    pages.observe(packet, at: point) { [weak self] direction in
+      guard let self, let event = CGEvent(source: nil) else { return }
+      event.type = CGEventType(rawValue: GestureStream.gesture)!
+      event.flags = []
+      event.setIntegerValueField(GestureStream.subtype, value: 16)
+      event.setIntegerValueField(GestureStream.phase, value: 1)
+      event.setIntegerValueField(GestureStream.direction, value: direction == .next ? 2 : 1)
+      send(event, at: point)
+    }
   }
 
   @discardableResult
@@ -131,6 +146,7 @@ final class NativeGestureReceiver {
       navigate(event, phase: phase, at: point)
       return true
     }
+    if stream != .fluid { pages.cancel() }
     if phase & 1 != 0, let prior = active.removeValue(forKey: stream),
       let end = stream.cancellation(prior)
     {
@@ -174,6 +190,7 @@ final class NativeGestureReceiver {
     // terminator as another previous page, even when the phase is cancelled.
     guard direction != 0, phase & 8 == 0 else { return }
     if isPreview() && (direction == 4 || direction == 8) {
+      guard !pages.accompaniesScroll() else { return }
       // Preview uses the vertical sign for page changes. Left advances, right returns.
       event.setIntegerValueField(GestureStream.direction, value: direction == 4 ? 2 : 1)
     }
@@ -181,6 +198,7 @@ final class NativeGestureReceiver {
   }
 
   func cancel(at point: CGPoint) {
+    pages.cancel()
     timeout?.cancel()
     timeout = nil
     let pending = active

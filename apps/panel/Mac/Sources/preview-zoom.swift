@@ -44,7 +44,7 @@ struct PreviewRoundTrip {
   }
 }
 
-// vx-bot/NOTE: Read only the first page's geometry in the focused PDF.
+// vx-bot/NOTE: Read only layout geometry in the focused PDF.
 // Keep Accessibility IPC off the event tap and never fetch document text.
 actor PreviewPage {
   let pid: pid_t
@@ -72,7 +72,59 @@ actor PreviewPage {
     return PreviewRoundTrip.adjustment(from: original, to: size)
   }
 
+  // vx-bot/NOTE: A single page can fit while its two-page spread still pans.
+  // Check the full document against the viewport, even at either scroll limit.
+  nonisolated static func fits(document: CGRect, viewport: CGRect, at point: CGPoint) -> Bool {
+    !document.isEmpty && !viewport.isEmpty && viewport.contains(point) && document.contains(point)
+      && document.width <= viewport.width + 1
+      && document.minX >= viewport.minX - 1 && document.maxX <= viewport.maxX + 1
+  }
+
+  @concurrent static func allowsTurn(pid: pid_t, at point: CGPoint) async -> Bool {
+    let page = PreviewPage(pid: pid)
+    return await page.canTurn(at: point)
+  }
+
+  private func canTurn(at point: CGPoint) -> Bool {
+    guard let (document, _) = focusedPDF(),
+      let parent = value(document, kAXParentAttribute),
+      CFGetTypeID(parent) == AXUIElementGetTypeID()
+    else { return false }
+    let scroll = parent as! AXUIElement
+    AXUIElementSetMessagingTimeout(scroll, 0.085)
+    var bar: CFTypeRef?
+    let status = AXUIElementCopyAttributeValue(
+      scroll, kAXHorizontalScrollBarAttribute as CFString, &bar)
+    guard
+      status == .noValue || status == .attributeUnsupported || (status == .success && bar == nil),
+      value(scroll, kAXRoleAttribute) as? String == kAXScrollAreaRole,
+      let bounds = frame(document), let viewport = frame(scroll)
+    else { return false }
+    return Self.fits(document: bounds, viewport: viewport, at: point)
+  }
+
+  private func frame(_ item: AXUIElement) -> CGRect? {
+    var origin = CGPoint.zero
+    guard let raw = value(item, kAXPositionAttribute), CFGetTypeID(raw) == AXValueGetTypeID(),
+      AXValueGetValue(raw as! AXValue, .cgPoint, &origin), let size = size(item)
+    else { return nil }
+    return CGRect(origin: origin, size: size)
+  }
+
+  private func size(_ item: AXUIElement) -> CGSize? {
+    var size = CGSize.zero
+    guard let raw = value(item, kAXSizeAttribute), CFGetTypeID(raw) == AXValueGetTypeID(),
+      AXValueGetValue(raw as! AXValue, .cgSize, &size)
+    else { return nil }
+    return size
+  }
+
   private func measure() -> (AXUIElement, CGSize)? {
+    guard let (_, page) = focusedPDF(), let size = size(page) else { return nil }
+    return (page, size)
+  }
+
+  private func focusedPDF() -> (AXUIElement, AXUIElement)? {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.085)
     guard let focus = value(app, kAXFocusedUIElementAttribute),
@@ -90,12 +142,8 @@ actor PreviewPage {
       let page = (pages as? [AXUIElement])?.first
     else { return nil }
     AXUIElementSetMessagingTimeout(page, 0.085)
-    guard value(page, kAXRoleAttribute) as? String == "AXPage",
-      let raw = value(page, kAXSizeAttribute), CFGetTypeID(raw) == AXValueGetTypeID()
-    else { return nil }
-    var size = CGSize.zero
-    guard AXValueGetValue(raw as! AXValue, .cgSize, &size) else { return nil }
-    return (page, size)
+    guard value(page, kAXRoleAttribute) as? String == "AXPage" else { return nil }
+    return (document, page)
   }
 
   private func value(_ item: AXUIElement, _ attribute: String) -> CFTypeRef? {

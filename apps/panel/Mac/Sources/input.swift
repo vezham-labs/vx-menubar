@@ -326,6 +326,7 @@ final class RemotePointer {
       return fraction
     }
     guard cursor.point != previous else { return nil }
+    gestures.pages.cancel()
     let delta = CGPoint(x: cursor.point.x - previous.x, y: cursor.point.y - previous.y)
     if let press = cursor.buttons.last {
       mouse(press.right ? .rightMouseDragged : .leftMouseDragged, press: press, delta: delta)
@@ -337,6 +338,7 @@ final class RemotePointer {
 
   func button(_ right: Bool, down: Bool, count: Int) {
     guard active, let press = cursor.press(right: right, down: down, count: count) else { return }
+    gestures.pages.cancel()
     mouse(
       right ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .leftMouseDown : .leftMouseUp),
       press: press)
@@ -377,6 +379,9 @@ final class RemotePointer {
     event.location = cursor.point
     event.flags = keyboard.flags
     post(event)
+    if cursor.buttons.isEmpty && keyboard.flags.isEmpty {
+      gestures.scroll(packet, at: cursor.point)
+    }
   }
 
   func gesture(_ packet: NativeGesture) {
@@ -392,6 +397,7 @@ final class RemotePointer {
   func key(_ code: UInt16, down: Bool, mask: UInt64, repeating: Bool) {
     guard active, let stroke = keyboard.change(code, down: down, mask: mask, repeating: repeating)
     else { return }
+    gestures.pages.cancel()
     send(stroke)
   }
 
