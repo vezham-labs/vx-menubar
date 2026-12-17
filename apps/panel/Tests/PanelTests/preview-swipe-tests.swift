@@ -98,6 +98,22 @@ import Testing
     }
   }
 
+  @Test func onlyAnEmptyGroupOwnedByTheTargetPageCanSelectItsCounter() {
+    let page = AXUIElementCreateApplication(getpid())
+    func matches(_ size: CGSize, parent: AXUIElement, role: String = kAXGroupRole) -> Bool {
+      var size = size
+      guard let value = AXValueCreate(.cgSize, &size) else { return false }
+      return PreviewPage.isCounterGroup([role, parent, value] as CFArray, in: page)
+    }
+
+    #expect(matches(.zero, parent: page))
+    #expect(!matches(CGSize(width: 224, height: 440), parent: page))
+    #expect(!matches(.zero, parent: AXUIElementCreateSystemWide()))
+    #expect(!matches(.zero, parent: page, role: kAXStaticTextRole))
+    #expect(!PreviewPage.isCounterGroup(nil, in: page))
+    #expect(!PreviewPage.isCounterGroup([kAXGroupRole, page, NSNull()] as CFArray, in: page))
+  }
+
   @Test func counterFollowsTheSelectedPageInBothDirections() {
     for selected in [25, 26] {
       let next = PreviewPage.counterIndex(from: selected, toward: .next, count: 267)

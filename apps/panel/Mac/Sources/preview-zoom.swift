@@ -371,13 +371,28 @@ actor PreviewPage {
       let group = items.first
     else { return page }
     AXUIElementSetMessagingTimeout(group, 0.06)
+    let keys = [kAXRoleAttribute, kAXParentAttribute, kAXSizeAttribute] as CFArray
+    var attributes: CFArray?
     var names: CFArray?
-    guard value(group, kAXRoleAttribute) as? String == kAXGroupRole,
-      let parent = element(group, kAXParentAttribute), CFEqual(parent, page),
+    guard AXUIElementCopyMultipleAttributeValues(group, keys, [], &attributes) == .success,
+      Self.isCounterGroup(attributes, in: page),
       AXUIElementCopyActionNames(group, &names) == .success,
       (names as? [String])?.contains(NSAccessibility.Action.scrollToVisibleAction.rawValue) == true
     else { return page }
     return group
+  }
+
+  // vx-bot/NOTE: Preview reports success for Show on visible text without
+  // selecting its page. Only an empty group can stand in for the page.
+  nonisolated static func isCounterGroup(_ attributes: CFArray?, in page: AXUIElement) -> Bool {
+    var size = CGSize.zero
+    guard let fields = attributes as? [CFTypeRef], fields.count == 3,
+      fields[0] as? String == kAXGroupRole,
+      CFGetTypeID(fields[1]) == AXUIElementGetTypeID(), CFEqual(fields[1], page),
+      CFGetTypeID(fields[2]) == AXValueGetTypeID(),
+      AXValueGetValue(fields[2] as! AXValue, .cgSize, &size)
+    else { return false }
+    return size == .zero
   }
 
   private static let renderTimeout: Float = 0.45
