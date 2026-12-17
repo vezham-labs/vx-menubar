@@ -87,6 +87,8 @@ In **Two Pages**, when both axes fit, Panel checks the visible page indices and 
 
 Panel matches the visible pages’ localized Accessibility labels against Preview’s window title to identify the current page. If the labels are missing or ambiguous, it uses the first visible page. It moves that index by two, stopping at the first or last page. A reversal or cancellation uses the direction back to the original spread to choose which page to paint first. Panel then restores the initial selection. At a cover or unpaired last page there is only one possible selection.
 
+When a turn needs two pages, Panel requests both page references together. If either is missing or the references are identical, that direction is unavailable for the gesture. The next gesture checks again. This also prevents a discrete swipe from bypassing the check.
+
 Panel first asks Preview to show the far page in the direction of travel to reduce blank frames while decoding large scans. If the counter belongs on the other page, Panel checks that the same window is focused in Preview and both target pages are visible together. Panel can use the partner’s single content group if it has zero size, belongs to the partner page and supports the native Show action. This lets Preview update its selection without a second whole-page request. Otherwise Panel asks Preview to show the partner page directly. For example, from page 26, Preview can briefly show 29 before settling on 28. From 27 it goes directly to 29. The check allows up to 450 ms for Preview to respond. A failed check leaves the spread alone. There is no delayed retry.
 
 The same targeted action works over an inactive Preview window if it still owns the point and the document is Preview’s focused document. Panel checks the window, viewport and visible page again before changing the spread. It discards a stale target and suppresses a second turn from lift, momentum or a simultaneous discrete swipe.
@@ -94,6 +96,12 @@ The same targeted action works over an inactive Preview window if it still owns 
 In the foreground, **Single Page** and layouts without these page controls use one Quartz swipe on release. The swipe uses the same undocumented Quartz gesture fields as other Link gestures. Panel does not synthesize keyboard shortcuts. A vertical swipe turns a page only when the document fits and Preview exposes no vertical scroll bar. When the document extends vertically, Preview receives the original vertical scroll events, including momentum.
 
 To check a fitted spread, choose **Two Pages**, zoom out until you can see margins on all sides and start over a page. Swipe slowly, pause with two fingers down and check that the new spread is already visible. Lift and verify there is no second turn. Repeat, reversing before lifting. Check both axes for white strips at the margins. Zoom in beyond the viewport height and check that vertical motion pans the document. Check **Continuous Scroll** separately.
+
+##### Incomplete spread checks on 18 December 2026
+
+We simulated Preview withholding page 4 on a swipe from 2. The previous receiver selected 5. With `87b6ce1`, Preview stayed on 2 and then moved to 4 when we repeated the swipe with both references present.
+
+With complete pairs, we replayed 48 transitions each on the Air and attached Dell, including text over scans, reversals and cancellations. All 96 ended on the intended page with both colors correct. None of the 3,061 sampled frames showed a white page. One Dell sequence lacked its final title reading and was repeated. The largest sample gap was 58.4 ms. Preview still briefly showed the adjacent number on 23 Air turns and 14 Dell turns. We also verified both document boundaries and zoomed panning.
 
 ##### Selectable text and scans on 18 December 2026
 
