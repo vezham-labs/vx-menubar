@@ -75,9 +75,17 @@ actor PreviewPage {
   // vx-bot/NOTE: A single page can fit while its two-page spread still pans.
   // Check the full document against the viewport, even at either scroll limit.
   nonisolated static func fits(document: CGRect, viewport: CGRect, at point: CGPoint) -> Bool {
-    !document.isEmpty && !viewport.isEmpty && viewport.contains(point) && document.contains(point)
-      && document.width <= viewport.width + 1
-      && document.minX >= viewport.minX - 1 && document.maxX <= viewport.maxX + 1
+    guard !document.isEmpty, !viewport.isEmpty, viewport.contains(point),
+      document.intersects(viewport), document.width <= viewport.width + 1
+    else { return false }
+    // vx-bot/NOTE: Elastic overscroll can displace a fitted PDF by hundreds
+    // of points on release. Its width stays fixed during the bounce.
+    var page = document
+    if abs(document.width - viewport.width) <= 1 {
+      page.origin.x = viewport.minX
+      page.size.width = viewport.width
+    }
+    return page.contains(point)
   }
 
   @concurrent static func allowsTurn(pid: pid_t, at point: CGPoint) async -> Bool {

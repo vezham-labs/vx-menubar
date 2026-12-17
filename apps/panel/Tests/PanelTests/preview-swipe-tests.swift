@@ -81,6 +81,19 @@ import Testing
     #expect(!fits(900, x: -200))
   }
 
+  @Test func elasticOffsetDoesNotTurnAFittedPageIntoAPan() {
+    let viewport = CGRect(x: 200, y: 100, width: 834, height: 500)
+    for dx: CGFloat in [-227, 227] {
+      let shifted = viewport.offsetBy(dx: dx, dy: 0)
+      for x: CGFloat in [215, 610, 1020] {
+        let point = CGPoint(x: x, y: 225)
+        #expect(PreviewPage.fits(document: shifted, viewport: viewport, at: point))
+        let zoomed = shifted.insetBy(dx: -160, dy: 0)
+        #expect(!PreviewPage.fits(document: zoomed, viewport: viewport, at: point))
+      }
+    }
+  }
+
   @Test func pointerMustBeInsideBothDocumentAndViewport() {
     let viewport = CGRect(x: 100, y: 50, width: 600, height: 400)
     let document = CGRect(x: 150, y: 0, width: 500, height: 900)
