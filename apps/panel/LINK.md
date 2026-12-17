@@ -100,6 +100,26 @@ Panel passes vertical motion, reversals and completion to the Dock without keybo
 
 This test used an explicit change to the mini’s gesture preference. Panel leaves system preferences alone. See [Apple’s trackpad settings](https://support.apple.com/guide/mac-help/mchlp1226/mac) and [Mac Mouse Fix’s App Exposé notes](https://github.com/noah-nuebling/mac-mouse-fix/blob/master/Readme.md#L148-L156).
 
+#### Wi-Fi input to presentation
+
+We compared the receivers from `afd1eec` and `3dc2477` in an isolated fixture. An Air sent generated one-pixel scroll updates at a target of 120 per second over an encrypted LinkKit channel to a mini. The mini reconstructed Quartz events and passed them directly to an AppKit view that advanced a Metal strip. The local control used the same view and events on the mini without a network hop. The endpoint was the [drawable presentation timestamp](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime). This measures generated input through presentation in the fixture. It excludes physical input capture, global event injection and arbitrary apps. Apple Universal Control was outside this test.
+
+Each network run sent 415 inputs and excluded 30 warmups. Coalesced inputs share the frame that included their movement. We bounded the clock offset using 30 timestamp exchanges before each stream and 30 after it. The midpoint estimate has up to ±3.6 ms of clock uncertainty assuming negligible drift during each run. We alternated decoder versions in blocks of eight and reversed the order for the second 2.4 GHz block. All timings below are in milliseconds.
+
+| Path                          | Decoder | Inputs | Median |   p95 |    p99 |    Max |
+| ----------------------------- | ------- | -----: | -----: | ----: | -----: | -----: |
+| Native local on mini          | Direct  |    770 |  11.54 | 14.46 |  15.89 |  21.36 |
+| Both on 2.4 GHz               | Before  |  3,080 |  17.96 | 90.90 | 125.78 | 164.74 |
+| Both on 2.4 GHz               | Updated |  3,080 |  19.11 | 87.47 | 123.13 | 240.19 |
+| Air on 5 GHz, mini on 2.4 GHz | Before  |  1,540 |  18.17 | 92.79 | 106.73 | 122.76 |
+| Air on 5 GHz, mini on 2.4 GHz | Updated |  1,540 |  18.25 | 94.10 | 109.01 | 124.53 |
+
+The first block favored the old decoder at p95, and the second favored the new one. During the second block a build was running on the Air. In the mixed-band comparison the test listener stopped after three completed runs. The remaining five ran on another port. The Air returned to its original network afterward. These measurements do not establish a consistent end-to-end improvement.
+
+The updated 2.4 GHz path reached the receiver at p95 in 74.48 ms, before the test view handled the event. Separate peer pings also showed delays over 300 ms. We tested TCP acknowledgment behavior, network traffic classes and extra return traffic. None consistently reduced the stalls, so production network settings remain unchanged.
+
+To isolate decoder cost, we reconstructed the 4,400 read sizes observed in the two 2.4 GHz blocks. Of these, 488 contained multiple updates. After warmup we replayed each batch four times per version in alternating order. Both versions produced identical scroll totals. For the multi-update reads, p95 decode time fell from 45.67 to 32.42 microseconds on the mini and from 155.04 to 22.00 microseconds on the Air. The optimization reuses an identical motion frame only within the same read. It adds no timer and preserves pointer deltas and scroll boundaries.
+
 ### Physical checks
 
 Use a physical trackpad and watch both screens. Record any unsupported gesture or local action, including the app and macOS version. A decoded event alone cannot demonstrate that a remote app or the Dock accepted it.
