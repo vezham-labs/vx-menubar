@@ -457,3 +457,33 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   share.disconnect()
   #expect(!share.prepare { SharedItem(kind: .file, name: "b", data: Data()) })
 }
+
+@Test @MainActor func directWiFiIsLocalToOneSavedPair() throws {
+  let suite = "link.wifi." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+  let mini = TrustedPeer(id: UUID(), name: "Mini", receiving: true, enabled: true)
+  let other = TrustedPeer(id: UUID(), name: "Other", receiving: false, enabled: true)
+  for mac in [mini, other] { try store.save(mac, secret: Channel.makeCode()) }
+  var opened = [UUID: Int]()
+  let pool = Connections(store: store) { mac, _, _ in opened[mac.id, default: 0] += 1 }
+  let link = LinkModel(defaults: defaults, storage: store, pool: pool)
+  link.start()
+  defer { link.shutdown() }
+  #expect(link.directWiFi.isEmpty)
+  link.setDirectWiFi(mini, enabled: true)
+  link.setDirectWiFi(mini, enabled: true)
+  #expect(pool.prefersDirectWiFi(mini.id))
+  #expect(!pool.prefersDirectWiFi(other.id))
+  #expect(opened == [mini.id: 2, other.id: 1])
+  #expect(LinkModel(defaults: defaults, storage: store).directWiFi == [mini.id])
+  link.setPausedAll(true)
+  link.setDirectWiFi(mini, enabled: false)
+  #expect(!pool.prefersDirectWiFi(mini.id))
+  #expect(opened[mini.id] == 2)
+  link.setDirectWiFi(mini, enabled: true)
+  link.forget(mini)
+  #expect(link.directWiFi.isEmpty)
+  #expect(defaults.object(forKey: "panel.link.directWiFi." + mini.id.uuidString) == nil)
+}

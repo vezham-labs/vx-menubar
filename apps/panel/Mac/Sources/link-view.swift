@@ -198,6 +198,25 @@ private struct SavedMac: View {
           Button(peer.enabled ? "Pause" : "Resume") { link.setEnabled(peer, !peer.enabled) }
           Button("Forget…", role: .destructive) { confirming = true }
         }.controlSize(.small).buttonStyle(.borderless)
+        if peer.enabled {
+          Toggle(
+            "Try direct Wi-Fi",
+            isOn: Binding(
+              get: { link.directWiFi.contains(peer.id) },
+              set: { link.setDirectWiFi(peer, enabled: $0) })
+          )
+          .help("Turn this on for this pair on both Macs. Changing it reconnects Link.")
+          if link.directWiFi.contains(peer.id) {
+            switch link.transport(for: peer) {
+            case .directWiFi: Text("Using direct Wi-Fi").supporting()
+            case .localNetwork:
+              Text("Using the local network. Enable direct Wi-Fi on both Macs to try it.")
+                .supporting()
+            case .unknown:
+              Text("Enable on both Macs. Link can still use the local network.").supporting()
+            }
+          }
+        }
       }
     }.panelCard()
 

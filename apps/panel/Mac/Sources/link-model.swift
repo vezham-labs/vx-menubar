@@ -36,6 +36,7 @@ final class LinkModel: ObservableObject {
   @Published private(set) var discoveryNotice = ""
   @Published private(set) var peers: [TrustedPeer]
   @Published private(set) var online = Set<UUID>()
+  @Published private(set) var directWiFi = Set<UUID>()
   @Published private(set) var reverseInput: Set<UUID> = []
   @Published private(set) var availableInput = Set<UUID>()
   @Published private(set) var shares = [UUID: LinkShare]()
@@ -93,6 +94,8 @@ final class LinkModel: ObservableObject {
     adding = store.peers.isEmpty
     reverseInput = configured.reverse
     edge = Routes.suggestion(configured.peers, reverse: configured.reverse)
+    directWiFi = Set(store.peers.map(\.id).filter { defaults.bool(forKey: Self.directKey($0)) })
+    connections.prefersDirectWiFi = { [weak self] id in self?.directWiFi.contains(id) == true }
     connections.status = { [weak self] in self?.status($0, connected: $1) }
     connections.message = { [weak self] in self?.receive($1, from: $0) }
     connections.problem = { [weak self] id, reason in
@@ -339,6 +342,34 @@ final class LinkModel: ObservableObject {
     updateState()
   }
 
+  private static func directKey(_ id: UUID) -> String {
+    "panel.link.directWiFi." + id.uuidString
+  }
+
+  func transport(for peer: TrustedPeer) -> LinkTransport {
+    connections.transport(for: peer.id)
+  }
+
+  func setDirectWiFi(_ peer: TrustedPeer, enabled: Bool) {
+    let id = peer.id
+    guard peers.contains(where: { $0.id == id && $0.enabled }),
+      directWiFi.contains(id) != enabled
+    else { return }
+    guard shares[id]?.ready != false, controllingID != id, receivingID != id else {
+      notice = "Finish sharing or return the pointer before changing the connection."
+      return
+    }
+    if enabled {
+      directWiFi.insert(id)
+      defaults.set(true, forKey: Self.directKey(id))
+    } else {
+      directWiFi.remove(id)
+      defaults.removeObject(forKey: Self.directKey(id))
+    }
+    notice = ""
+    connections.reconnect(id)
+  }
+
   func setEnabled(_ peer: TrustedPeer, _ enabled: Bool) {
     update(peer) { $0.enabled = enabled }
   }
@@ -395,6 +426,8 @@ final class LinkModel: ObservableObject {
   func forget(_ peer: TrustedPeer) {
     notice = ""
     inputRoutes.remove(peer.id)
+    directWiFi.remove(peer.id)
+    defaults.removeObject(forKey: Self.directKey(peer.id))
     do {
       try store.forget(peer.id)
     } catch { notice = error.localizedDescription }
