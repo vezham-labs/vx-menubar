@@ -87,7 +87,7 @@ In **Two Pages**, when both axes fit, Panel checks the visible page indices and 
 
 Panel matches the visible pages’ localized Accessibility labels against Preview’s window title to identify the current page. If the labels are missing or ambiguous, it uses the first visible page. It moves that index by two, stopping at the first or last page. A reversal restores the initial selection.
 
-Panel first asks Preview to show the far page in the direction of travel to reduce blank frames while decoding large scans. If the counter belongs on the other page, Panel checks that the same window is focused in Preview and both target pages are visible together before selecting that partner with the same native action. For example, from page 26, Preview can briefly show 29 before settling on 28. From 27 it goes directly to 29. The check allows up to 450 ms for Preview to respond. A failed check leaves the spread alone. There is no delayed retry.
+Panel first asks Preview to show the far page in the direction of travel to reduce blank frames while decoding large scans. If the counter belongs on the other page, Panel checks that the same window is focused in Preview and both target pages are visible together. It then uses the partner’s single content group when Preview exposes one with a matching parent and a native Show action. This lets Preview update its selection without a second whole-page request. Otherwise Panel asks Preview to show the partner page directly. For example, from page 26, Preview can briefly show 29 before settling on 28. From 27 it goes directly to 29. The check allows up to 450 ms for Preview to respond. A failed check leaves the spread alone. There is no delayed retry.
 
 The same targeted action works over an inactive Preview window if it still owns the point and the document is Preview’s focused document. Panel checks the window, viewport and visible page again before changing the spread. It discards a stale target and suppresses a second turn from lift, momentum or a simultaneous discrete swipe.
 
@@ -95,7 +95,24 @@ In the foreground, **Single Page** and layouts without these page controls use o
 
 To check a fitted spread, choose **Two Pages**, zoom out until you can see margins on all sides and start over a page. Swipe slowly, pause with two fingers down and check that the new spread is already visible. Lift and verify there is no second turn. Repeat, reversing before lifting. Check both axes for white strips at the margins. Zoom in beyond the viewport height and check that vertical motion pans the document. Check **Continuous Scroll** separately.
 
-##### Two Pages counter checks on 18 December 2026
+##### Counter timing on 18 December 2026
+
+We compared the receiver from `564f15c` with `3cfa3f0` using the same 68-page scan in Two Pages. For the first three rows and each receiver we replayed eight generated swipes forward and eight back from page 2 and then from page 3. We checked the final number in Preview’s window title, the color on both pages and the toolbar digits in the recorded frames. The Dell was attached to the Air. The third run on the Air overlapped a release build. The last row repeats the 16 turns from page 3 after a gap in the Retina capture.
+
+| Air display and workload | Previous median | Updated median | Updated turns showing the other number | Updated turns with a white page |
+| ------------------------ | --------------: | -------------: | -------------------------------------: | ------------------------------: |
+| Retina                   |           65 ms |          33 ms |                                  14/32 |                            0/32 |
+| Dell                     |           66 ms |          12 ms |                                   9/32 |                            0/32 |
+| Retina during build      |          130 ms |          32 ms |                                  12/32 |                            0/32 |
+| Retina repeat            |           85 ms |          30 ms |                                   7/16 |                            0/16 |
+
+Medians include only turns with a sampled intermediate number. We matched each 32 × 18 point grayscale toolbar crop to the settled starting, adjacent and target page numbers on the same display. We used a maximum mean absolute difference of 1.6 on a scale of 0–255. Duration runs from the first sample of the adjacent number to the next change, using the display timestamps. This is a different measurement from the earlier 113 ms estimate, which counted any intermediate toolbar change.
+
+All 112 updated turns ended on the expected page with the expected colors. None of the 3,063 sampled frames showed a white page by the threshold below. Preview can still show the adjacent number. The first Retina pass had a 663 ms sample gap and an estimated 334 ms counter transition. During the repeat, the largest gap inside a turn was 39.4 ms and the longest observed transition was 34 ms. Short flashes may fall between samples.
+
+A direct request for the desired page removed the intermediate number but flashed white on all four forward trials. In an earlier trial during compilation, inspecting offscreen content groups before the turn coincided with white frames in 7 of 40 turns. The final implementation leaves offscreen content groups alone and only checks the partner after Preview exposes both pages together.
+
+##### Earlier Two Pages counter checks on 18 December 2026
 
 The Air ran Preview on its Retina display and on an attached Dell SE2726D. We used the 68-page scan described below. A generated discrete Quartz swipe in Preview provided a reference for the counter. The Panel runs used generated phased scrolls through the local receiver. The final run on each display covered 32 forward turns from page 2, 12 backward turns from 26 and four turns each way from 3.
 
