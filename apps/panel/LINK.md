@@ -108,6 +108,10 @@ We generated a 68-page test document with identical selectable text on a solid b
 
 The 4,313 samples included 138 frames with the other page number. The median when visible was 16.8 ms on ordinary scan-only turns and 93.4 ms on text over scans. The longest observed transition was 177.2 ms. The largest sample gaps were 60.2 ms on Retina and 57.0 ms on the Dell. Shorter flashes can fall between samples. These checks exercise the receiver on one Mac, without wireless transport or a physical trackpad.
 
+All 64 turns that needed one Show action went directly to the selected number. Of the 64 turns that needed a second Show action, 30 of 32 on Retina and 25 of 32 on the Dell briefly showed the other number.
+
+In a separate experiment we wrapped both actions in an [AppKit animation group](https://developer.apple.com/documentation/appkit/nsanimationcontext) and a Core Animation transaction with implicit animations disabled. These group changes on the calling thread. Preview still displayed the adjacent number in 12 of 24 attempts on Retina and 6 of 16 on the Dell. One Air swipe passed through as a scroll. The repeat completed all eight turns but still had four counter flashes. We excluded this experiment from Panel.
+
 A direct request for the intended page avoided the intermediate number. It left the far page white on all six text-over-scan turns on the Air and none of the six solid-background turns. The two sets had the same accessible text geometry. Text availability alone cannot identify a safe direct turn.
 
 The receiver also stopped at pages 1 and 68 on the Dell and turned inward to 3 and 66. While zoomed, the same horizontal input panned within pages 6–7 on both displays. The document moved 250 points on the Air and 237 points on the Dell, then moved back on the opposite swipe.
