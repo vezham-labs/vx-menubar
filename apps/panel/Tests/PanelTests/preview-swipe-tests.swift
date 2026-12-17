@@ -84,6 +84,20 @@ import Testing
     #expect(PreviewPage.spreadTargets(visible: 27..<29, count: 267).previous == 25)
   }
 
+  @Test func reversalPaintsTheFarPageThenRestoresTheOriginalSelection() {
+    for side in [PreviewSwipe.Direction.next, .previous] {
+      let first = PreviewPage.restoration(from: side, selectedOffset: 0, count: 2)
+      let second = PreviewPage.restoration(from: side, selectedOffset: 1, count: 2)
+      #expect(first.page == (side == .next ? 0 : 1))
+      #expect(second.page == first.page)
+      #expect(first.counter == (side == .next ? nil : 0))
+      #expect(second.counter == (side == .next ? 1 : nil))
+      let alone = PreviewPage.restoration(from: side, selectedOffset: 0, count: 1)
+      #expect(alone.page == 0)
+      #expect(alone.counter == nil)
+    }
+  }
+
   @Test func counterFollowsTheSelectedPageInBothDirections() {
     for selected in [25, 26] {
       let next = PreviewPage.counterIndex(from: selected, toward: .next, count: 267)

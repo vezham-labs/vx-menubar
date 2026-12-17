@@ -194,10 +194,21 @@ actor PreviewPage {
   private struct Spread {
     let document: AXUIElement
     let viewport: CGRect
-    let origin: AXUIElement
+    let origin: [AXUIElement]
+    let selectedOffset: Int
     let previous: SpreadTarget?
     let next: SpreadTarget?
-    var shown: AXUIElement
+    var shown: PreviewSwipe.Direction?
+
+    func target(_ side: PreviewSwipe.Direction?) -> SpreadTarget? {
+      switch side {
+      case .next: next
+      case .previous: previous
+      case nil: nil
+      }
+    }
+
+    var marker: AXUIElement { target(shown)?.page ?? origin[selectedOffset] }
   }
 
   private var spread: Spread?
@@ -222,6 +233,15 @@ actor PreviewPage {
     let previous = before > 0 ? max(0, before - 2) : nil
     let next = after < count ? min(count - 1, after + 1) : nil
     return (previous, next)
+  }
+
+  // vx-bot/NOTE: Undo travels in the opposite direction. The first page
+  // to paint can differ from the original selection on a two-page spread.
+  nonisolated static func restoration(
+    from side: PreviewSwipe.Direction, selectedOffset: Int, count: Int
+  ) -> (page: Int, counter: Int?) {
+    let far = side == .next ? 0 : count - 1
+    return (far, far == selectedOffset ? nil : selectedOffset)
   }
 
   // vx-bot/NOTE: Either member of a pair can be current. Preview exposes
@@ -276,7 +296,6 @@ actor PreviewPage {
     else { return nil }
     let targets = Self.spreadTargets(visible: index..<(index + visible.count), count: count)
     let offset = selectedOffset(in: document, visible: visible)
-    let selected = visible[offset]
     func target(_ far: Int?, toward direction: PreviewSwipe.Direction) -> SpreadTarget? {
       guard let far, let page = self.page(document, far) else { return nil }
       let desired = Self.counterIndex(from: index + offset, toward: direction, count: count)
@@ -287,8 +306,8 @@ actor PreviewPage {
     guard targets.previous == nil || previous != nil, targets.next == nil || next != nil
     else { return nil }
     spread = Spread(
-      document: document, viewport: viewport, origin: selected,
-      previous: previous, next: next, shown: selected)
+      document: document, viewport: viewport, origin: visible, selectedOffset: offset,
+      previous: previous, next: next)
     return .spread { direction in await self.showSpread(direction) }
   }
 
@@ -303,23 +322,29 @@ actor PreviewPage {
       let scroll = element(document, kAXParentAttribute),
       frame(scroll) == spread.viewport, let bounds = frame(document),
       bounds.width <= spread.viewport.width + 1, bounds.height <= spread.viewport.height + 1,
-      visiblePages(document).contains(where: { CFEqual($0, spread.shown) })
+      visiblePages(document).contains(where: { CFEqual($0, spread.marker) })
     else { return false }
-    let destination: SpreadTarget?
-    switch direction {
-    case .next: destination = spread.next
-    case .previous: destination = spread.previous
-    case nil: destination = nil
+    let requested = spread.target(direction)
+    let side = requested == nil ? nil : direction
+    guard side != spread.shown else { return true }
+    let destination: SpreadTarget
+    if let requested {
+      destination = requested
+    } else if let shown = spread.shown {
+      let restore = Self.restoration(
+        from: shown, selectedOffset: spread.selectedOffset, count: spread.origin.count)
+      destination = SpreadTarget(
+        page: spread.origin[restore.page], counter: restore.counter.map { spread.origin[$0] })
+    } else {
+      return true
     }
-    let target = destination?.page ?? spread.origin
-    if CFEqual(target, spread.shown) { return true }
+    let target = destination.page
     guard reveal(target) else { return false }
-    self.spread?.shown = target
+    self.spread?.shown = side
 
     // vx-bot/NOTE: Preview can still be decoding the scan when the Show
     // action returns. Give the visibility check the same timeout as Show.
-    // Keep the far page as the spread marker even if its partner is selected.
-    guard let counter = destination?.counter, !Task.isCancelled else { return true }
+    guard let counter = destination.counter, !Task.isCancelled else { return true }
     AXUIElementSetMessagingTimeout(document, Self.renderTimeout)
     defer { AXUIElementSetMessagingTimeout(document, 0.06) }
     AXUIElementSetMessagingTimeout(app, Self.renderTimeout)
