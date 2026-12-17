@@ -75,25 +75,43 @@ public struct FrameBuffer {
   public mutating func receive(_ input: Data, coalescingScroll: Bool = false) throws -> [Message] {
     // vx-bot/NOTE: Decode complete frames in place. Only a frame crossing a read
     // boundary needs a copy, even when a burst arrives behind a transfer.
-    var remaining = input
+    var start = input.startIndex
     var result: [Message] = []
-    while let end = remaining.firstIndex(of: 10) {
-      let bytes = remaining[..<end]
-      guard partial.count + bytes.count <= Self.limit else { throw Failure.invalid }
-      let frame = partial.isEmpty ? bytes : partial + bytes
-      let message = try decoder.decode(Message.self, from: frame)
-      // vx-bot/NOTE: Merge only contiguous motion already in this read. Never
-      // wait for a later packet or fold across a phase or direction change.
-      if coalescingScroll, case .scroll(let next) = message,
-        case .scroll(let previous) = result.last, let sum = previous.combined(with: next)
-      {
-        result[result.count - 1] = .scroll(sum)
-      } else {
-        result.append(message)
+    var lastMotion: (bytes: Data, message: Message)?
+    try input.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+      for offset in raw.indices where raw[offset] == 10 {
+        let end = input.startIndex + offset
+        let bytes = input[start..<end]
+        guard partial.count + bytes.count <= Self.limit else { throw Failure.invalid }
+        let frame = partial.isEmpty ? bytes : partial + bytes
+        // vx-bot/NOTE: Stalled reads can contain repeated deltas. Reuse only
+        // the original decoded motion, never the sum of earlier scroll updates.
+        let message: Message
+        if let lastMotion, lastMotion.bytes == frame {
+          message = lastMotion.message
+        } else {
+          message = try decoder.decode(Message.self, from: frame)
+          if coalescingScroll && end + 1 < input.endIndex {
+            switch message {
+            case .move, .scroll: lastMotion = (frame, message)
+            default: lastMotion = nil
+            }
+          }
+        }
+        // vx-bot/NOTE: Merge only contiguous motion already in this read. Never
+        // wait for a later packet or fold across a phase or direction change.
+        if coalescingScroll, case .scroll(let next) = message,
+          case .scroll(let previous) = result.last, let sum = previous.combined(with: next)
+        {
+          result[result.count - 1] = .scroll(sum)
+        } else {
+          result.append(message)
+        }
+        partial = Data()
+        start = end + 1
       }
-      partial = Data()
-      remaining = remaining[(end + 1)...]
     }
+    let remaining = input[start...]
     guard partial.count + remaining.count <= Self.limit else { throw Failure.invalid }
     if !remaining.isEmpty { partial.append(remaining) }
     return result
