@@ -85,7 +85,7 @@ In **Continuous Scroll**, Panel uses Preview’s writable vertical Accessibility
 
 In **Two Pages**, when both axes fit, Panel checks the visible page indices and the layout of the spread. After 80 points of deliberate motion it asks Preview to show the adjacent spread using the page’s Accessibility action (`AXScrollToVisible`). Moving back within 36 points of the start restores the original spread. A short, fast flick can still turn on release. Preview renders each spread as a unit. Panel does not open the PDF, draw over it or send its contents over Link.
 
-Panel matches the visible pages’ localized Accessibility labels against Preview’s window title to identify the current page. If the labels are missing or ambiguous, it uses the first visible page. It moves that index by two, stopping at the first or last page. A reversal restores the initial selection.
+Panel matches the visible pages’ localized Accessibility labels against Preview’s window title to identify the current page. If the labels are missing or ambiguous, it uses the first visible page. It moves that index by two, stopping at the first or last page. A reversal or cancellation uses the direction back to the original spread to choose which page to paint first. Panel then restores the initial selection. At a cover or unpaired last page there is only one possible selection.
 
 Panel first asks Preview to show the far page in the direction of travel to reduce blank frames while decoding large scans. If the counter belongs on the other page, Panel checks that the same window is focused in Preview and both target pages are visible together. It then uses the partner’s single content group when Preview exposes one with a matching parent and a native Show action. This lets Preview update its selection without a second whole-page request. Otherwise Panel asks Preview to show the partner page directly. For example, from page 26, Preview can briefly show 29 before settling on 28. From 27 it goes directly to 29. The check allows up to 450 ms for Preview to respond. A failed check leaves the spread alone. There is no delayed retry.
 
@@ -94,6 +94,19 @@ The same targeted action works over an inactive Preview window if it still owns 
 In the foreground, **Single Page** and layouts without these page controls use one Quartz swipe on release. The swipe uses the same undocumented Quartz gesture fields as other Link gestures. Panel does not synthesize keyboard shortcuts. A vertical swipe turns a page only when the document fits and Preview exposes no vertical scroll bar. When the document extends vertically, Preview receives the original vertical scroll events, including momentum.
 
 To check a fitted spread, choose **Two Pages**, zoom out until you can see margins on all sides and start over a page. Swipe slowly, pause with two fingers down and check that the new spread is already visible. Lift and verify there is no second turn. Repeat, reversing before lifting. Check both axes for white strips at the margins. Zoom in beyond the viewport height and check that vertical motion pans the document. Check **Continuous Scroll** separately.
+
+##### Reversals and cancellations on 18 December 2026
+
+We replayed generated gestures through the local receiver on the Air. The Dell SE2726D was connected as its external display. For each display we turned forward eight times and back eight times from each of pages 2 and 3. We also started on 3, moved to 5 and returned without committing the turn, then repeated from 10 to 8. Each direction included two reversals and two cancellations. The table counts both the outward and return transitions. We checked the starting page before each run and compared the captured toolbar digits with settled numbers on the same display.
+
+| Receiver build and display | Correct final page and colors | White page observed | Adjacent number observed | Median when visible |
+| -------------------------- | ----------------------------: | ------------------: | -----------------------: | ------------------: |
+| `6c3daac` on Retina        |                         48/48 |                0/48 |                    20/48 |             16.9 ms |
+| `6c3daac` on Dell          |                         48/48 |                0/48 |                    14/48 |             13.8 ms |
+
+With `ea69b4e`, all 16 return legs showed a white page. Using the far page on return reduced this to 0/16. The tradeoff is a brief adjacent number on 11 of those 16 returns. Regular turns still showed it on 23/64 transitions. ScreenCaptureKit sampled 1,889 frames in the updated runs. The longest gap between samples within a window of measurement was 52 ms on the Air and 275 ms on the Dell. These results cannot exclude shorter flashes between frames.
+
+In separate trials, repeating a request for the desired page and selecting it through a visible thumbnail still exposed blank paper. Responding to Preview’s Accessibility notifications left intermediate digits visible on both displays. Neither experimental path is part of Link. A complete fix needs to show the original number followed by the intended number, keep both pages painted and restore the selected page on cancellation in both directions.
 
 ##### Counter timing on 18 December 2026
 
