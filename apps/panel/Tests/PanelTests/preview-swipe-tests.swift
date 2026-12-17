@@ -212,6 +212,135 @@ import Testing
     }
   }
 
+  @MainActor private final class Spread {
+    var time = ContinuousClock.now
+    var selections = [PreviewSwipe.Direction?]()
+    var available = true
+
+    lazy var pages = PreviewPageTurn(
+      now: { [weak self] in self?.time ?? .now }, active: { 12 },
+      navigation: { [weak self] _, _ in
+        .spread { [weak self] direction in
+          guard let self else { return false }
+          self.selections.append(direction)
+          return self.available
+        }
+      })
+
+    func scroll(_ delta: Int, vertical: Bool = false, phase: Int64 = 0, momentum: Int64 = 0) {
+      let packet = ScrollPacket(
+        x: vertical ? 0 : delta, y: vertical ? delta : 0, phase: phase, momentum: momentum)
+      pages.observe(
+        packet, at: CGPoint(x: 150, y: 67),
+        forward: { Issue.record("Fitted spread received a raw scroll") },
+        turn: { _ in Issue.record("Spread also received a discrete turn") })
+    }
+  }
+
+  @Test(arguments: [true, false])
+  func spreadChangesDuringDragAndDoesNotTurnAgainOnLift(vertical: Bool) async {
+    for delta in [-100, 100] {
+      let spread = Spread()
+      let expected: [PreviewSwipe.Direction?] = [delta < 0 ? .next : .previous]
+      spread.scroll(0, phase: 1)
+      spread.scroll(delta, vertical: vertical, phase: 2)
+      await spread.pages.pending?.value
+      #expect(spread.selections == expected)
+      spread.scroll(0, phase: 4)
+      await spread.pages.pending?.value
+      spread.scroll(delta, vertical: vertical, momentum: 1)
+      spread.scroll(delta, vertical: vertical, momentum: 2)
+      spread.scroll(0, momentum: 3)
+      await spread.pages.pending?.value
+      #expect(spread.selections == expected)
+    }
+  }
+
+  @Test(arguments: [true, false])
+  func spreadRestoresOriginalOnReversalOrCancellation(cancelled: Bool) async {
+    let spread = Spread()
+    spread.scroll(-100, phase: 1)
+    await spread.pages.pending?.value
+    #expect(spread.selections == [.next])
+    if !cancelled {
+      spread.scroll(80, phase: 2)
+      await spread.pages.pending?.value
+      #expect(spread.selections == [.next, nil])
+    }
+    spread.scroll(0, phase: cancelled ? 8 : 4)
+    await spread.pages.pending?.value
+    #expect(spread.selections == [.next, nil])
+  }
+
+  @Test(arguments: [0, 30, 200])
+  func heldSpreadDoesNotSnapBackOnLift(reversal: Int) async {
+    let spread = Spread()
+    spread.scroll(-100, phase: 1)
+    await spread.pages.pending?.value
+    spread.scroll(reversal, phase: 2)
+    await spread.pages.pending?.value
+    let expected: [PreviewSwipe.Direction?] = reversal == 200 ? [.next, .previous] : [.next]
+    #expect(spread.selections == expected)
+    spread.time += .seconds(2)
+    spread.scroll(0, phase: 4)
+    await spread.pages.pending?.value
+    #expect(spread.selections == expected)
+  }
+
+  @Test func inactivePreviewMustStillOwnThePointToTurn() async {
+    for covered in [false, true] {
+      var owner: pid_t? = 12
+      var selections = [PreviewSwipe.Direction?]()
+      let pages = PreviewPageTurn(
+        active: { nil }, background: { _ in owner },
+        navigation: { _, _ in
+          .spread { direction in
+            selections.append(direction)
+            return true
+          }
+        })
+      pages.observe(ScrollPacket(x: -100, y: 0, phase: 1), at: point) { _ in
+        Issue.record("Sent a discrete swipe to another app")
+      }
+      if covered { owner = nil }
+      await pages.pending?.value
+      #expect(selections == (covered ? [] : [.next]))
+    }
+  }
+
+  @Test func rejectedSpreadSelectionCannotTurnLaterOnRelease() async {
+    let spread = Spread()
+    spread.available = false
+    spread.scroll(100, phase: 1)
+    await spread.pages.pending?.value
+    #expect(spread.selections == [.previous])
+    spread.available = true
+    spread.scroll(0, phase: 4)
+    await spread.pages.pending?.value
+    #expect(spread.selections == [.previous])
+  }
+
+  @Test func shortSpreadFlickOnlyTurnsOnRelease() async {
+    let spread = Spread()
+    spread.scroll(-72, phase: 1)
+    await spread.pages.pending?.value
+    #expect(spread.selections.isEmpty)
+    spread.time += .milliseconds(90)
+    spread.scroll(0, phase: 4)
+    await spread.pages.pending?.value
+    #expect(spread.selections == [.next])
+  }
+
+  @Test func spreadSwipesInOneBatchKeepTheirOrder() async {
+    let spread = Spread()
+    for delta in [-100, 100] {
+      spread.scroll(delta, phase: 1)
+      spread.scroll(0, phase: 4)
+    }
+    await spread.pages.pending?.value
+    #expect(spread.selections == [.next, .previous])
+  }
+
   @Test(arguments: [true, false])
   func zoomedPansAndVerticalScrollKeepTheirPhasesAndMomentum(resolveBeforeMovement: Bool)
     async throws

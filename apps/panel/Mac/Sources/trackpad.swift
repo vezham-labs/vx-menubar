@@ -189,8 +189,8 @@ final class NativeGestureReceiver {
     // vx-bot/NOTE: A swipe is a discrete command. Preview treats a zero-direction
     // terminator as another previous page, even when the phase is cancelled.
     guard direction != 0, phase & 8 == 0 else { return }
+    guard !pages.accompaniesScroll() else { return }
     if isPreview() {
-      guard !pages.accompaniesScroll() else { return }
       if direction == 4 || direction == 8 {
         // Preview uses the vertical sign for page changes. Left advances, right returns.
         event.setIntegerValueField(GestureStream.direction, value: direction == 4 ? 2 : 1)

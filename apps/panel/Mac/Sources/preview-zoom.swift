@@ -59,6 +59,22 @@ actor PreviewPage {
     return app.processIdentifier
   }
 
+  // Scroll events can target an inactive window. Check the actual window
+  // under the pointer before asking Preview about its focused document.
+  @MainActor static func background(at point: CGPoint) -> pid_t? {
+    let running = NSRunningApplication.runningApplications(
+      withBundleIdentifier: "com.apple.Preview")
+    guard !running.isEmpty, let screen = NSScreen.screens.first else { return nil }
+    let location = CGPoint(x: point.x, y: screen.frame.maxY - point.y)
+    let number = NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0)
+    guard let id = CGWindowID(exactly: number), id > 0,
+      let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
+      let pid = windows.first?[kCGWindowOwnerPID as String] as? pid_t,
+      running.contains(where: { $0.processIdentifier == pid })
+    else { return nil }
+    return pid
+  }
+
   func capture() {
     guard let (page, size) = measure() else { return }
     initial = (page, size, .now)
@@ -130,21 +146,19 @@ actor PreviewPage {
         status == .noValue || status == .attributeUnsupported
           || (status == .success && vertical == nil)
       else { return .page }
-      return .fittedPage
+      return spreadNavigation(in: document, viewport: viewport) ?? .fittedPage
     }
     guard let second = pageFrame(document, 1), second.minY >= first.maxY - 1,
       let vertical = element(scroll, kAXVerticalScrollBarAttribute)
     else { return .page }
     AXUIElementSetMessagingTimeout(vertical, 0.06)
     var writable: DarwinBoolean = false
-    var count = 0
     guard
       AXUIElementIsAttributeSettable(vertical, kAXValueAttribute as CFString, &writable)
         == .success,
       writable.boolValue, let origin = value(vertical, kAXValueAttribute) as? Double,
       (0...1).contains(origin),
-      AXUIElementGetAttributeValueCount(document, kAXChildrenAttribute as CFString, &count)
-        == .success
+      let count = pageCount(document)
     else { return .page }
 
     // Locate the visible page without fetching all pages in a large PDF.
@@ -172,6 +186,86 @@ actor PreviewPage {
     return .continuous { progress in await self.seek(progress) }
   }
 
+  private struct Spread {
+    let document: AXUIElement
+    let viewport: CGRect
+    let origin: AXUIElement
+    let previous: AXUIElement?
+    let next: AXUIElement?
+    var shown: AXUIElement
+  }
+
+  private var spread: Spread?
+
+  private func visiblePages(_ document: AXUIElement) -> [AXUIElement] {
+    var pages: CFArray?
+    guard
+      AXUIElementCopyAttributeValues(
+        document, kAXVisibleChildrenAttribute as CFString, 0, 3, &pages) == .success
+    else { return [] }
+    return pages as? [AXUIElement] ?? []
+  }
+
+  // Preview exposes a page index and a Show action for each PDF page.
+  // Resolve only the adjacent spreads, even in very large documents.
+  private func spreadNavigation(in document: AXUIElement, viewport: CGRect)
+    -> PreviewNavigation?
+  {
+    let visible = visiblePages(document)
+    guard let origin = visible.first, visible.count <= 2,
+      let index = value(origin, "AXPageIndex") as? Int,
+      let count = pageCount(document), (0..<count).contains(index),
+      let page = page(document, index), CFEqual(page, origin)
+    else { return nil }
+    // A cover or the last page may be alone. Verify a neighboring pair
+    // is side by side so Single Page stays on its native swipe path.
+    let pair = visible.count == 2 ? index : index == 0 ? 1 : index - 2
+    guard pair >= 0, pair + 1 < count,
+      let left = pageFrame(document, pair), let right = pageFrame(document, pair + 1),
+      !left.isEmpty, !right.isEmpty,
+      abs(left.midX - right.midX) >= min(left.width, right.width) / 2,
+      left.minY < right.maxY, right.minY < left.maxY,
+      visible.count == 2
+        ? value(visible[1], "AXPageIndex") as? Int == index + 1
+        : index == 0 || index == count - 1
+    else { return nil }
+    let after = index + visible.count
+    let previous = index > 0 ? self.page(document, max(0, index - 2)) : nil
+    let next = after < count ? self.page(document, after) : nil
+    guard index == 0 || previous != nil, after == count || next != nil else { return nil }
+    spread = Spread(
+      document: document, viewport: viewport, origin: origin,
+      previous: previous, next: next, shown: origin)
+    return .spread { direction in await self.showSpread(direction) }
+  }
+
+  private func showSpread(_ direction: PreviewSwipe.Direction?) -> Bool {
+    guard !Task.isCancelled, let spread else { return false }
+    // The pointer may now be over a margin if the new spread is narrower.
+    let document = spread.document
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.06)
+    guard let window = element(app, kAXFocusedWindowAttribute),
+      let owner = element(document, kAXWindowAttribute), CFEqual(window, owner),
+      let scroll = element(document, kAXParentAttribute),
+      frame(scroll) == spread.viewport, let bounds = frame(document),
+      bounds.width <= spread.viewport.width + 1, bounds.height <= spread.viewport.height + 1,
+      visiblePages(document).contains(where: { CFEqual($0, spread.shown) })
+    else { return false }
+    let target: AXUIElement
+    switch direction {
+    case .next: target = spread.next ?? spread.origin
+    case .previous: target = spread.previous ?? spread.origin
+    case nil: target = spread.origin
+    }
+    if CFEqual(target, spread.shown) { return true }
+    guard !Task.isCancelled,
+      AXUIElementPerformAction(target, "AXScrollToVisible" as CFString) == .success
+    else { return false }
+    self.spread?.shown = target
+    return true
+  }
+
   private func seek(_ progress: Double) -> Bool {
     guard !Task.isCancelled, let track,
       let size = size(track.document), abs(size.width - track.size.width) < 1,
@@ -184,7 +278,21 @@ actor PreviewPage {
       NSNumber(value: position)) == .success
   }
 
+  private func pageCount(_ document: AXUIElement) -> Int? {
+    var count = 0
+    guard
+      AXUIElementGetAttributeValueCount(document, kAXChildrenAttribute as CFString, &count)
+        == .success
+    else { return nil }
+    return count
+  }
+
   private func pageFrame(_ document: AXUIElement, _ index: Int) -> CGRect? {
+    guard let page = page(document, index) else { return nil }
+    return frame(page)
+  }
+
+  private func page(_ document: AXUIElement, _ index: Int) -> AXUIElement? {
     var pages: CFArray?
     guard
       AXUIElementCopyAttributeValues(document, kAXChildrenAttribute as CFString, index, 1, &pages)
@@ -192,7 +300,7 @@ actor PreviewPage {
     else { return nil }
     AXUIElementSetMessagingTimeout(page, 0.06)
     guard value(page, kAXRoleAttribute) as? String == "AXPage" else { return nil }
-    return frame(page)
+    return page
   }
 
   private func element(_ item: AXUIElement, _ attribute: String) -> AXUIElement? {

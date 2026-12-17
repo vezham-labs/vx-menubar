@@ -18,14 +18,26 @@ struct PreviewSwipe {
     return min(1, max(-1, -Double(x) / 360))
   }
 
+  // A fitted spread is a discrete location in Preview. Leave some room
+  // to change direction without toggling between spreads at the threshold.
+  func position(verticalPaging: Bool, current: Direction?) -> Direction? {
+    let delta = verticalPaging ? y : x
+    let across = verticalPaging ? horizontal : vertical
+    let direction: Direction = delta < 0 ? .next : .previous
+    let threshold = current == direction ? 36 : 80
+    guard abs(delta) >= threshold, abs(delta) * 2 > across * 3 else { return nil }
+    return direction
+  }
+
   mutating func update(
-    _ packet: ScrollPacket, now: ContinuousClock.Instant = .now, verticalPaging: Bool = false
+    _ packet: ScrollPacket, now: ContinuousClock.Instant = .now, verticalPaging: Bool = false,
+    trackingSpread: Bool = false, shown: Direction? = nil
   ) -> Direction? {
     if packet.phase == Int64(CGScrollPhase.began.rawValue) {
       self = Self()
       start = now
     } else {
-      guard let last, now - last < .seconds(1),
+      guard let last, trackingSpread || now - last < .seconds(1),
         packet.phase == Int64(CGScrollPhase.changed.rawValue)
           || packet.phase == Int64(CGScrollPhase.ended.rawValue)
       else {
@@ -40,6 +52,10 @@ struct PreviewSwipe {
     vertical += abs(packet.y)
     guard packet.phase == Int64(CGScrollPhase.ended.rawValue) else { return nil }
     defer { self = Self() }
+    // A held spread stays where the user left it, even after a long pause.
+    if trackingSpread, let target = position(verticalPaging: verticalPaging, current: shown) {
+      return target
+    }
     // Apply the same distance, direction and reversal checks on the locked axis.
     let delta = verticalPaging ? y : x
     let along = verticalPaging ? vertical : horizontal
@@ -57,9 +73,11 @@ enum PreviewNavigation: Sendable {
   case scroll
   case page
   case fittedPage
+  case spread(@MainActor @Sendable (PreviewSwipe.Direction?) async -> Bool)
   case continuous(@MainActor @Sendable (Double) async -> Bool)
 
   var acceptsVerticalSwipe: Bool {
+    if case .spread = self { return true }
     if case .fittedPage = self { return true }
     return false
   }
@@ -75,6 +93,12 @@ final class PreviewPageTurn {
     var route: PreviewNavigation?
     var buffer = [() -> Void]()
     var direction: PreviewSwipe.Direction?
+    var shown: PreviewSwipe.Direction?
+    var trackingSpread: Bool {
+      if case .spread = route { return tracking }
+      return false
+    }
+    var background = false
     var finished: ContinuousClock.Instant?
     enum Axis { case horizontal, vertical }
     var axis: Axis?
@@ -97,6 +121,7 @@ final class PreviewPageTurn {
 
   private let now: () -> ContinuousClock.Instant
   private let active: () -> pid_t?
+  private let background: (CGPoint) -> pid_t?
   private let navigation: @MainActor (pid_t, CGPoint) async -> PreviewNavigation
   private var contact: Contact?
   private var queue = [Contact]()
@@ -105,11 +130,13 @@ final class PreviewPageTurn {
   init(
     now: @escaping () -> ContinuousClock.Instant = { .now },
     active: @escaping () -> pid_t? = { PreviewPage.active },
+    background: @escaping (CGPoint) -> pid_t? = { PreviewPage.background(at: $0) },
     navigation: @escaping @MainActor (pid_t, CGPoint) async -> PreviewNavigation = PreviewPage
       .navigation
   ) {
     self.now = now
     self.active = active
+    self.background = background
     self.navigation = navigation
   }
 
@@ -121,11 +148,13 @@ final class PreviewPageTurn {
     if packet.phase == Int64(CGScrollPhase.began.rawValue) {
       if let old = contact, old.finished == nil { old.finished = time }
       contact = nil
-      guard let pid = active(), queue.count < 3 else {
+      let front = active()
+      guard let pid = front ?? background(point), queue.count < 3 else {
         forward()
         return
       }
       let next = Contact(pid, point, turn)
+      next.background = front == nil
       contact = next
       queue.append(next)
     }
@@ -139,7 +168,8 @@ final class PreviewPageTurn {
         return
       }
       contact.direction = contact.swipe.update(
-        packet, now: time, verticalPaging: contact.axis == .vertical)
+        packet, now: time, verticalPaging: contact.axis == .vertical,
+        trackingSpread: contact.trackingSpread, shown: contact.shown)
       if packet.phase != Int64(CGScrollPhase.began.rawValue)
         && packet.phase != Int64(CGScrollPhase.changed.rawValue)
       {
@@ -159,12 +189,23 @@ final class PreviewPageTurn {
       }
       if contact.buffer.count > 24 && contact.route == nil { contact.route = .scroll }
     }
+    // Avoid a window-server lookup for every sample of a stationary hold.
+    if contact.trackingSpread, contact.finished == nil,
+      contact.swipe.position(verticalPaging: contact.axis == .vertical, current: contact.shown)
+        == contact.shown
+    {
+      return
+    }
     guard pending == nil else { return }
     pending = Task { [weak self] in await self?.drain() }
   }
 
+  private func targetsPreview(_ item: Contact) -> Bool {
+    item.background ? background(item.point) == item.pid : active() == item.pid
+  }
+
   private func valid(_ item: Contact) -> Bool {
-    guard !Task.isCancelled, active() == item.pid else { return false }
+    guard !Task.isCancelled, targetsPreview(item) else { return false }
     return item.finished.map { now() - $0 < .milliseconds(200) } ?? true
   }
 
@@ -176,7 +217,15 @@ final class PreviewPageTurn {
       if item.route == nil {
         let route = await navigation(item.pid, item.point)
         guard !Task.isCancelled else { return }
-        if item.route == nil { item.route = route }
+        // Only the targeted page action is safe in an inactive window.
+        // Never send a discrete gesture to the unrelated frontmost app.
+        if item.route == nil {
+          if case .spread = route {
+            item.route = route
+          } else {
+            item.route = item.background ? .scroll : route
+          }
+        }
       }
       guard valid(item) else {
         queue.removeFirst()
@@ -198,6 +247,20 @@ final class PreviewPageTurn {
         item.buffer.removeAll()
         guard item.finished != nil else { return }
         if let direction = item.direction { item.turn(direction) }
+      case .spread(let show):
+        guard item.axis != nil || item.finished != nil else { return }
+        item.tracking = true
+        item.buffer.removeAll()
+        let desired =
+          item.finished == nil
+          ? item.swipe.position(verticalPaging: item.axis == .vertical, current: item.shown)
+          : item.direction
+        if desired != item.shown {
+          guard await show(desired) else { break }
+          item.shown = desired
+          continue
+        }
+        guard item.finished != nil else { return }
       case .continuous(let seek):
         guard item.axis != nil || item.finished != nil else { return }
         if item.finished == nil {
@@ -253,7 +316,7 @@ final class PreviewPageTurn {
   }
 
   func accompaniesScroll() -> Bool {
-    guard let contact, contact.pid == active() else { return false }
+    guard let contact, targetsPreview(contact) else { return false }
     return contact.finished.map { now() - $0 < .milliseconds(150) } ?? true
   }
 
