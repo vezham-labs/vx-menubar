@@ -183,13 +183,83 @@ import Testing
     }
   }
 
+  @Test func smallSidewaysDriftDoesNotClaimAVerticalPan() async {
+    let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .page })
+    let receiver = NativeGestureReceiver(
+      pages: pages, deliver: { _ in Issue.record("Turned a page") })
+    let pan = [
+      ScrollPacket(x: 3, y: 0, phase: 1), ScrollPacket(x: 0, y: -120, phase: 2),
+      ScrollPacket(x: 0, y: 0, phase: 4),
+    ]
+    var sent = [ScrollPacket]()
+    for packet in pan {
+      receiver.scroll(packet, at: point) { sent.append(packet) }
+      await pages.pending?.value
+    }
+    #expect(sent == pan)
+  }
+
   @MainActor private final class Progress {
     var values = [Double]()
+    var firstWrite: (() -> Void)?
+    var writable = true
 
     func record(_ value: Double) async -> Bool {
       values.append(value)
-      return true
+      if values.count == 1 {
+        firstWrite?()
+        firstWrite = nil
+      }
+      return writable
     }
+  }
+
+  @Test func failedFirstWriteReplaysBufferedPanAndKeepsForwarding() async {
+    let progress = Progress()
+    progress.writable = false
+    let pages = PreviewPageTurn(
+      now: { start }, active: { 12 }, navigation: { _, _ in .continuous(progress.record) })
+    let receiver = NativeGestureReceiver(
+      pages: pages, deliver: { _ in Issue.record("Turned a page") })
+    let pan = [
+      ScrollPacket(x: 0, y: 0, phase: 1), ScrollPacket(x: -40, y: 0, phase: 2),
+      ScrollPacket(x: -60, y: 0, phase: 2), ScrollPacket(x: 0, y: 0, phase: 4),
+      ScrollPacket(x: -12, y: 0, momentum: 1), ScrollPacket(x: 0, y: 0, momentum: 3),
+    ]
+    var sent = [ScrollPacket]()
+    for packet in pan.prefix(2) { receiver.scroll(packet, at: point) { sent.append(packet) } }
+    await pages.pending?.value
+    #expect(sent == Array(pan.prefix(2)))
+    for packet in pan.dropFirst(2) { receiver.scroll(packet, at: point) { sent.append(packet) } }
+    await pages.pending?.value
+    #expect(progress.values.count == 1)
+    #expect(sent == pan)
+  }
+
+  @Test func verticalPanWaitsForThePreviousFlickToSettle() async {
+    let progress = Progress()
+    let pages = PreviewPageTurn(
+      now: { start }, active: { 12 }, navigation: { _, _ in .continuous(progress.record) })
+    let receiver = NativeGestureReceiver(
+      pages: pages, deliver: { _ in Issue.record("Turned twice") })
+    let pan = [
+      ScrollPacket(x: 0, y: -12, phase: 1), ScrollPacket(x: 0, y: -120, phase: 2),
+      ScrollPacket(x: 0, y: 0, phase: 4),
+    ]
+    var sent = [ScrollPacket]()
+    progress.firstWrite = {
+      for packet in pan {
+        receiver.scroll(packet, at: point) {
+          #expect(progress.values.last == 1)
+          sent.append(packet)
+        }
+      }
+    }
+    receiver.scroll(ScrollPacket(x: -85, y: 0, phase: 1), at: point)
+    receiver.scroll(ScrollPacket(x: 0, y: 0, phase: 4), at: point)
+    await pages.pending?.value
+    #expect(progress.values.last == 1)
+    #expect(sent == pan)
   }
 
   @Test func continuousScrollTracksBeforeReleaseAndSettlesOnePageBothWays() async throws {

@@ -10,7 +10,7 @@ struct PreviewSwipe {
   private var horizontal = 0
   private var vertical = 0
 
-  var hasMotion: Bool { max(horizontal, vertical) >= 3 }
+  var hasMotion: Bool { max(horizontal, vertical) >= 8 }
   var isVertical: Bool { vertical > 0 && vertical * 3 >= horizontal * 2 }
   var progress: Double {
     guard abs(x) >= 3, !isVertical else { return 0 }
@@ -64,6 +64,7 @@ final class PreviewPageTurn {
     var direction: PreviewSwipe.Direction?
     var finished: ContinuousClock.Instant?
     var claimed = false
+    var tracking = false
     var applied = 0.0
 
     init(_ pid: pid_t, _ point: CGPoint, _ turn: @escaping (PreviewSwipe.Direction) -> Void) {
@@ -130,26 +131,22 @@ final class PreviewPageTurn {
         contact.finished = time
       }
     }
-    if case .scroll = contact.route {
+    if case .scroll = contact.route, contact.buffer.isEmpty {
       forward()
       return
     }
-    // Decide ownership once. Keep a zoomed pan intact, including its begin,
-    // lift and momentum. Never also feed a page turn to rubber-band scrolling.
-    if !contact.claimed {
+    // Keep the original events until Preview accepts the first position.
+    // If the layout changed during the probe, the gesture is still a pan.
+    if !contact.tracking {
       contact.buffer.append(forward)
-      if contact.swipe.hasMotion {
-        if contact.swipe.isVertical {
-          contact.passThrough()
-        } else {
-          contact.claimed = true
+      if !contact.claimed {
+        if contact.swipe.hasMotion {
+          if contact.swipe.isVertical { contact.route = .scroll } else { contact.claimed = true }
+        } else if contact.finished != nil {
+          contact.route = .scroll
         }
-      } else if contact.finished != nil || contact.buffer.count > 24 {
-        contact.passThrough()
       }
-    } else if contact.route == nil {
-      contact.buffer.append(forward)
-      if contact.buffer.count > 24 { contact.passThrough() }
+      if contact.buffer.count > 24 && contact.route == nil { contact.route = .scroll }
     }
     guard pending == nil else { return }
     pending = Task { [weak self] in await self?.drain() }
@@ -179,27 +176,41 @@ final class PreviewPageTurn {
         item.passThrough()
       case .page:
         guard item.claimed || item.finished != nil else { return }
+        item.tracking = true
         item.buffer.removeAll()
         guard item.finished != nil else { return }
         if let direction = item.direction { item.turn(direction) }
       case .continuous(let seek):
         guard item.claimed || item.finished != nil else { return }
-        item.buffer.removeAll()
         if item.finished == nil {
           let position = item.swipe.progress
           guard position != item.applied else { return }
-          if await seek(position) {
-            item.applied = position
-            continue
-          }
+          if await apply(position, to: item, seek: seek) { continue }
         } else {
           let target: Double = item.direction == .next ? 1 : item.direction == .previous ? -1 : 0
           await settle(item, to: target, seek: seek)
+          item.buffer.removeAll()
+          item.tracking = true
         }
       }
       guard !Task.isCancelled else { return }
       queue.removeFirst()
     }
+  }
+
+  private func apply(
+    _ position: Double, to item: Contact,
+    seek: @MainActor (Double) async -> Bool
+  ) async -> Bool {
+    guard valid(item) else { return false }
+    guard await seek(position) else {
+      if valid(item) && !item.tracking { item.passThrough() }
+      return false
+    }
+    item.tracking = true
+    item.buffer.removeAll()
+    item.applied = position
+    return true
   }
 
   private func settle(
@@ -210,9 +221,15 @@ final class PreviewPageTurn {
     guard remainder != 0 else { return }
     let steps = min(7, Int(ceil(abs(remainder) * 8)))
     for index in 1...steps {
+      // Finish this write before releasing a new vertical pan. No trailing
+      // animation updates should overwrite the next gesture's position.
+      if queue.count > 1 {
+        _ = await apply(target, to: item, seek: seek)
+        return
+      }
       let left = 1 - Double(index) / Double(steps)
       let position = index == steps ? target : target - remainder * left * left
-      guard valid(item), await seek(position) else { return }
+      guard await apply(position, to: item, seek: seek) else { return }
       if index < steps { try? await Task.sleep(for: .milliseconds(8)) }
     }
   }
