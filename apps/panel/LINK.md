@@ -120,6 +120,24 @@ The updated 2.4 GHz path reached the receiver at p95 in 74.48 ms, before the tes
 
 To isolate decoder cost, we reconstructed the 4,400 read sizes observed in the two 2.4 GHz blocks. Of these, 488 contained multiple updates. After warmup we replayed each batch four times per version in alternating order. Both versions produced identical scroll totals. For the multi-update reads, p95 decode time fell from 45.67 to 32.42 microseconds on the mini and from 155.04 to 22.00 microseconds on the Air. The optimization reuses an identical motion frame only within the same read. It adds no timer and preserves pointer deltas and scroll boundaries.
 
+#### Direct Wi-Fi
+
+A MacBook Air and Mac mini exchanged encrypted LinkKit movement messages over the same Wi-Fi setup. The mini echoed each message immediately without moving the pointer. The Air measured each round trip on its own clock, excluding discovery, connection setup and the first 30 messages per run. The target was 120 messages per second. The order was LAN, automatic, direct, direct, LAN, LAN, direct. Each row pools all measured messages for that route. Times are in milliseconds.
+
+| Route     | Samples | Median |   p95 |    p99 |    Max | Over 50 ms |
+| --------- | ------: | -----: | ----: | -----: | -----: | ---------: |
+| LAN       |   1,800 |   9.16 | 59.51 | 102.11 | 117.41 |        124 |
+| Automatic |     600 |   8.74 | 75.57 | 108.85 | 143.84 |         52 |
+| Direct    |   1,800 |   5.22 | 12.49 |  87.56 | 162.52 |         31 |
+
+The automatic trial allowed peer-to-peer connections and still used the LAN. Scoping the Bonjour service to a discovered AWDL interface carried traffic on `awdl0` on both Macs, verified with Network.framework transfer reports. The direct runs had fewer long delays but the single slowest round trip. These figures measure message delivery and echo. They exclude the trackpad, screen presentation and Universal Control.
+
+The option starts off. For an opted-in pair, Link stops browsing after it finds the saved service on a direct interface or after three seconds. If discovery finds no candidate, Link uses the LAN. A direct handshake has four seconds to complete. If the direct connection fails or drops, the next retry uses the LAN. An established LAN connection stays in place until reconnection. The receiver advertises over both routes while enabled. [Apple’s guidance on peer-to-peer Wi-Fi](https://developer.apple.com/documentation/technotes/tn3213-moving-from-multipeer-connectivity-to-network-framework) explains the effect on other Wi-Fi traffic.
+
+With the signed Panel app running on both Macs, the mini recorded 10 of 10 generated right-edge entries on each route. The direct connection used `awdl0` on both Macs before the test and the same socket afterward on the Air. We timed the first outward Quartz move on the Air to the first matching pointer position on the mini. The LAN block ran first. Estimated median and maximum times were 8.2 and 267.9 ms on LAN, then 6.6 and 143.6 ms direct. The first entry was the slowest in both blocks. When the mini relaunched with direct Wi-Fi off, the Air reconnected over LAN with its input handler active and no manual retry.
+
+Clock offsets were estimated from separate timestamp exchanges bracketing the blocks, interpolating between midpoints of the possible offsets. The clock uncertainty at each check was up to ±2.6 ms before pointer polling and scheduling delays. The median difference is too small to resolve with this setup. This is a handoff check with generated input, separate from the message benchmark above.
+
 ### Physical checks
 
 Use a physical trackpad and watch both screens. Record any unsupported gesture or local action, including the app and macOS version. A decoded event alone cannot demonstrate that a remote app or the Dock accepted it.

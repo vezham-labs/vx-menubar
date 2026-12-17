@@ -87,6 +87,14 @@ Use the same signed build of Panel on both Macs. Keep them awake, unlocked and o
 2. On your other Mac, choose **Link → Link a Mac**. Select the receiver under **Nearby** or enter its address. Enter the 24-character key within two minutes and choose **Pair Mac**. Allow Local Network access on each Mac. Closing the receiver’s invitation cancels an unused key.
 3. Choose **Back to Panel**. Select **This Mac** for local controls or the other Mac for its display and sound controls. The monitor’s volume and mute controls are separate from the Mac’s active audio output.
 
+### Try direct Wi-Fi
+
+For two nearby Macs, enable **Panel → Link → Saved Macs → Try direct Wi-Fi** for the pair on both Macs. Start on the Mac that created the pairing key. Changing the setting reconnects just that pair. Finish transfers and return the pointer first.
+
+Look for **Using direct Wi-Fi** to confirm the current connection. The switch records a preference. Link can still show **Using the local network** if direct discovery or connection fails. Turn the setting off on both Macs to return to the default. The pairing, input permissions and Wi-Fi settings stay the same.
+
+Direct discovery can add a few seconds to reconnection and affect other Wi-Fi traffic. See the [Air and mini test results](LINK.md#direct-wi-fi) for measured delays.
+
 ### Share a keyboard and trackpad
 
 Input sharing starts off. **Connected** means Panel’s network connection is up. You can enable input during pairing or change it later in **Link → Saved Macs**.
