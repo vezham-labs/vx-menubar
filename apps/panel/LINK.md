@@ -83,11 +83,30 @@ Make Preview the frontmost app and point at the PDF. Panel checks the document u
 
 In **Continuous Scroll**, Panel uses Preview’s writable vertical Accessibility scroll bar to move the document during a horizontal swipe. It uses the visible page and its neighbors to measure one page of travel. A 360-point swipe covers that distance. At lift, intentional swipes of at least 80 points, or flicks of at least 60 points in 140 ms, settle on the adjacent page. Reversing direction can bring the document back to the starting position. Additional updates during an Accessibility write are combined into the latest position. An unsuccessful first write releases the original pan events.
 
-**Single Page**, **Two Pages** and layouts without a writable continuous range use one Quartz swipe on release. Preview chooses the next page or spread. Link also routes vertical two-finger swipes to this command when the entire spread fits the viewport and Preview exposes no vertical scroll bar. This prevents a blank strip from appearing during elastic overscroll. If the document extends vertically, Preview receives the original vertical scroll events, including momentum. The swipe uses the same undocumented Quartz gesture fields as other Link gestures. Panel does not synthesize keyboard shortcuts. Motion in Continuous Scroll follows Preview’s vertical layout.
+In **Two Pages**, when both axes fit, Panel checks the visible page indices and the layout of the spread. After 80 points of deliberate motion it asks Preview to show the adjacent spread using the page’s Accessibility action (`AXScrollToVisible`). Moving back within 36 points of the start restores the original spread. A short, fast flick can still turn on release. Preview renders each spread as a unit. Panel does not open the PDF, draw over it or send its contents over Link.
 
-To check a fitted spread, choose **Two Pages**, zoom out until you can see margins on all sides, and start over a page. Swipe up and down, then left and right. Each pair should advance one spread and return, with no white extension above or below the pages. Repeat after zooming in beyond the viewport height. Vertical motion should pan the document. Check **Continuous Scroll** separately.
+The same targeted action works over an inactive Preview window if it still owns the point and the document is Preview’s focused document. Panel checks the window, viewport and visible page again before changing the spread. It discards a stale target and suppresses a second turn from lift, momentum or a simultaneous discrete swipe.
 
-##### Recorded comparison on 17 December 2026
+In the foreground, **Single Page** and layouts without these page controls use one Quartz swipe on release. The swipe uses the same undocumented Quartz gesture fields as other Link gestures. Panel does not synthesize keyboard shortcuts. A vertical swipe turns a page only when the document fits and Preview exposes no vertical scroll bar. When the document extends vertically, Preview receives the original vertical scroll events, including momentum.
+
+To check a fitted spread, choose **Two Pages**, zoom out until you can see margins on all sides and start over a page. Swipe slowly, pause with two fingers down and check that the new spread is already visible. Lift and verify there is no second turn. Repeat, reversing before lifting. Check both axes for white strips at the margins. Zoom in beyond the viewport height and check that vertical motion pans the document. Check **Continuous Scroll** separately.
+
+##### Two Pages checks on 17 December 2026
+
+With the receiver from `3a1a45f`, the Air’s test spread changed before lift, held through a pause of more than a second and returned on reversal. The first page stopped at the document boundary. Zoomed swipes moved horizontally within the same pair of pages. In a separate baseline, sending phased pixel scrolls directly to Preview produced elastic movement without changing the fitted spread.
+
+On the mini, we sampled two page regions and the upper margin in Screen Sharing. We sent generated gestures over Link from the Air. These measurements include the viewer’s delay and exclude physical trackpad recognition.
+
+| Gesture in Two Pages                     | Result observed in the viewer                               |
+| ---------------------------------------- | ----------------------------------------------------------- |
+| Horizontal, Preview in front             | The spread changed 587 ms and 541 ms before lift.           |
+| Vertical, Preview in front               | The spread changed 435 ms and 568 ms before lift.           |
+| Horizontal, Preview in the background    | The spread changed 487 ms and 514 ms before lift.           |
+| Reverse without lifting, both directions | The original spread returned 292 ms and 162 ms before lift. |
+
+The upper margin stayed dark in these checks. Before the change, up to 44% of the sampled margin turned white during a background swipe. A separate transient appeared inside the right page. Its sampled region was mostly white for about 98 ms on the first forward turn. A discrete Quartz swipe to another spread showed a similar patch for about 17 ms. Repeating the forward turn with a discrete swipe showed no patch. These observations do not establish the cause or rule out longer redraws.
+
+##### Continuous Scroll comparison on 17 December 2026
 
 We recorded cropped Preview windows showing identical striped PDFs. Each run used 15 generated page turns and an out-and-back trace. The sequence included flicks, momentum, small pointer movements at lift and a swipe with two holds. The Air ran the local receiver. The mini received the Air’s generated events through the signed Link apps. We checked the network interface on both Macs.
 
