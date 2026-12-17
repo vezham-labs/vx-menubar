@@ -83,7 +83,9 @@ Make Preview the frontmost app and point at the PDF. Panel checks the document u
 
 In **Continuous Scroll**, Panel uses Preview’s writable vertical Accessibility scroll bar to move the document during a horizontal swipe. It uses the visible page and its neighbors to measure one page of travel. A 360-point swipe covers that distance. At lift, intentional swipes of at least 80 points, or flicks of at least 60 points in 140 ms, settle on the adjacent page. Reversing direction can bring the document back to the starting position. Additional updates during an Accessibility write are combined into the latest position. An unsuccessful first write releases the original pan events.
 
-**Single Page**, **Two Pages** and layouts without a writable continuous range use one Quartz swipe on release. Preview chooses the next page or spread. The swipe uses the same undocumented Quartz gesture fields as other Link gestures. Panel does not synthesize keyboard shortcuts. Motion in Continuous Scroll follows Preview’s vertical layout.
+**Single Page**, **Two Pages** and layouts without a writable continuous range use one Quartz swipe on release. Preview chooses the next page or spread. Link also routes vertical two-finger swipes to this command when the entire spread fits the viewport and Preview exposes no vertical scroll bar. This prevents a blank strip from appearing during elastic overscroll. If the document extends vertically, Preview receives the original vertical scroll events, including momentum. The swipe uses the same undocumented Quartz gesture fields as other Link gestures. Panel does not synthesize keyboard shortcuts. Motion in Continuous Scroll follows Preview’s vertical layout.
+
+To check a fitted spread, choose **Two Pages**, zoom out until you can see margins on all sides, and start over a page. Swipe up and down, then left and right. Each pair should advance one spread and return, with no white extension above or below the pages. Repeat after zooming in beyond the viewport height. Vertical motion should pan the document. Check **Continuous Scroll** separately.
 
 ##### Recorded comparison on 17 December 2026
 
