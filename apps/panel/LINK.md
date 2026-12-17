@@ -85,7 +85,9 @@ In **Continuous Scroll**, Panel uses Preview’s writable vertical Accessibility
 
 In **Two Pages**, when both axes fit, Panel checks the visible page indices and the layout of the spread. After 80 points of deliberate motion it asks Preview to show the adjacent spread using the page’s Accessibility action (`AXScrollToVisible`). Moving back within 36 points of the start restores the original spread. A short, fast flick can still turn on release. Preview renders each spread as a unit. Panel does not open the PDF, draw over it or send its contents over Link.
 
-Panel requests the last page of the next spread when advancing and the first page of the previous spread when returning. For example, advancing from pages 26–27 shows pages 28–29 and Preview can label the spread 29. This reduces the chance of seeing an unpainted page while Preview decodes a large image. The cover and an unpaired last page still have a single target.
+Panel matches the visible pages’ localized Accessibility labels against Preview’s window title to identify the current page. If the labels are missing or ambiguous, it uses the first visible page. It moves that index by two, stopping at the first or last page. A reversal restores the initial selection.
+
+Panel first asks Preview to show the far page in the direction of travel to reduce blank frames while decoding large scans. If the counter belongs on the other page, Panel checks that the same window is focused in Preview and both target pages are visible together before selecting that partner with the same native action. For example, from page 26, Preview can briefly show 29 before settling on 28. From 27 it goes directly to 29. The check allows up to 450 ms for Preview to respond. A failed check leaves the spread alone. There is no delayed retry.
 
 The same targeted action works over an inactive Preview window if it still owns the point and the document is Preview’s focused document. Panel checks the window, viewport and visible page again before changing the spread. It discards a stale target and suppresses a second turn from lift, momentum or a simultaneous discrete swipe.
 
@@ -93,7 +95,20 @@ In the foreground, **Single Page** and layouts without these page controls use o
 
 To check a fitted spread, choose **Two Pages**, zoom out until you can see margins on all sides and start over a page. Swipe slowly, pause with two fingers down and check that the new spread is already visible. Lift and verify there is no second turn. Repeat, reversing before lifting. Check both axes for white strips at the margins. Zoom in beyond the viewport height and check that vertical motion pans the document. Check **Continuous Scroll** separately.
 
-##### Image-heavy spreads on 18 December 2026
+##### Two Pages counter checks on 18 December 2026
+
+The Air ran Preview on its Retina display and on an attached Dell SE2726D. We used the 68-page scan described below. A generated discrete Quartz swipe in Preview provided a reference for the counter. The Panel runs used generated phased scrolls through the local receiver. The final run on each display covered 32 forward turns from page 2, 12 backward turns from 26 and four turns each way from 3.
+
+| Display | Reference counter matches | Previous Panel (a4800b3) | Updated Panel (564f15c) | Updated turns with white frames |
+| ------- | ------------------------: | -----------------------: | ----------------------: | ------------------------------: |
+| Retina  |                     16/16 |                     0/16 |                   52/52 |                            0/52 |
+| Dell    |                     16/16 |                     0/16 |                   52/52 |                            0/52 |
+
+Both page colors also matched after all 104 turns. ScreenCaptureKit sampled 2,385 frames in the measurement windows. The toolbar crop differed from both the starting and settled values for a median of 113 ms on the 66 turns with an intermediate state. This measures a visual change, not recognition of every digit. Preview controls the actual painting. Short flashes can fall between samples. Earlier runs with the initial counter correction showed white pages under load and a missed selection when a 60 ms visibility check expired.
+
+The locked mini ran 33 Preview tests through Rex. These checks did not include its display, a live Link handoff or physical trackpad input.
+
+##### Earlier image-heavy spread checks on 18 December 2026
 
 We generated 68 colored PDF pages with a 2580 × 3620 JPEG on each. Each Mac started on pages 2–3, took 16 forward turns with Preview’s discrete swipe, returned through the same spreads with Panel, then took 16 forward turns with Panel (`a4800b3`). All runs reached the expected spreads. The table counts turns where either page flashed white. The Air ran the receiver locally. For the mini, Link carried both the generated discrete swipe and the two-finger scroll sequence. We observed the mini through Screen Sharing.
 
