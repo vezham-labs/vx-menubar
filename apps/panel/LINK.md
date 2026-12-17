@@ -79,13 +79,26 @@ In a separate local test on the Air, encoding and decoding 64 mixed scroll and g
 
 #### Two-finger PDF navigation
 
-A trackpad can send a sequence of horizontal scroll events without a separate swipe. Panel forwards every scroll event immediately. On finger lift it considers a page turn after at least 80 points of net horizontal travel, rejecting diagonal movement, substantial reversals, cancelled gestures and momentum. A simultaneous horizontal swipe cannot turn the same spread twice.
+Make Preview the frontmost app and point at the PDF. Panel checks the document under the pointer in the focused window, including when the thumbnail sidebar has keyboard focus. If the spread is wider than the viewport or the document cannot be verified, Link sends the original pan, lift and momentum events. A simultaneous discrete swipe cannot turn the same spread again.
 
-Panel checks the focused PDF's layout on the receiving Mac. The pointer must be over the document, and the full spread must fit the scroll area horizontally. Panel leaves panning alone when zoomed beyond the available width or when the layout cannot be verified. It emits a native Quartz swipe without keyboard shortcuts. Preview chooses how far to advance. The swipe uses the same undocumented Quartz gesture fields as the other Link gestures.
+In **Continuous Scroll**, Panel uses Preview’s writable vertical Accessibility scroll bar to move the document during a horizontal swipe. It uses the visible page and its neighbors to measure one page of travel. A 360-point swipe covers that distance. At lift, intentional swipes of at least 80 points, or flicks of at least 60 points in 140 ms, settle on the adjacent page. Reversing direction can bring the document back to the starting position. Additional updates during an Accessibility write are combined into the latest position. An unsuccessful first write releases the original pan events.
 
-On the Air, generated horizontal scrolls moved through pages 1 → 2 → 3 → 2 → 1 in Single Page and 1 → 3 → 5 → 3 → 1 in Two Pages. At high zoom the PDF stayed on page 1 through repeated pans at both limits. Continuous Scroll sometimes ignored an immediate swipe after scroll-end. All eight swipes at each of 25, 55 and 90 ms worked, including momentum tests. Panel waits at least 30 ms and drops turns older than 200 ms.
+**Single Page**, **Two Pages** and layouts without a writable continuous range use one Quartz swipe on release. Preview chooses the next page or spread. The swipe uses the same undocumented Quartz gesture fields as other Link gestures. Panel does not synthesize keyboard shortcuts. Motion in Continuous Scroll follows Preview’s vertical layout.
 
-On the mini, Preview’s elastic scrolling briefly shifted an 834-point PDF by 227 points within an 834-point viewport. The width still fit. After correcting for this offset, generated scrolls sent from the Air through Link over direct Wi-Fi advanced the mini’s Continuous Scroll counter from 4 → 5 → 6 → 5 → 4. With the same document zoomed in, the stripes moved horizontally and four swipes left the counter at 4, including at the pan limit. In Two Pages, a separate PDF advanced from 26 to 28 and returned to 26. The checks used the receiving Mac’s visible page counter and rendered content. They do not test physical finger recognition.
+##### Recorded comparison on 17 December 2026
+
+We recorded cropped Preview windows showing identical striped PDFs. Each run used 15 generated page turns and an out-and-back trace. The sequence included flicks, momentum, small pointer movements at lift and a swipe with two holds. The Air ran the local receiver. The mini received the Air’s generated events through the signed Link apps. We checked the network interface on both Macs.
+
+| Receiver and build           | Motion before lift | Median start | Slowest start |
+| ---------------------------- | -----------------: | -----------: | ------------: |
+| Air local, `075ec88`         |              16/16 |        13 ms |         38 ms |
+| Mini direct Wi-Fi, `075ec88` |              16/16 |        24 ms |         52 ms |
+| Mini direct Wi-Fi, `707542b` |              16/16 |        26 ms |         36 ms |
+| Mini LAN, `707542b`          |              12/16 |        46 ms |        389 ms |
+
+Each focused run turned exactly one page for each intended turn, returned to the same page after reversal, and finished on page 12. Separate zoomed checks showed the stripes moving horizontally in both directions while the page number stayed at 12. One additional LAN recording left Screenshot in front. All gestures stayed on page 1 in that run, so it is excluded from the focused measurements.
+
+Start is the estimated time from the first generated sample until two successive captured frames show change, timed at the first frame. We sampled the PDF below a clock strip, using a mean absolute color change greater than 3 on a 0–255 scale. The final direct run had clock offsets of 33.7 and 32.8 ms before and after recording. Timing precision is limited by clock alignment, capture cadence and display refresh. These short, sequential runs exclude physical trackpad recognition. Network conditions and the selected route can change between sessions.
 
 #### Preview and scroll follow-up
 
