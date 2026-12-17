@@ -206,6 +206,19 @@ actor PreviewPage {
     return pages as? [AXUIElement] ?? []
   }
 
+  // vx-bot/NOTE: On image-heavy spreads Preview can show blank paper on
+  // the far side while it paints the near page. Request the far page in
+  // the direction of travel once, including a lone cover or final page.
+  nonisolated static func spreadTargets(visible: Range<Int>, count: Int)
+    -> (previous: Int?, next: Int?)
+  {
+    let before = visible.lowerBound
+    let after = visible.upperBound
+    let previous = before > 0 ? max(0, before - 2) : nil
+    let next = after < count ? min(count - 1, after + 1) : nil
+    return (previous, next)
+  }
+
   // Preview exposes a page index and a Show action for each PDF page.
   // Resolve only the adjacent spreads, even in very large documents.
   private func spreadNavigation(in document: AXUIElement, viewport: CGRect)
@@ -229,10 +242,11 @@ actor PreviewPage {
         ? value(visible[1], "AXPageIndex") as? Int == index + 1
         : index == 0 || index == count - 1
     else { return nil }
-    let after = index + visible.count
-    let previous = index > 0 ? self.page(document, max(0, index - 2)) : nil
-    let next = after < count ? self.page(document, after) : nil
-    guard index == 0 || previous != nil, after == count || next != nil else { return nil }
+    let targets = Self.spreadTargets(visible: index..<(index + visible.count), count: count)
+    let previous = targets.previous.flatMap { self.page(document, $0) }
+    let next = targets.next.flatMap { self.page(document, $0) }
+    guard targets.previous == nil || previous != nil, targets.next == nil || next != nil
+    else { return nil }
     spread = Spread(
       document: document, viewport: viewport, origin: origin,
       previous: previous, next: next, shown: origin)
@@ -260,7 +274,9 @@ actor PreviewPage {
     }
     if CFEqual(target, spread.shown) { return true }
     guard !Task.isCancelled,
-      AXUIElementPerformAction(target, "AXScrollToVisible" as CFString) == .success
+      AXUIElementPerformAction(
+        target, NSAccessibility.Action.scrollToVisibleAction.rawValue as CFString)
+        == .success
     else { return false }
     self.spread?.shown = target
     return true

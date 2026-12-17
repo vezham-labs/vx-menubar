@@ -77,6 +77,29 @@ import Testing
     #expect(swipe.update(packet(4), now: start + .seconds(2)) == nil)
   }
 
+  @Test func spreadTargetsTheFarPageWithoutSkippingASpread() {
+    let targets = PreviewPage.spreadTargets(visible: 25..<27, count: 267)
+    #expect(targets.previous == 23)
+    #expect(targets.next == 28)
+    #expect(PreviewPage.spreadTargets(visible: 27..<29, count: 267).previous == 25)
+  }
+
+  @Test func spreadTargetsRespectCoverAndUnpairedLastPage() {
+    let cover = PreviewPage.spreadTargets(visible: 0..<1, count: 6)
+    #expect(cover.previous == nil)
+    #expect(cover.next == 2)
+    let firstPair = PreviewPage.spreadTargets(visible: 1..<3, count: 6)
+    #expect(firstPair.previous == 0)
+    #expect(firstPair.next == 4)
+    let lastPair = PreviewPage.spreadTargets(visible: 3..<5, count: 6)
+    #expect(lastPair.previous == 1)
+    #expect(lastPair.next == 5)
+    let lastPage = PreviewPage.spreadTargets(visible: 5..<6, count: 6)
+    #expect(lastPage.previous == 3)
+    #expect(lastPage.next == nil)
+    #expect(PreviewPage.spreadTargets(visible: 3..<5, count: 5).next == nil)
+  }
+
   @Test func horizontalFitAllowsOnePointOfRoundingAndVerticalOverflow() {
     let viewport = CGRect(x: 100, y: 50, width: 600, height: 400)
     let point = CGPoint(x: 300, y: 200)
