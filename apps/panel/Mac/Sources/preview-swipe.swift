@@ -86,13 +86,19 @@ final class PreviewPageTurn {
     // them in order without blocking the next scroll or posting stale input.
     guard pending == nil else { return }
     pending = Task { [weak self] in
+      var previous: ContinuousClock.Instant?
       while !Task.isCancelled, let self, !queue.isEmpty {
         let request = queue.removeFirst()
-        guard active() == request.pid, await canTurn(request.pid, request.point),
+        // vx-bot/NOTE: Preview can ignore a swipe delivered in the same
+        // frame as scroll-end in Continuous Scroll. Keep scrolling live.
+        let due = max(request.time, previous ?? request.time) + .milliseconds(30)
+        do { try await Task.sleep(until: due, clock: .continuous) } catch { return }
+        guard !Task.isCancelled, active() == request.pid, await canTurn(request.pid, request.point),
           !Task.isCancelled, now() - request.time < .milliseconds(200),
           active() == request.pid
         else { continue }
         request.turn()
+        previous = now()
       }
       if !Task.isCancelled { self?.pending = nil }
     }
