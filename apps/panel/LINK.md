@@ -85,11 +85,26 @@ In **Continuous Scroll**, Panel uses Preview’s writable vertical Accessibility
 
 In **Two Pages**, when both axes fit, Panel checks the visible page indices and the layout of the spread. After 80 points of deliberate motion it asks Preview to show the adjacent spread using the page’s Accessibility action (`AXScrollToVisible`). Moving back within 36 points of the start restores the original spread. A short, fast flick can still turn on release. Preview renders each spread as a unit. Panel does not open the PDF, draw over it or send its contents over Link.
 
+Panel requests the last page of the next spread when advancing and the first page of the previous spread when returning. For example, advancing from pages 26–27 shows pages 28–29 and Preview can label the spread 29. This reduces the chance of seeing an unpainted page while Preview decodes a large image. The cover and an unpaired last page still have a single target.
+
 The same targeted action works over an inactive Preview window if it still owns the point and the document is Preview’s focused document. Panel checks the window, viewport and visible page again before changing the spread. It discards a stale target and suppresses a second turn from lift, momentum or a simultaneous discrete swipe.
 
 In the foreground, **Single Page** and layouts without these page controls use one Quartz swipe on release. The swipe uses the same undocumented Quartz gesture fields as other Link gestures. Panel does not synthesize keyboard shortcuts. A vertical swipe turns a page only when the document fits and Preview exposes no vertical scroll bar. When the document extends vertically, Preview receives the original vertical scroll events, including momentum.
 
 To check a fitted spread, choose **Two Pages**, zoom out until you can see margins on all sides and start over a page. Swipe slowly, pause with two fingers down and check that the new spread is already visible. Lift and verify there is no second turn. Repeat, reversing before lifting. Check both axes for white strips at the margins. Zoom in beyond the viewport height and check that vertical motion pans the document. Check **Continuous Scroll** separately.
+
+##### Image-heavy spreads on 18 December 2026
+
+We generated 68 colored PDF pages with a 2580 × 3620 JPEG on each. Each Mac started on pages 2–3, took 16 forward turns with Preview’s discrete swipe, returned through the same spreads with Panel, then took 16 forward turns with Panel (`a4800b3`). All runs reached the expected spreads. The table counts turns where either page flashed white. The Air ran the receiver locally. For the mini, Link carried both the generated discrete swipe and the two-finger scroll sequence. We observed the mini through Screen Sharing.
+
+| Receiver | Preview forward | Panel forward | Panel backward |
+| -------- | --------------: | ------------: | -------------: |
+| Air      |           16/16 |          0/16 |           0/16 |
+| Mini     |            4/16 |          0/16 |           0/16 |
+
+ScreenCaptureKit sampled an interior region of each page and the upper margin. A page region counted as white when at least 80% of sampled pixels had red, green and blue values of 245 or more. Both page regions had to change to the expected color to confirm a turn. The 96 turns included 3,087 sampled frames in the measurement windows. The longest observed white intervals were 50 ms on the Air and 32 ms in the mini viewer. Shorter flashes can fall between samples, especially over Screen Sharing. The passes used generated input and a fixed test order. PDF caching and decoding time can affect results.
+
+In an earlier mixed pass on the mini, 5 of 8 forward turns with the old first-page target showed a white frame. Selecting the far page requires one [native Accessibility action](https://developer.apple.com/documentation/appkit/nsaccessibility-swift.struct/action/scrolltovisibleaction) per turn. Panel leaves rendering to Preview.
 
 ##### Two Pages checks on 17 December 2026
 
