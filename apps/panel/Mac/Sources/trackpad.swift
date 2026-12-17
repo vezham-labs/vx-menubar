@@ -120,8 +120,8 @@ final class NativeGestureReceiver {
     self.pinch = PinchDelivery(interval: pinchInterval, isPreview: isPreview, deliver: deliver)
   }
 
-  func scroll(_ packet: ScrollPacket, at point: CGPoint) {
-    pages.observe(packet, at: point) { [weak self] direction in
+  func scroll(_ packet: ScrollPacket, at point: CGPoint, forward: @escaping () -> Void = {}) {
+    pages.observe(packet, at: point, forward: forward) { [weak self] direction in
       guard let self, let event = CGEvent(source: nil) else { return }
       event.type = CGEventType(rawValue: GestureStream.gesture)!
       event.flags = []

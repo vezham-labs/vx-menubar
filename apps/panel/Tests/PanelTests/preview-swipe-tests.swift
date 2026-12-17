@@ -122,10 +122,10 @@ import Testing
   private let point = CGPoint(x: 150, y: 67)
   private let start = ContinuousClock.now
 
-  @Test func twoSwipesInOneBatchDeliverOrderedNativeEventsAndAllScrolls() async throws {
+  @Test func twoSwipesInOneBatchDeliverOrderedNativeEventsWithoutRawScroll() async throws {
     var swipes = [CGEvent]()
     var scrolls = [CGEvent]()
-    let pages = PreviewPageTurn(now: { start }, active: { 12 }, canTurn: { _, _ in true })
+    let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .page })
     let gestures = NativeGestureReceiver(pages: pages, deliver: { swipes.append($0) })
     let pointer = RemotePointer(
       gestures: gestures, bounds: { CGRect(x: 0, y: 0, width: 400, height: 301) },
@@ -139,14 +139,118 @@ import Testing
       pointer.scroll(ScrollPacket(x: x, y: 0, momentum: 1))
       pointer.scroll(ScrollPacket(x: 0, y: 0, momentum: 3))
     }
-    #expect(scrolls.count == 10 && scrolls.allSatisfy { $0.type == .scrollWheel })
     #expect(swipes.isEmpty)
     await pages.pending?.value
+    #expect(scrolls.isEmpty)
     #expect(swipes.count == 2)
     #expect(swipes.allSatisfy { $0.location == CGPoint(x: 12, y: 150) && $0.flags.isEmpty })
     let events = swipes.compactMap { NSEvent(cgEvent: $0) }
     #expect(events.allSatisfy { $0.type == .swipe && $0.deltaX == 0 })
     #expect(events.map { $0.deltaY } == [-1, 1])
+  }
+
+  @Test(arguments: [true, false])
+  func zoomedPansAndVerticalScrollKeepTheirPhasesAndMomentum(resolveBeforeMovement: Bool) async {
+    for horizontal in [true, false] {
+      let pages = PreviewPageTurn(
+        now: { start }, active: { 12 }, navigation: { _, _ in horizontal ? .scroll : .page })
+      var sent = [CGEvent]()
+      let receiver = NativeGestureReceiver(
+        pages: pages,
+        deliver: { _ in
+          Issue.record("Unexpected page swipe during scrolling")
+        })
+      let pointer = RemotePointer(
+        gestures: receiver, bounds: { CGRect(x: 0, y: 0, width: 400, height: 301) },
+        post: { sent.append($0) })
+      pointer.enter(at: 0.5, from: .full)
+      sent.removeAll()
+      func packet(_ delta: Int, phase: Int64 = 0, momentum: Int64 = 0) -> ScrollPacket {
+        ScrollPacket(
+          x: horizontal ? delta : 0, y: horizontal ? 0 : delta, phase: phase, momentum: momentum)
+      }
+      let packets = [
+        packet(0, phase: 1), packet(-130, phase: 2), packet(-50, phase: 2),
+        packet(0, phase: 4), packet(-10, momentum: 1), packet(-6, momentum: 2),
+        packet(0, momentum: 3),
+      ]
+      pointer.scroll(packets[0])
+      if resolveBeforeMovement { await pages.pending?.value }
+      for packet in packets.dropFirst() { pointer.scroll(packet) }
+      await pages.pending?.value
+      #expect(sent.count == packets.count)
+      #expect(sent.compactMap(RemotePointer.scrollPacket) == packets)
+    }
+  }
+
+  @MainActor private final class Progress {
+    var values = [Double]()
+
+    func record(_ value: Double) async -> Bool {
+      values.append(value)
+      return true
+    }
+  }
+
+  @Test func continuousScrollTracksBeforeReleaseAndSettlesOnePageBothWays() async throws {
+    for sign in [1, -1] {
+      let progress = Progress()
+      let pages = PreviewPageTurn(
+        now: { start }, active: { 12 }, navigation: { _, _ in .continuous(progress.record) })
+      let receiver = NativeGestureReceiver(
+        pages: pages, isPreview: { true },
+        deliver: { _ in Issue.record("Continuous scroll also delivered a discrete swipe") })
+      let pointer = RemotePointer(
+        gestures: receiver, bounds: { CGRect(x: 0, y: 0, width: 400, height: 301) },
+        post: { event in
+          if event.type == .scrollWheel { Issue.record("Forwarded raw scroll while paging") }
+        })
+      pointer.enter(at: 0.5, from: .full)
+      pointer.scroll(ScrollPacket(x: 0, y: 0, phase: 1))
+      pointer.scroll(ScrollPacket(x: -40 * sign, y: 0, phase: 2))
+      await pages.pending?.value
+      let early = try #require(progress.values.last)
+      #expect(early * Double(sign) > 0 && abs(early) < 1)
+      pointer.scroll(ScrollPacket(x: -90 * sign, y: 0, phase: 2))
+      await pages.pending?.value
+      let later = try #require(progress.values.last)
+      #expect((later - early) * Double(sign) > 0)
+      pointer.scroll(ScrollPacket(x: 0, y: 0, phase: 4))
+      await pages.pending?.value
+      #expect(progress.values.last == Double(sign))
+      let completed = progress.values
+      pointer.scroll(ScrollPacket(x: -30 * sign, y: 0, momentum: 1))
+      pointer.scroll(ScrollPacket(x: 0, y: 0, momentum: 3))
+      let swipe = makeTestGesture(kind: 16, phase: 1)
+      swipe.setIntegerValueField(CGEventField(rawValue: 115)!, value: sign == 1 ? 4 : 8)
+      let packet = try #require(NativeGestureSource().capture(swipe))
+      pointer.gesture(packet)
+      await pages.pending?.value
+      #expect(progress.values == completed)
+    }
+  }
+
+  @Test func reversalOrCancellationReturnsToTheOriginalPosition() async throws {
+    for cancelled in [false, true] {
+      let progress = Progress()
+      let pages = PreviewPageTurn(
+        now: { start }, active: { 12 }, navigation: { _, _ in .continuous(progress.record) })
+      let receiver = NativeGestureReceiver(
+        pages: pages, deliver: { _ in Issue.record("Turned a cancelled page") })
+      receiver.scroll(ScrollPacket(x: -120, y: 0, phase: 1), at: point)
+      await pages.pending?.value
+      let initial = try #require(progress.values.last)
+      #expect(initial > 0)
+      if !cancelled {
+        receiver.scroll(ScrollPacket(x: 105, y: 0, phase: 2), at: point)
+        await pages.pending?.value
+        let reversed = try #require(progress.values.last)
+        #expect(reversed >= 0 && reversed < initial)
+      }
+      receiver.scroll(ScrollPacket(x: 0, y: 0, phase: cancelled ? 8 : 4), at: point)
+      await pages.pending?.value
+      #expect(progress.values.last == 0)
+    }
   }
 
   @Test func simultaneousDiscreteSwipeCannotDoubleTurnOrOverridePan() async throws {
@@ -156,7 +260,8 @@ import Testing
     for fits in [true, false] {
       for during in [true, false] {
         var output = [CGEvent]()
-        let pages = PreviewPageTurn(now: { start }, active: { 12 }, canTurn: { _, _ in fits })
+        let pages = PreviewPageTurn(
+          now: { start }, active: { 12 }, navigation: { _, _ in fits ? .page : .scroll })
         let receiver = NativeGestureReceiver(
           pages: pages, isPreview: { true }, deliver: { output.append($0) })
         receiver.scroll(ScrollPacket(x: -150, y: 0, phase: 1), at: point)
@@ -173,9 +278,9 @@ import Testing
     var time = start
     let pages = PreviewPageTurn(
       now: { time }, active: { 12 },
-      canTurn: { _, _ in
+      navigation: { _, _ in
         time += .milliseconds(201)
-        return true
+        return .page
       })
     let receiver = NativeGestureReceiver(
       pages: pages,
@@ -191,7 +296,7 @@ import Testing
   @Test func smallLiftOffDriftDoesNotCancelPendingInput() async {
     for delta: CGFloat in [1, 4, 20] {
       var deliveries = 0
-      let pages = PreviewPageTurn(now: { start }, active: { 12 }, canTurn: { _, _ in true })
+      let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .page })
       let receiver = NativeGestureReceiver(pages: pages, deliver: { _ in deliveries += 1 })
       receiver.scroll(ScrollPacket(x: -150, y: 0, phase: 1), at: point)
       receiver.scroll(ScrollPacket(x: 0, y: 0, phase: 4), at: point)
@@ -205,7 +310,7 @@ import Testing
     for interrupt in [true, false] {
       var output = [CGEvent]()
       var front: pid_t? = 12
-      let pages = PreviewPageTurn(now: { start }, active: { front }, canTurn: { _, _ in true })
+      let pages = PreviewPageTurn(now: { start }, active: { front }, navigation: { _, _ in .page })
       let receiver = NativeGestureReceiver(pages: pages, deliver: { output.append($0) })
       receiver.scroll(ScrollPacket(x: -150, y: 0, phase: 1), at: point)
       receiver.scroll(ScrollPacket(x: 0, y: 0, phase: 4), at: point)

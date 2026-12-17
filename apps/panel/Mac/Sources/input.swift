@@ -378,9 +378,12 @@ final class RemotePointer {
     if packet.phase != 0 || packet.momentum != 0 { scrollEnd = packet.interruption }
     event.location = cursor.point
     event.flags = keyboard.flags
-    post(event)
     if cursor.buttons.isEmpty && keyboard.flags.isEmpty {
-      gestures.scroll(packet, at: cursor.point)
+      gestures.scroll(packet, at: cursor.point) { [post] in
+        post(event)
+      }
+    } else {
+      post(event)
     }
   }
 

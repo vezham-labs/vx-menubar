@@ -88,27 +88,131 @@ actor PreviewPage {
     return page.contains(point)
   }
 
-  @concurrent static func allowsTurn(pid: pid_t, at point: CGPoint) async -> Bool {
+  @concurrent static func navigation(pid: pid_t, at point: CGPoint) async -> PreviewNavigation {
     let page = PreviewPage(pid: pid)
-    return await page.canTurn(at: point)
+    return await page.navigation(at: point)
   }
 
-  private func canTurn(at point: CGPoint) -> Bool {
-    guard let (document, _) = focusedPDF(),
-      let parent = value(document, kAXParentAttribute),
-      CFGetTypeID(parent) == AXUIElementGetTypeID()
-    else { return false }
-    let scroll = parent as! AXUIElement
-    AXUIElementSetMessagingTimeout(scroll, 0.085)
+  private struct Track {
+    let document: AXUIElement
+    let bar: AXUIElement
+    let size: CGSize
+    let start: Double
+    let backward: Double
+    let forward: Double
+  }
+
+  private var track: Track?
+
+  private func navigation(at point: CGPoint) -> PreviewNavigation {
+    guard let document = document(at: point), let scroll = element(document, kAXParentAttribute)
+    else { return .scroll }
+    AXUIElementSetMessagingTimeout(scroll, 0.06)
     var bar: CFTypeRef?
     let status = AXUIElementCopyAttributeValue(
       scroll, kAXHorizontalScrollBarAttribute as CFString, &bar)
     guard
       status == .noValue || status == .attributeUnsupported || (status == .success && bar == nil),
       value(scroll, kAXRoleAttribute) as? String == kAXScrollAreaRole,
-      let bounds = frame(document), let viewport = frame(scroll)
+      let bounds = frame(document), let viewport = frame(scroll),
+      Self.fits(document: bounds, viewport: viewport, at: point),
+      let first = pageFrame(document, 0)
+    else { return .scroll }
+
+    // vx-bot/NOTE: Single Page and Two Pages may also have a vertical bar.
+    // Only stacked pages have a continuous range to track.
+    let range = bounds.height - viewport.height
+    guard range > 1, let second = pageFrame(document, 1), second.minY >= first.maxY - 1,
+      let vertical = element(scroll, kAXVerticalScrollBarAttribute)
+    else { return .page }
+    AXUIElementSetMessagingTimeout(vertical, 0.06)
+    var writable: DarwinBoolean = false
+    var count = 0
+    guard
+      AXUIElementIsAttributeSettable(vertical, kAXValueAttribute as CFString, &writable)
+        == .success,
+      writable.boolValue, let origin = value(vertical, kAXValueAttribute) as? Double,
+      (0...1).contains(origin),
+      AXUIElementGetAttributeValueCount(document, kAXChildrenAttribute as CFString, &count)
+        == .success
+    else { return .page }
+
+    // Locate the visible page without fetching all pages in a large PDF.
+    var lower = 0
+    var upper = count
+    var current = first
+    while lower + 1 < upper {
+      let mid = (lower + upper) / 2
+      guard !Task.isCancelled, let candidate = pageFrame(document, mid) else { return .page }
+      if candidate.minY > viewport.midY {
+        upper = mid
+      } else {
+        lower = mid
+        current = candidate
+      }
+    }
+    let prior = lower > 0 ? pageFrame(document, lower - 1) : nil
+    let next = upper < count ? pageFrame(document, upper) : nil
+    guard (lower == 0 || prior != nil) && (upper == count || next != nil) else { return .page }
+    let backward = (current.minY - (prior ?? current).minY) / range
+    let forward = ((next ?? current).minY - current.minY) / range
+    track = Track(
+      document: document, bar: vertical, size: bounds.size, start: origin,
+      backward: backward, forward: forward)
+    return .continuous { progress in await self.seek(progress) }
+  }
+
+  private func seek(_ progress: Double) -> Bool {
+    guard !Task.isCancelled, let track,
+      let size = size(track.document), abs(size.width - track.size.width) < 1,
+      abs(size.height - track.size.height) < 1
     else { return false }
-    return Self.fits(document: bounds, viewport: viewport, at: point)
+    let stride = progress < 0 ? track.backward : track.forward
+    let position = max(0, min(1, track.start + progress * stride))
+    return AXUIElementSetAttributeValue(
+      track.bar, kAXValueAttribute as CFString,
+      NSNumber(value: position)) == .success
+  }
+
+  private func pageFrame(_ document: AXUIElement, _ index: Int) -> CGRect? {
+    var pages: CFArray?
+    guard
+      AXUIElementCopyAttributeValues(document, kAXChildrenAttribute as CFString, index, 1, &pages)
+        == .success, let page = (pages as? [AXUIElement])?.first
+    else { return nil }
+    AXUIElementSetMessagingTimeout(page, 0.06)
+    guard value(page, kAXRoleAttribute) as? String == "AXPage" else { return nil }
+    return frame(page)
+  }
+
+  private func element(_ item: AXUIElement, _ attribute: String) -> AXUIElement? {
+    guard let v = value(item, attribute), CFGetTypeID(v) == AXUIElementGetTypeID() else {
+      return nil
+    }
+    return (v as! AXUIElement)
+  }
+
+  // vx-bot/NOTE: The thumbnail sidebar can own keyboard focus while the
+  // pointer is over the page. Resolve the hit without clicking or changing focus.
+  private func document(at point: CGPoint) -> AXUIElement? {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.06)
+    guard let window = element(app, kAXFocusedWindowAttribute) else { return nil }
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success
+    else { return nil }
+    for _ in 0..<10 {
+      guard let current = hit, !Task.isCancelled else { return nil }
+      AXUIElementSetMessagingTimeout(current, 0.06)
+      if value(current, kAXSubroleAttribute) as? String == "AXSharedDocumentContainer",
+        let owner = element(current, kAXWindowAttribute), CFEqual(window, owner)
+      {
+        return current
+      }
+      if CFEqual(current, window) { break }
+      hit = element(current, kAXParentAttribute)
+    }
+    return nil
   }
 
   private func frame(_ item: AXUIElement) -> CGRect? {
