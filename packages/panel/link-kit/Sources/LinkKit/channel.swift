@@ -136,9 +136,19 @@ public final class Channel {
   private var handshake: Task<Void, Never>?
   private var last = ContinuousClock.now
   private var outstanding = 0
+  private let search = DirectWiFiSearch()
+  private var attemptingDirect = false
+  let prefersDirectWiFi: Bool
   let coalescingScroll: Bool
 
-  public init(coalescingScroll: Bool = false) {
+  var transport: LinkTransport {
+    guard ready, let path = connection?.currentPath else { return .unknown }
+    return LinkTransport(
+      interface: path.remoteEndpoint?.interface?.name ?? path.localEndpoint?.interface?.name)
+  }
+
+  public init(coalescingScroll: Bool = false, prefersDirectWiFi: Bool = false) {
+    self.prefersDirectWiFi = prefersDirectWiFi
     self.coalescingScroll = coalescingScroll
   }
 
@@ -182,6 +192,7 @@ public final class Channel {
     stop()
     let params = try parameters(code)
     params.acceptLocalOnly = true
+    params.includePeerToPeer = prefersDirectWiFi && service != nil && !loopback
     if loopback { params.requiredInterfaceType = .loopback }
     let server = try NWListener(using: params, on: port)
     if let service {
@@ -220,10 +231,22 @@ public final class Channel {
 
   public func connect(service: String, code: String) throws {
     stop()
-    let endpoint = NWEndpoint.service(
-      name: service, type: LinkDiscovery.serviceType, domain: "local.", interface: nil)
-    start(NWConnection(to: endpoint, using: try parameters(code)))
-    arm(timeout: 15)
+    let parameters = try parameters(code)
+    let connect: (NWInterface?) -> Void = { [weak self] interface in
+      guard let self else { return }
+      let endpoint = NWEndpoint.service(
+        name: service, type: LinkDiscovery.serviceType, domain: "local.", interface: interface)
+      // vx-bot/NOTE: Leave a missing direct candidate on the normal LAN path.
+      self.attemptingDirect = interface != nil
+      parameters.includePeerToPeer = self.attemptingDirect
+      self.start(NWConnection(to: endpoint, using: parameters))
+      self.arm(timeout: self.attemptingDirect ? 4 : 15)
+    }
+    if prefersDirectWiFi {
+      search.start(service: service, completion: connect)
+    } else {
+      connect(nil)
+    }
   }
 
   private func arm(timeout: Int?) {
@@ -279,6 +302,9 @@ public final class Channel {
           self.last = .now
           self.receive(client)
           self.onReady()
+        case .waiting where self.attemptingDirect && !self.ready:
+          // vx-bot/NOTE: Allow a newly discovered peer to become reachable until the deadline.
+          break
         case .waiting, .failed, .cancelled:
           if self.listener != nil, !self.ready {
             self.handshake?.cancel()
@@ -343,6 +369,8 @@ public final class Channel {
     onClose(message)
   }
   public func stop() {
+    search.stop()
+    attemptingDirect = false
     ready = false
     outstanding = 0
     handshake?.cancel()
