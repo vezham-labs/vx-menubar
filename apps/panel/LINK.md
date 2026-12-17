@@ -87,13 +87,30 @@ In **Two Pages**, when both axes fit, Panel checks the visible page indices and 
 
 Panel matches the visible pages’ localized Accessibility labels against Preview’s window title to identify the current page. If the labels are missing or ambiguous, it uses the first visible page. It moves that index by two, stopping at the first or last page. A reversal or cancellation uses the direction back to the original spread to choose which page to paint first. Panel then restores the initial selection. At a cover or unpaired last page there is only one possible selection.
 
-Panel first asks Preview to show the far page in the direction of travel to reduce blank frames while decoding large scans. If the counter belongs on the other page, Panel checks that the same window is focused in Preview and both target pages are visible together. It then uses the partner’s single content group when Preview exposes one with a matching parent and a native Show action. This lets Preview update its selection without a second whole-page request. Otherwise Panel asks Preview to show the partner page directly. For example, from page 26, Preview can briefly show 29 before settling on 28. From 27 it goes directly to 29. The check allows up to 450 ms for Preview to respond. A failed check leaves the spread alone. There is no delayed retry.
+Panel first asks Preview to show the far page in the direction of travel to reduce blank frames while decoding large scans. If the counter belongs on the other page, Panel checks that the same window is focused in Preview and both target pages are visible together. Panel can use the partner’s single content group if it has zero size, belongs to the partner page and supports the native Show action. This lets Preview update its selection without a second whole-page request. Otherwise Panel asks Preview to show the partner page directly. For example, from page 26, Preview can briefly show 29 before settling on 28. From 27 it goes directly to 29. The check allows up to 450 ms for Preview to respond. A failed check leaves the spread alone. There is no delayed retry.
 
 The same targeted action works over an inactive Preview window if it still owns the point and the document is Preview’s focused document. Panel checks the window, viewport and visible page again before changing the spread. It discards a stale target and suppresses a second turn from lift, momentum or a simultaneous discrete swipe.
 
 In the foreground, **Single Page** and layouts without these page controls use one Quartz swipe on release. The swipe uses the same undocumented Quartz gesture fields as other Link gestures. Panel does not synthesize keyboard shortcuts. A vertical swipe turns a page only when the document fits and Preview exposes no vertical scroll bar. When the document extends vertically, Preview receives the original vertical scroll events, including momentum.
 
 To check a fitted spread, choose **Two Pages**, zoom out until you can see margins on all sides and start over a page. Swipe slowly, pause with two fingers down and check that the new spread is already visible. Lift and verify there is no second turn. Repeat, reversing before lifting. Check both axes for white strips at the margins. Zoom in beyond the viewport height and check that vertical motion pans the document. Check **Continuous Scroll** separately.
+
+##### Selectable text and scans on 18 December 2026
+
+With `0ccca50`, Preview accepted Show on a visible text group but could leave the counter on page 5 after a turn from 2 to 4. In `da69333`, Panel checks the group’s role, parent and size together. It uses the whole page for visible text. The fast path for scans still requires one zero-sized group with a matching parent and a Show action. Panel does not read the text.
+
+We generated a 68-page test document with identical selectable text on a solid background and over large JPEG scans. We also repeated the scan-only test below. The local receiver ran generated scroll sequences in both directions from both starting selections. We matched the toolbar crop against settled page numbers on each display and checked both page interiors for white frames. Each display contributed 16 transitions with text, 16 with text over scans, 24 with scans alone and 8 on reversal or cancellation, counting both legs.
+
+| Display                          | Final page and colors correct | White page observed | Adjacent number observed | Median when visible |
+| -------------------------------- | ----------------------------: | ------------------: | -----------------------: | ------------------: |
+| Air Retina                       |                         64/64 |                0/64 |                    30/64 |             24.0 ms |
+| Dell SE2726D attached to the Air |                         64/64 |                0/64 |                    25/64 |             18.1 ms |
+
+The 4,313 samples included 138 frames with the other page number. The median when visible was 16.8 ms on ordinary scan-only turns and 93.4 ms on text over scans. The longest observed transition was 177.2 ms. The largest sample gaps were 60.2 ms on Retina and 57.0 ms on the Dell. Shorter flashes can fall between samples. These checks exercise the receiver on one Mac, without wireless transport or a physical trackpad.
+
+A direct request for the intended page avoided the intermediate number. It left the far page white on all six text-over-scan turns on the Air and none of the six solid-background turns. The two sets had the same accessible text geometry. Text availability alone cannot identify a safe direct turn.
+
+The receiver also stopped at pages 1 and 68 on the Dell and turned inward to 3 and 66. While zoomed, the same horizontal input panned within pages 6–7 on both displays. The document moved 250 points on the Air and 237 points on the Dell, then moved back on the opposite swipe.
 
 ##### Reversals and cancellations on 18 December 2026
 
