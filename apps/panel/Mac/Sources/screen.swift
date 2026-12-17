@@ -121,7 +121,8 @@ final class Screen: ObservableObject, Identifiable {
     get { profile.preferSoftware }
     set { profile.preferSoftware = newValue }
   }
-  var hasPending: Bool { applyingCalibration || values[.brightness] == nil || !pending.isEmpty }
+  var isConfiguring: Bool { applyingCalibration || values[.brightness] == nil }
+  var hasPending: Bool { isConfiguring || !pending.isEmpty }
   var hardwareMode: Mode? {
     appleLevel != nil ? .apple : (levels[.brightness] == nil ? nil : .ddc)
   }

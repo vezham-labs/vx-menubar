@@ -277,7 +277,7 @@ private struct DisplayCard: View {
       LevelModule(
         title: title,
         details: "\(screen.name) • \(screen.resolution)",
-        optionsDisabled: screen.hasPending,
+        optionsDisabled: screen.isConfiguring,
         singleLevel: visible.count == 1 && !screen.mode.software
       ) {
         options
@@ -300,7 +300,7 @@ private struct DisplayCard: View {
           } label: {
             Disc(icon: screen.builtIn ? "laptopcomputer" : "display", active: !screen.mode.software)
           }
-          .moduleMenu().disabled(screen.hasPending)
+          .moduleMenu().disabled(screen.isConfiguring)
           .accessibilityLabel("Display options for \(screen.name)")
           .help("\(screen.name) • \(screen.modeLabel)")
         }
@@ -336,6 +336,13 @@ private struct DisplayCard: View {
     Text(screen.name)
     Text("\(screen.resolution) • \(screen.modeLabel)")
     Divider()
+    // vx-bot/NOTE: Disabling the menus themselves dims the title and icon on every slider write.
+    adjustments.disabled(screen.hasPending)
+    Divider()
+    Button("Display Settings…") { openSettings("Displays") }
+  }
+
+  @ViewBuilder private var adjustments: some View {
     if screen.mode == .ddc && !screen.builtIn {
       let point = screen.switchPoint
       Menu(point == 0 ? "Dimming threshold (Off)" : "Dimming threshold (\(point)%)") {
@@ -372,8 +379,6 @@ private struct DisplayCard: View {
         screen.change(.brightness, screen.isCombined ? screen.scale.threshold : 1)
       }
     }
-    Divider()
-    Button("Display Settings…") { openSettings("Displays") }
   }
 }
 

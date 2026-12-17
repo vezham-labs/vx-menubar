@@ -11,12 +11,13 @@ private final class MonitorSimulation: MonitorWriter {
     case gamma(Float)
   }
 
+  var expectedControl = Control.brightness
   var steps: [Step] = []
   var reject = false
   var table = GammaTable(red: [0, 1], green: [0, 1], blue: [0, 1])
 
   func set(_ id: UInt32, control: Control, value: UInt16) async -> Bool {
-    #expect(id == kCGNullDirectDisplay && control == .brightness)
+    #expect(id == kCGNullDirectDisplay && control == expectedControl)
     steps.append(.hardware(value))
     return !reject
   }
@@ -48,6 +49,10 @@ private final class MonitorSimulation: MonitorWriter {
   func adjust(_ screen: Screen, to target: Double) async throws {
     steps = []
     screen.change(.brightness, target)
+    try await waitForWrites(screen)
+  }
+
+  func waitForWrites(_ screen: Screen) async throws {
     let deadline = ContinuousClock.now + .seconds(2)
     while screen.hasPending && ContinuousClock.now < deadline {
       try await Task.sleep(for: .milliseconds(5))
@@ -58,6 +63,33 @@ private final class MonitorSimulation: MonitorWriter {
 }
 
 extension PanelWindowTests {
+  @Test(arguments: [Control.brightness, .contrast, .volume])
+  func displayMenusStayEnabledDuringSliderWrites(control: Control) async throws {
+    _ = NSApplication.shared
+    let suite = "app.vezham.panel.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let monitor = MonitorSimulation()
+    monitor.expectedControl = control
+    let screen = try monitor.makeScreen(defaults: defaults)
+    defer { screen.stop() }
+
+    screen.applyCalibration(screen.ddc)
+    #expect(screen.isConfiguring && screen.hasPending)
+    let level = Level(current: 80, maximum: 100)
+    screen.configure([.brightness: level, .contrast: level, .volume: level])
+    #expect(!screen.isConfiguring && !screen.hasPending)
+    for value in [0.7, 0.6, 0.8] {
+      screen.change(control, value)
+      #expect(screen.hasPending && !screen.isConfiguring)
+      screen.setSwitchPoint(0)
+      #expect(screen.switchPoint == BrightnessScale.defaultPercent)
+      try await monitor.waitForWrites(screen)
+      #expect(!screen.isConfiguring)
+    }
+    #expect(monitor.steps.count == 3)
+  }
+
   @Test(arguments: [50, 75])
   func combinedBrightnessOrdersWritesAndRecovers(percent: Int) async throws {
     _ = NSApplication.shared
