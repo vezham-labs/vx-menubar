@@ -138,6 +138,29 @@ With the signed Panel app running on both Macs, the mini recorded 10 of 10 gener
 
 Clock offsets were estimated from separate timestamp exchanges bracketing the blocks, interpolating between midpoints of the possible offsets. The clock uncertainty at each check was up to ±2.6 ms before pointer polling and scheduling delays. The median difference is too small to resolve with this setup. This is a handoff check with generated input, separate from the message benchmark above.
 
+#### AWDL latency after pauses
+
+We tested two ways to reduce occasional long delays with the saved pair set to direct Wi-Fi. The separate encrypted echo probe verified `awdl0` on both ends. No message in the probe controlled the other Mac.
+
+For the pause test, the Air sent 48 bursts of 12 movement messages per run. Each pause lasted 1.25–2.45 seconds. We compared Link’s normal heartbeat (A) with an extra ping every 100 ms during the pause (B), alternating ABBA or BAAB within each group of four. A run interrupted by sleep was excluded. The mini reported a locked session during the initial completed run. We repeated the test twice after unlocking it. While locked, the signed app had suspended Link, leaving only the probe on the direct route. The signed apps had an active direct connection during the unlocked runs. The two states are different test conditions.
+
+| Mini state and order | Normal p95 | Extra pings p95 | Normal max | Extra pings max | Over 50 ms, normal / extra |
+| -------------------- | ---------: | --------------: | ---------: | --------------: | -------------------------: |
+| Locked, ABBA         |     129.19 |           19.26 |     220.14 |          206.77 |                    36 / 12 |
+| Unlocked, BAAB       |       5.36 |            5.81 |       7.73 |            8.20 |                      0 / 0 |
+| Unlocked, ABBA       |       5.47 |            5.63 |       7.07 |            7.50 |                      0 / 0 |
+
+Each run measured 288 round trips per variant. Times are in milliseconds. The apparent benefit of extra traffic while locked did not carry over to the unlocked sessions. Link keeps the normal heartbeat.
+
+In a separate test we compared the Air’s default [Network.framework service class](https://developer.apple.com/documentation/network/nwparameters/serviceclass-swift.enum) with `.responsiveData` while the real Panel pair remained connected. Each run opened a fresh direct socket and sent 630 messages at a target of 120 per second. We included every message from the first one after the handshake. The order was DRRDRDDR and then RDDRDRRD, where D is default and R is responsive data. The mini echoed with its usual settings. This measures new sockets on an already active radio. It does not measure cold radio startup, physical input or presentation.
+
+| Service class   | Round trips | Median |  p95 |  p99 |   Max | Over 50 ms |
+| --------------- | ----------: | -----: | ---: | ---: | ----: | ---------: |
+| Default         |       5,040 |   4.23 | 5.56 | 6.98 | 23.63 |          0 |
+| Responsive data |       5,040 |   4.25 | 5.57 | 7.23 | 38.78 |          0 |
+
+Times are in milliseconds. Responsive data had the lowest maximum in the first block of eight connections and the highest maximum in the second. Neither change reliably reduced delays during normal use. We kept the default service class.
+
 ### Physical checks
 
 Use a physical trackpad and watch both screens. Record any unsupported gesture or local action, including the app and macOS version. A decoded event alone cannot demonstrate that a remote app or the Dock accepted it.
