@@ -7,6 +7,7 @@ struct PreviewSwipe {
   private var start: ContinuousClock.Instant?
   private var last: ContinuousClock.Instant?
   private var x = 0
+  private var y = 0
   private var horizontal = 0
   private var vertical = 0
 
@@ -17,7 +18,9 @@ struct PreviewSwipe {
     return min(1, max(-1, -Double(x) / 360))
   }
 
-  mutating func update(_ packet: ScrollPacket, now: ContinuousClock.Instant = .now) -> Direction? {
+  mutating func update(
+    _ packet: ScrollPacket, now: ContinuousClock.Instant = .now, verticalPaging: Bool = false
+  ) -> Direction? {
     if packet.phase == Int64(CGScrollPhase.began.rawValue) {
       self = Self()
       start = now
@@ -32,24 +35,34 @@ struct PreviewSwipe {
     }
     last = now
     x += packet.x
+    y += packet.y
     horizontal += abs(packet.x)
     vertical += abs(packet.y)
     guard packet.phase == Int64(CGScrollPhase.ended.rawValue) else { return nil }
     defer { self = Self() }
-    // vx-bot/NOTE: Require intentional travel in one direction. A reversal
-    // or a mostly vertical scroll must not flip the page on finger lift.
-    let flick = abs(x) >= 60 && now - (start ?? now) <= .milliseconds(140)
-    guard abs(x) >= 80 || flick, abs(x) * 2 > vertical * 3, abs(x) * 3 >= horizontal * 2 else {
+    // Apply the same distance, direction and reversal checks on the locked axis.
+    let delta = verticalPaging ? y : x
+    let along = verticalPaging ? vertical : horizontal
+    let across = verticalPaging ? horizontal : vertical
+    let travel = abs(delta)
+    let flick = travel >= 60 && now - (start ?? now) <= .milliseconds(140)
+    guard travel >= 80 || flick, travel * 2 > across * 3, travel * 3 >= along * 2 else {
       return nil
     }
-    return x < 0 ? .next : .previous
+    return delta < 0 ? .next : .previous
   }
 }
 
 enum PreviewNavigation: Sendable {
   case scroll
   case page
+  case fittedPage
   case continuous(@MainActor @Sendable (Double) async -> Bool)
+
+  var acceptsVerticalSwipe: Bool {
+    if case .fittedPage = self { return true }
+    return false
+  }
 }
 
 @MainActor
@@ -63,7 +76,8 @@ final class PreviewPageTurn {
     var buffer = [() -> Void]()
     var direction: PreviewSwipe.Direction?
     var finished: ContinuousClock.Instant?
-    var claimed = false
+    enum Axis { case horizontal, vertical }
+    var axis: Axis?
     var tracking = false
     var applied = 0.0
 
@@ -124,7 +138,8 @@ final class PreviewPageTurn {
         forward()
         return
       }
-      contact.direction = contact.swipe.update(packet, now: time)
+      contact.direction = contact.swipe.update(
+        packet, now: time, verticalPaging: contact.axis == .vertical)
       if packet.phase != Int64(CGScrollPhase.began.rawValue)
         && packet.phase != Int64(CGScrollPhase.changed.rawValue)
       {
@@ -139,12 +154,8 @@ final class PreviewPageTurn {
     // If the layout changed during the probe, the gesture is still a pan.
     if !contact.tracking {
       contact.buffer.append(forward)
-      if !contact.claimed {
-        if contact.swipe.hasMotion {
-          if contact.swipe.isVertical { contact.route = .scroll } else { contact.claimed = true }
-        } else if contact.finished != nil {
-          contact.route = .scroll
-        }
+      if contact.axis == nil && contact.swipe.hasMotion {
+        contact.axis = contact.swipe.isVertical ? .vertical : .horizontal
       }
       if contact.buffer.count > 24 && contact.route == nil { contact.route = .scroll }
     }
@@ -171,17 +182,24 @@ final class PreviewPageTurn {
         queue.removeFirst()
         continue
       }
+      // A fitted Single Page or Two Pages spread has no vertical pan range.
+      // Feeding scroll events to Preview there exposes blank paper on bounce.
+      if item.axis != .horizontal, item.axis != nil || item.finished != nil,
+        item.route?.acceptsVerticalSwipe != true
+      {
+        item.route = .scroll
+      }
       switch item.route {
       case .scroll, nil:
         item.passThrough()
-      case .page:
-        guard item.claimed || item.finished != nil else { return }
+      case .page, .fittedPage:
+        guard item.axis != nil || item.finished != nil else { return }
         item.tracking = true
         item.buffer.removeAll()
         guard item.finished != nil else { return }
         if let direction = item.direction { item.turn(direction) }
       case .continuous(let seek):
-        guard item.claimed || item.finished != nil else { return }
+        guard item.axis != nil || item.finished != nil else { return }
         if item.finished == nil {
           let position = item.swipe.progress
           guard position != item.applied else { return }

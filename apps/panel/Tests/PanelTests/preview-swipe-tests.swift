@@ -149,14 +149,89 @@ import Testing
     #expect(events.map { $0.deltaY } == [-1, 1])
   }
 
+  private func nativeSwipe(_ direction: Int64) throws -> NativeGesture {
+    let event = makeTestGesture(kind: 16, phase: 1)
+    event.setIntegerValueField(CGEventField(rawValue: 115)!, value: direction)
+    return try #require(NativeGestureSource().capture(event))
+  }
+
   @Test(arguments: [true, false])
-  func zoomedPansAndVerticalScrollKeepTheirPhasesAndMomentum(resolveBeforeMovement: Bool) async {
-    for horizontal in [true, false] {
+  func fittedPageTurnsOnceOnEitherAxisWithoutBounce(vertical: Bool) async throws {
+    for (delta, ms) in [(-80, 180), (80, 180), (-60, 90), (60, 90)] {
+      var time = start
+      var swipes = [CGEvent]()
       let pages = PreviewPageTurn(
-        now: { start }, active: { 12 }, navigation: { _, _ in horizontal ? .scroll : .page })
+        now: { time }, active: { 12 }, navigation: { _, _ in .fittedPage })
+      let receiver = NativeGestureReceiver(
+        pages: pages, isPreview: { true }, deliver: { swipes.append($0) })
+      let paired = try nativeSwipe(vertical ? (delta < 0 ? 2 : 1) : (delta < 0 ? 4 : 8))
+      func scroll(_ amount: Int, phase: Int64 = 0, momentum: Int64 = 0) {
+        let packet = ScrollPacket(
+          x: vertical ? 0 : amount, y: vertical ? amount : 0, phase: phase, momentum: momentum)
+        receiver.scroll(packet, at: point) { Issue.record("Fitted page received a raw scroll") }
+      }
+      scroll(0, phase: 1)
+      await pages.pending?.value
+      scroll(delta / 2, phase: 2)
+      scroll(delta / 2, phase: 2)
+      await pages.pending?.value
+      receiver.receive(paired, at: point)
+      #expect(swipes.isEmpty)
+      time += .milliseconds(ms)
+      scroll(0, phase: 4)
+      await pages.pending?.value
+      scroll(delta, momentum: 1)
+      scroll(delta, momentum: 2)
+      scroll(0, momentum: 3)
+      receiver.receive(paired, at: point)
+      await pages.pending?.value
+      #expect(swipes.count == 1)
+      let event = try #require(swipes.first.flatMap { NSEvent(cgEvent: $0) })
+      #expect(event.type == .swipe && event.deltaX == 0)
+      #expect(event.deltaY == (delta < 0 ? -1 : 1))
+    }
+  }
+
+  @Test func fittedPageRejectsDriftDiagonalAndCancelledSwipes() async {
+    for (x, y, end, ms): (Int, Int, Int64, Int) in [
+      (0, 3, 4, 30), (0, -59, 4, 90), (0, 79, 4, 180), (100, -100, 4, 90), (0, -120, 8, 90),
+    ] {
+      var time = start
+      let pages = PreviewPageTurn(
+        now: { time }, active: { 12 }, navigation: { _, _ in .fittedPage })
+      let receiver = NativeGestureReceiver(
+        pages: pages, deliver: { _ in Issue.record("Unexpected page turn") })
+      for packet in [
+        ScrollPacket(x: 0, y: 0, phase: 1), ScrollPacket(x: x, y: y, phase: 2),
+        ScrollPacket(x: 0, y: 0, phase: end),
+      ] {
+        if packet.phase == end { time += .milliseconds(ms) }
+        receiver.scroll(packet, at: point) { Issue.record("Unscrollable page bounced") }
+      }
+      await pages.pending?.value
+    }
+  }
+
+  @Test(arguments: [true, false])
+  func zoomedPansAndVerticalScrollKeepTheirPhasesAndMomentum(resolveBeforeMovement: Bool)
+    async throws
+  {
+    let routes: [(Bool, PreviewNavigation)] = [
+      (true, .scroll), (false, .scroll), (false, .page),
+      (
+        false,
+        .continuous { _ in
+          Issue.record("Vertical pan moved the scrollbar directly")
+          return false
+        }
+      ),
+    ]
+    for (horizontal, route) in routes {
+      let pages = PreviewPageTurn(
+        now: { start }, active: { 12 }, navigation: { _, _ in route })
       var sent = [CGEvent]()
       let receiver = NativeGestureReceiver(
-        pages: pages,
+        pages: pages, isPreview: { true },
         deliver: { _ in
           Issue.record("Unexpected page swipe during scrolling")
         })
@@ -176,7 +251,9 @@ import Testing
       ]
       pointer.scroll(packets[0])
       if resolveBeforeMovement { await pages.pending?.value }
-      for packet in packets.dropFirst() { pointer.scroll(packet) }
+      pointer.scroll(packets[1])
+      pointer.gesture(try nativeSwipe(horizontal ? 4 : 2))
+      for packet in packets.dropFirst(2) { pointer.scroll(packet) }
       await pages.pending?.value
       #expect(sent.count == packets.count)
       #expect(sent.compactMap(RemotePointer.scrollPacket) == packets)
@@ -291,10 +368,7 @@ import Testing
       let completed = progress.values
       pointer.scroll(ScrollPacket(x: -30 * sign, y: 0, momentum: 1))
       pointer.scroll(ScrollPacket(x: 0, y: 0, momentum: 3))
-      let swipe = makeTestGesture(kind: 16, phase: 1)
-      swipe.setIntegerValueField(CGEventField(rawValue: 115)!, value: sign == 1 ? 4 : 8)
-      let packet = try #require(NativeGestureSource().capture(swipe))
-      pointer.gesture(packet)
+      pointer.gesture(try nativeSwipe(sign == 1 ? 4 : 8))
       await pages.pending?.value
       #expect(progress.values == completed)
     }
@@ -324,9 +398,7 @@ import Testing
   }
 
   @Test func simultaneousDiscreteSwipeCannotDoubleTurnOrOverridePan() async throws {
-    let event = makeTestGesture(kind: 16, phase: 1)
-    event.setIntegerValueField(CGEventField(rawValue: 115)!, value: 4)
-    let packet = try #require(NativeGestureSource().capture(event))
+    let packet = try nativeSwipe(4)
     for fits in [true, false] {
       for during in [true, false] {
         var output = [CGEvent]()

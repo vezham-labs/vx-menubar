@@ -122,7 +122,17 @@ actor PreviewPage {
     // vx-bot/NOTE: Single Page and Two Pages may also have a vertical bar.
     // Only stacked pages have a continuous range to track.
     let range = bounds.height - viewport.height
-    guard range > 1, let second = pageFrame(document, 1), second.minY >= first.maxY - 1,
+    if range <= 1 {
+      var vertical: CFTypeRef?
+      let status = AXUIElementCopyAttributeValue(
+        scroll, kAXVerticalScrollBarAttribute as CFString, &vertical)
+      guard
+        status == .noValue || status == .attributeUnsupported
+          || (status == .success && vertical == nil)
+      else { return .page }
+      return .fittedPage
+    }
+    guard let second = pageFrame(document, 1), second.minY >= first.maxY - 1,
       let vertical = element(scroll, kAXVerticalScrollBarAttribute)
     else { return .page }
     AXUIElementSetMessagingTimeout(vertical, 0.06)
