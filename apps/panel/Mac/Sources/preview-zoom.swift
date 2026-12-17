@@ -186,9 +186,26 @@ actor PreviewPage {
     return .continuous { progress in await self.seek(progress) }
   }
 
-  private struct SpreadTarget {
+  struct SpreadTarget {
     let page: AXUIElement
     let counter: AXUIElement?
+
+    // vx-bot/NOTE: A missing partner must not be mistaken for a turn
+    // whose first page already has the intended counter.
+    static func adjacent(
+      far: Int, selected: Int, read: (Int, Int) -> [AXUIElement]
+    ) -> Self? {
+      let first = min(far, selected)
+      guard first >= 0, max(far, selected) - first <= 1 else { return nil }
+      let count = far == selected ? 1 : 2
+      let pages = read(first, count)
+      guard pages.count == count else { return nil }
+      let page = pages[far - first]
+      if count == 1 { return Self(page: page, counter: nil) }
+      let partner = pages[selected - first]
+      guard !CFEqual(page, partner) else { return nil }
+      return Self(page: page, counter: partner)
+    }
   }
 
   private struct Spread {
@@ -297,14 +314,16 @@ actor PreviewPage {
     let targets = Self.spreadTargets(visible: index..<(index + visible.count), count: count)
     let offset = selectedOffset(in: document, visible: visible)
     func target(_ far: Int?, toward direction: PreviewSwipe.Direction) -> SpreadTarget? {
-      guard let far, let page = self.page(document, far) else { return nil }
+      guard let far else { return nil }
       let desired = Self.counterIndex(from: index + offset, toward: direction, count: count)
-      return SpreadTarget(page: page, counter: desired == far ? nil : self.page(document, desired))
+      return SpreadTarget.adjacent(far: far, selected: desired) { first, length in
+        pages(document, first, length)
+      }
     }
     let previous = target(targets.previous, toward: .previous)
     let next = target(targets.next, toward: .next)
-    guard targets.previous == nil || previous != nil, targets.next == nil || next != nil
-    else { return nil }
+    // Stay on the verified spread path. An incomplete side can sit out
+    // this gesture without falling back to a discrete swipe on release.
     spread = Spread(
       document: document, viewport: viewport, origin: visible, selectedOffset: offset,
       previous: previous, next: next)
@@ -431,14 +450,21 @@ actor PreviewPage {
   }
 
   private func page(_ document: AXUIElement, _ index: Int) -> AXUIElement? {
-    var pages: CFArray?
+    pages(document, index, 1).first
+  }
+
+  private func pages(_ document: AXUIElement, _ start: Int, _ length: Int) -> [AXUIElement] {
+    var children: CFArray?
     guard
-      AXUIElementCopyAttributeValues(document, kAXChildrenAttribute as CFString, index, 1, &pages)
-        == .success, let page = (pages as? [AXUIElement])?.first
-    else { return nil }
-    AXUIElementSetMessagingTimeout(page, 0.06)
-    guard value(page, kAXRoleAttribute) as? String == "AXPage" else { return nil }
-    return page
+      AXUIElementCopyAttributeValues(
+        document, kAXChildrenAttribute as CFString, start, length, &children
+      ) == .success, let pages = children as? [AXUIElement], pages.count == length
+    else { return [] }
+    for page in pages {
+      AXUIElementSetMessagingTimeout(page, 0.06)
+      guard value(page, kAXRoleAttribute) as? String == "AXPage" else { return [] }
+    }
+    return pages
   }
 
   private func element(_ item: AXUIElement, _ attribute: String) -> AXUIElement? {

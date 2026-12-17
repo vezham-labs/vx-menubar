@@ -84,6 +84,37 @@ import Testing
     #expect(PreviewPage.spreadTargets(visible: 27..<29, count: 267).previous == 25)
   }
 
+  @Test func pairedTurnRequiresBothPagesInOneRead() throws {
+    let left = AXUIElementCreateApplication(getpid())
+    let right = AXUIElementCreateSystemWide()
+    for far in [3, 4] {
+      let selected = 7 - far
+      let target = try #require(
+        PreviewPage.SpreadTarget.adjacent(far: far, selected: selected) { start, length in
+          #expect(start == 3)
+          #expect(length == 2)
+          return [left, right]
+        })
+      #expect(CFEqual(target.page, far == 3 ? left : right))
+      let partner = try #require(target.counter)
+      #expect(CFEqual(partner, far == 3 ? right : left))
+      for incomplete in [[], [left], [right], [left, left]] {
+        let missing = PreviewPage.SpreadTarget.adjacent(far: far, selected: selected) { _, _ in
+          incomplete
+        }
+        #expect(missing == nil)
+      }
+    }
+    let alone = try #require(
+      PreviewPage.SpreadTarget.adjacent(far: 0, selected: 0) { start, length in
+        #expect(start == 0)
+        #expect(length == 1)
+        return [left]
+      })
+    #expect(CFEqual(alone.page, left))
+    #expect(alone.counter == nil)
+  }
+
   @Test func reversalPaintsTheFarPageThenRestoresTheOriginalSelection() {
     for side in [PreviewSwipe.Direction.next, .previous] {
       let first = PreviewPage.restoration(from: side, selectedOffset: 0, count: 2)
