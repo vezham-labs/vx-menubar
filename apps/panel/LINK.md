@@ -116,6 +116,8 @@ On 19 December 2026 we tested the eight forward turns from 10 to 26 in a generat
 
 All 32 turns ended on the expected number. The 781 receiver samples included 46 wrong-number frames. The 865 direct samples included 14 white frames and no wrong numbers. The longest gap was 178.3 ms. Showing thumbnails did not reliably prepare the full pages, so Panel leaves the sidebar alone.
 
+We also tested selecting thumbnails through `AXSelectedChildren`. Selecting one thumbnail flashed white on two of eight forward turns. Selecting both and then restoring just the intended thumbnail kept both pages visible across 2,473 samples on the Air and Dell. The counter went straight to the target on all 32 forward turns. On every backward turn it briefly showed the lower number, such as 24 on the way from 27 to 25, regardless of the order of the two thumbnails in the request. Of 32 backward captures, 31 included both endpoints. The other began with the wrong number, so it fails the starting-frame check. This approach also temporarily selects two pages. If focus changes before the correction, an edit could affect both. Panel does not use it.
+
 ##### Incomplete spread checks on 18 December 2026
 
 We simulated Preview withholding page 4 on a swipe from 2. The previous receiver selected 5. With `87b6ce1`, Preview stayed on 2 and then moved to 4 when we repeated the swipe with both references present.
