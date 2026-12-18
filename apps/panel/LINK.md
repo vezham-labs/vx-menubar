@@ -97,6 +97,25 @@ In the foreground, **Single Page** and layouts without these page controls use o
 
 To check a fitted spread, choose **Two Pages**, zoom out until you can see margins on all sides and start over a page. Swipe slowly, pause with two fingers down and check that the new spread is already visible. Lift and verify there is no second turn. Repeat, reversing before lifting. Check both axes for white strips at the margins. Zoom in beyond the viewport height and check that vertical motion pans the document. Check **Continuous Scroll** separately.
 
+##### Check a Two Pages capture
+
+Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.
+
+```csv
+Display,Scenario,Version,Trial,Gesture,Page at start,Page expected,Elapsed ms,Title match,Left white %,Right white %
+```
+
+The first five fields identify a turn. Give each reversal or cancellation leg a distinct key. Include the starting label, then use increasing display timestamps relative to the turn start. Leave an unreadable title empty. The checker exits with 2 for invalid data or a missing start, 1 for an unexpected counter, a return to the old number, a white page or an incorrect final number, and 0 for a clean sample sequence. Check page colors separately. Sampling gaps can hide brief changes.
+
+On 19 December 2026 we tested the eight forward turns from 10 to 26 in a generated 28-page PDF on each display. These turns all require a counter correction in Panel. We compared generated scrolls through the local receiver with direct requests for the intended page in Preview. For four direct requests on each display, we first brought both destination thumbnails into view for at least a second and confirmed the original page was still selected.
+
+| Display | Receiver turns with flicker | Receiver turns with white pages | Direct turns with white pages, thumbnails prepared | Direct turns with white pages, no preparation |
+| ------- | --------------------------: | ------------------------------: | -------------------------------------------------: | --------------------------------------------: |
+| Air     |                         8/8 |                             0/8 |                                                3/4 |                                           2/4 |
+| Dell    |                         8/8 |                             0/8 |                                                3/4 |                                           4/4 |
+
+All 32 turns ended on the expected number. The 781 receiver samples included 46 wrong-number frames. The 865 direct samples included 14 white frames and no wrong numbers. The longest gap was 178.3 ms. Showing thumbnails did not reliably prepare the full pages, so Panel leaves the sidebar alone.
+
 ##### Incomplete spread checks on 18 December 2026
 
 We simulated Preview withholding page 4 on a swipe from 2. The previous receiver selected 5. With `87b6ce1`, Preview stayed on 2 and then moved to 4 when we repeated the swipe with both references present.
