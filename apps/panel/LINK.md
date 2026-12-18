@@ -103,6 +103,17 @@ We simulated Preview withholding page 4 on a swipe from 2. The previous receiver
 
 With complete pairs, we replayed 48 transitions each on the Air and attached Dell, including text over scans, reversals and cancellations. All 96 ended on the intended page with both colors correct. None of the 3,061 sampled frames showed a white page. One Dell sequence lacked its final title reading and was repeated. The largest sample gap was 58.4 ms. Preview still briefly showed the adjacent number on 23 Air turns and 14 Dell turns. We also verified both document boundaries and zoomed panning.
 
+##### When the intermediate number appears
+
+We compared ScreenCaptureKit display timestamps with the receiver’s monotonic clock around the two native Show calls in `87b6ce1`. A separate run on the Air and attached Dell covered 64 turns, split equally between the displays. All 32 one-action turns went directly to the intended number. The other 32 split into two groups.
+
+| Page contents   | Median time between actions | Median second action | Turns showing the adjacent number |
+| --------------- | --------------------------: | -------------------: | --------------------------------: |
+| Scans           |                      3.8 ms |               6.8 ms |                             11/16 |
+| Text over scans |                      4.2 ms |             109.2 ms |                             16/16 |
+
+On scans, the first sampled frame with the adjacent number always came after the second call returned. On text over scans, it came during that call 15 times and before it once. The timing measures the first captured frame, which may lag the visible change. All 64 turns settled correctly and none of the 1,981 samples showed white. Samples were up to 44 ms apart on Retina and 523 ms on the Dell. A successful call alone does not establish which number Preview has painted.
+
 ##### Selectable text and scans on 18 December 2026
 
 With `0ccca50`, Preview accepted Show on a visible text group but could leave the counter on page 5 after a turn from 2 to 4. In `da69333`, Panel checks the group’s role, parent and size together. It uses the whole page for visible text. The fast path for scans still requires one zero-sized group with a matching parent and a Show action. Panel does not read the text.
