@@ -10,6 +10,27 @@ struct Turn {
   var elapsed = -1.0
   var counterErrors = 0
   var whiteFrames = 0
+  var spreadTime: Double?
+  var labelTime: Double?
+  var stale = 0
+  var ahead = 0
+  var mixed = 0
+
+  // The generated PDF alternates dark and light spreads, starting with a dark 2–3.
+  mutating func checkSpread(left: Double, right: Double, page: Int, time: Double) {
+    let light = (target / 2).isMultiple(of: 2)
+    let leftReady = (left >= 128) == light
+    let rightReady = (right >= 128) == light
+    if leftReady && rightReady && spreadTime == nil { spreadTime = time }
+    if page == target && labelTime == nil { labelTime = time }
+    if leftReady != rightReady {
+      mixed += 1
+    } else if leftReady && page == start {
+      stale += 1
+    } else if !leftReady && page == target {
+      ahead += 1
+    }
+  }
 
   mutating func observe(page: Int, white: Bool, time: Double) {
     if page != target && (page != start || reached) { counterErrors += 1 }
@@ -25,8 +46,10 @@ func invalid(_ reason: String) -> Never {
   exit(2)
 }
 
-guard CommandLine.arguments.count == 2 else {
-  print("Usage: swift check-preview-frames.swift frames.csv")
+let args = CommandLine.arguments
+let checkSync = args.count == 3 && args[2] == "--check-spread-sync"
+guard args.count == 2 || checkSync else {
+  print("Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync]")
   exit(2)
 }
 let file = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -34,7 +57,7 @@ let keys = ["Display", "Scenario", "Version", "Trial", "Gesture"]
 let measures = [
   "Page at start", "Page expected", "Elapsed ms", "Title match", "Left white %", "Right white %",
 ]
-let fields = keys + measures
+let fields = keys + measures + (checkSync ? ["Left red mean", "Right red mean"] : [])
 let frames: DataFrame
 do {
   frames = try DataFrame(
@@ -66,6 +89,15 @@ for (index, row) in frames.rows.enumerated() {
     turn.last != nil || label == start
   else { invalid("Inconsistent turn or missing starting frame at row \(index + 2)") }
   largestGap = max(largestGap, ms - max(0, turn.elapsed))
+  if checkSync {
+    guard start >= 2, target >= 2, abs(target - start) == 2,
+      let leftRed = number("Left red mean"), let rightRed = number("Right red mean"),
+      (0...255).contains(leftRed), (0...255).contains(rightRed)
+    else { invalid("Expected adjacent two-page spreads and RGB measurements at row \(index + 2)") }
+    if max(left, right) < 80 {
+      turn.checkSpread(left: leftRed, right: rightRed, page: label, time: ms)
+    }
+  }
   turn.observe(page: label, white: max(left, right) >= 80, time: ms)
   turns[key] = turn
 }
@@ -83,5 +115,27 @@ for display in groups.keys.sorted() {
     "\(display) — \(captures.count) turns, \(wrong) with flicker, "
       + "\(blank) with white pages, \(unsettled) with a wrong final label.")
   if wrong + blank + unsettled > 0 { failed = true }
+  if checkSync {
+    let stale = captures.filter { $0.stale > 0 }
+    let ahead = captures.filter { $0.ahead > 0 }.count
+    let mixed = captures.filter { $0.mixed > 0 }.count
+    let delays = captures.compactMap { turn -> Double? in
+      guard let spread = turn.spreadTime, let label = turn.labelTime else { return nil }
+      return label - spread
+    }.sorted()
+    let missed = captures.count - delays.count
+    print(
+      "\(display) — \(stale.count) turns with a stale label (\(stale.reduce(0) { $0 + $1.stale }) frames), "
+        + "\(ahead) with an early label, \(mixed) with mixed pages, \(missed) missing a destination."
+    )
+    if let maximum = delays.last {
+      let median = (delays[(delays.count - 1) / 2] + delays[delays.count / 2]) / 2
+      let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(1))
+      print(
+        "Observed label lag in ms — median \(median.formatted(format)), max \(maximum.formatted(format))."
+      )
+    }
+    if stale.count + ahead + mixed + missed > 0 { failed = true }
+  }
 }
 exit(failed ? 1 : 0)

@@ -118,6 +118,21 @@ All 32 turns ended on the expected number. The 781 receiver samples included 46 
 
 We also tested selecting thumbnails through `AXSelectedChildren`. Selecting one thumbnail flashed white on two of eight forward turns. Selecting both and then restoring just the intended thumbnail kept both pages visible across 2,473 samples on the Air and Dell. The counter went straight to the target on all 32 forward turns. On every backward turn it briefly showed the lower number, such as 24 on the way from 27 to 25, regardless of the order of the two thumbnails in the request. Of 32 backward captures, 31 included both endpoints. The other began with the wrong number, so it fails the starting-frame check. This approach also temporarily selects two pages. If focus changes before the correction, an edit could affect both. Panel does not use it.
 
+For the generated color test, append `Left red mean,Right red mean` to the CSV header. Record the average red channel (0–255) in each page's interior sample. Pages 2–3 start below 128 on both sides, pages 4–5 are at or above 128, and the pattern repeats. Use `swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sync` for turns of exactly two pages within this pattern. The check fails if the old number remains after both colors change, the new number appears before them, the pages disagree, or the destination is missing. Lag is the first sampled time of the new number minus the first sampled time of the new pair of colors. Idle intervals between captured frames can affect this estimate.
+
+##### Testing a temporary counter on 20 December 2026
+
+In a standalone test, ScreenCaptureKit sampled the counter line of a generated PDF in Preview. A click-through AppKit panel kept that line visible while the receiver changed spreads. In simultaneous recordings of 32 turns, Preview showed an intermediate number on 24 turns. The combined view showed none. An earlier variation with two recording streams caught a white frame during one backward turn.
+
+We then sampled the combined view alone, including reversals and cancellations. We repeated the Dell reversal and cancellation run to include the starting numbers missing from two recordings. All 64 turns ended with the correct number and both page colors. None of the 985 samples showed an intermediate number or a white page. The longest gap was 729 ms including idle time before a swipe.
+
+| Display       | Turns with the old number over the new spread | Frames with the old number over the new spread | Median observed lag | Maximum observed lag |
+| ------------- | --------------------------------------------: | ---------------------------------------------: | ------------------: | -------------------: |
+| Air Retina    |                                         29/32 |                                            117 |            166.7 ms |             383.3 ms |
+| Attached Dell |                                         28/32 |                                            102 |            111.1 ms |             263.9 ms |
+
+Keeping the previous number visible still leaves a measurable mismatch. The prototype requires screen capture access. Panel does not use it.
+
 ##### Incomplete spread checks on 18 December 2026
 
 We simulated Preview withholding page 4 on a swipe from 2. The previous receiver selected 5. With `87b6ce1`, Preview stayed on 2 and then moved to 4 when we repeated the swipe with both references present.
