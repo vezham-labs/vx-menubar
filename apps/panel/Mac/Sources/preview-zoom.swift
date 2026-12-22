@@ -190,6 +190,15 @@ actor PreviewPage {
     let page: AXUIElement
     let counter: AXUIElement?
 
+    // vx-bot/NOTE: A turn can replace Preview's page handles. Only probe a
+    // fresh partner when the entire intended spread is still visible.
+    func visibleCounter(in pair: [AXUIElement]) -> AXUIElement? {
+      guard pair.count == 2, let counter, !CFEqual(page, counter),
+        pair.contains(where: { CFEqual($0, page) })
+      else { return nil }
+      return pair.first { CFEqual($0, counter) }
+    }
+
     // vx-bot/NOTE: A missing partner must not be mistaken for a turn
     // whose first page already has the intended counter.
     static func adjacent(
@@ -338,8 +347,10 @@ actor PreviewPage {
     AXUIElementSetMessagingTimeout(app, 0.06)
     guard let window = element(app, kAXFocusedWindowAttribute),
       let owner = element(document, kAXWindowAttribute), CFEqual(window, owner),
-      let scroll = element(document, kAXParentAttribute),
-      frame(scroll) == spread.viewport, let bounds = frame(document),
+      let scroll = element(document, kAXParentAttribute)
+    else { return false }
+    AXUIElementSetMessagingTimeout(scroll, 0.06)
+    guard frame(scroll) == spread.viewport, let bounds = frame(document),
       bounds.width <= spread.viewport.width + 1, bounds.height <= spread.viewport.height + 1,
       visiblePages(document).contains(where: { CFEqual($0, spread.marker) })
     else { return false }
@@ -363,16 +374,16 @@ actor PreviewPage {
 
     // vx-bot/NOTE: Preview can still be decoding the scan when the Show
     // action returns. Give the visibility check the same timeout as Show.
-    guard let counter = destination.counter, !Task.isCancelled else { return true }
+    guard destination.counter != nil, !Task.isCancelled else { return true }
     AXUIElementSetMessagingTimeout(document, Self.renderTimeout)
     defer { AXUIElementSetMessagingTimeout(document, 0.06) }
     AXUIElementSetMessagingTimeout(app, Self.renderTimeout)
     let pair = visiblePages(document)
-    guard pair.count == 2, pair.contains(where: { CFEqual($0, target) }),
-      pair.contains(where: { CFEqual($0, counter) })
-    else { return true }
-    let selection = counterSelection(in: counter)
-    guard let focused = element(app, kAXFocusedWindowAttribute), CFEqual(focused, window)
+    guard !Task.isCancelled, let partner = destination.visibleCounter(in: pair) else { return true }
+    AXUIElementSetMessagingTimeout(partner, 0.06)
+    let selection = counterSelection(in: partner)
+    guard !Task.isCancelled, let focused = element(app, kAXFocusedWindowAttribute),
+      CFEqual(focused, window)
     else { return true }
     _ = reveal(selection)
     return true
@@ -393,8 +404,9 @@ actor PreviewPage {
     let keys = [kAXRoleAttribute, kAXParentAttribute, kAXSizeAttribute] as CFArray
     var attributes: CFArray?
     var names: CFArray?
-    guard AXUIElementCopyMultipleAttributeValues(group, keys, [], &attributes) == .success,
-      Self.isCounterGroup(attributes, in: page),
+    guard !Task.isCancelled,
+      AXUIElementCopyMultipleAttributeValues(group, keys, [], &attributes) == .success,
+      !Task.isCancelled, Self.isCounterGroup(attributes, in: page),
       AXUIElementCopyActionNames(group, &names) == .success,
       (names as? [String])?.contains(NSAccessibility.Action.scrollToVisibleAction.rawValue) == true
     else { return page }
@@ -498,9 +510,24 @@ actor PreviewPage {
   }
 
   private func frame(_ item: AXUIElement) -> CGRect? {
+    let keys = [kAXPositionAttribute, kAXSizeAttribute] as CFArray
+    var attributes: CFArray?
+    guard AXUIElementCopyMultipleAttributeValues(item, keys, [], &attributes) == .success else {
+      return nil
+    }
+    return Self.frame(from: attributes)
+  }
+
+  nonisolated static func frame(from attributes: CFArray?) -> CGRect? {
     var origin = CGPoint.zero
-    guard let raw = value(item, kAXPositionAttribute), CFGetTypeID(raw) == AXValueGetTypeID(),
-      AXValueGetValue(raw as! AXValue, .cgPoint, &origin), let size = size(item)
+    var size = CGSize.zero
+    guard let fields = attributes as? [CFTypeRef], fields.count == 2,
+      CFGetTypeID(fields[0]) == AXValueGetTypeID(),
+      CFGetTypeID(fields[1]) == AXValueGetTypeID(),
+      AXValueGetValue(fields[0] as! AXValue, .cgPoint, &origin),
+      AXValueGetValue(fields[1] as! AXValue, .cgSize, &size),
+      origin.x.isFinite, origin.y.isFinite, size.width.isFinite, size.height.isFinite,
+      size.width > 0, size.height > 0
     else { return nil }
     return CGRect(origin: origin, size: size)
   }

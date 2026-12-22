@@ -115,6 +115,48 @@ import Testing
     #expect(alone.counter == nil)
   }
 
+  @Test func counterRequiresTheCompleteVisibleDestinationInEitherOrder() throws {
+    let page = AXUIElementCreateApplication(getpid())
+    let counter = AXUIElementCreateSystemWide()
+    let other = AXUIElementCreateApplication(1)
+    let destination = PreviewPage.SpreadTarget(page: page, counter: counter)
+    for pair in [[page, counter], [counter, page]] {
+      let visible = try #require(destination.visibleCounter(in: pair))
+      #expect(CFEqual(visible, counter))
+    }
+    for pair in [
+      [], [counter], [page, page], [counter, other], [page, other], [page, counter, other],
+    ] {
+      #expect(destination.visibleCounter(in: pair) == nil)
+    }
+    let single = PreviewPage.SpreadTarget(page: page, counter: nil)
+    #expect(single.visibleCounter(in: [page, counter]) == nil)
+    let duplicate = PreviewPage.SpreadTarget(page: page, counter: page)
+    #expect(duplicate.visibleCounter(in: [page, page]) == nil)
+  }
+
+  @Test func batchedGeometryRejectsMissingOrInvalidValues() throws {
+    var origin = CGPoint(x: -512, y: 14)
+    var size = CGSize(width: 640, height: 480)
+    let point = try #require(AXValueCreate(.cgPoint, &origin))
+    let dimensions = try #require(AXValueCreate(.cgSize, &size))
+    #expect(
+      PreviewPage.frame(from: [point, dimensions] as CFArray) == CGRect(origin: origin, size: size))
+    #expect(PreviewPage.frame(from: nil) == nil)
+    #expect(PreviewPage.frame(from: [point] as CFArray) == nil)
+    #expect(PreviewPage.frame(from: [dimensions, point] as CFArray) == nil)
+    #expect(PreviewPage.frame(from: [point, NSNull()] as CFArray) == nil)
+    var error = AXError.noValue
+    let missing = try #require(AXValueCreate(.axError, &error))
+    #expect(PreviewPage.frame(from: [missing, dimensions] as CFArray) == nil)
+    origin.x = .infinity
+    let invalid = try #require(AXValueCreate(.cgPoint, &origin))
+    #expect(PreviewPage.frame(from: [invalid, dimensions] as CFArray) == nil)
+    size.height = 0
+    let empty = try #require(AXValueCreate(.cgSize, &size))
+    #expect(PreviewPage.frame(from: [point, empty] as CFArray) == nil)
+  }
+
   @Test func reversalPaintsTheFarPageThenRestoresTheOriginalSelection() {
     for side in [PreviewSwipe.Direction.next, .previous] {
       let first = PreviewPage.restoration(from: side, selectedOffset: 0, count: 2)

@@ -122,6 +122,23 @@ We also tested selecting thumbnails through `AXSelectedChildren`. Selecting one 
 
 For the generated color test, append `Left red mean,Right red mean` to the CSV header. Record the average red channel (0–255) in each page's interior sample. Pages 2–3 start below 128 on both sides, pages 4–5 are at or above 128, and the pattern repeats. Use `swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sync` for turns of exactly two pages within this pattern. The check fails if the old number remains after both colors change, the new number appears before them, the pages disagree, or the destination is missing. Lag is the first sampled time of the new number minus the first sampled time of the new pair of colors. Idle intervals between captured frames can affect this estimate.
 
+##### Same-window 22 → 24 comparison on 23 December 2026
+
+The receiver reads each element’s position and size together, rejects incomplete geometry and uses the page returned by the current visibility check for the optional counter lookup. It checks cancellation again after reading the visible pair and before checking focus. Preview still needs two Show actions when page 25 must paint first and page 24 must remain selected.
+
+We alternated the previous and revised receivers in one Preview window per display, with eight turns per version. Each generated swipe sent five horizontal changes of −19 at 18 ms intervals. The 28-page test PDF had selectable text over scans on pages 20–28.
+
+| Local receiver          | Turns showing 25 | Frames showing 25 | Median time from first packet to first sampled 24 |
+| ----------------------- | ---------------: | ----------------: | ------------------------------------------------: |
+| Air Retina, previous    |              6/8 |                10 |                                          184.5 ms |
+| Air Retina, revised     |              8/8 |                 9 |                                          180.6 ms |
+| Attached Dell, previous |              8/8 |                16 |                                          203.1 ms |
+| Attached Dell, revised  |              8/8 |                10 |                                          193.5 ms |
+
+All 32 turns ended on 24 with both page colors correct. The 925 samples showed no white page. The largest gap between samples was 133.3 ms, so the timing differences do not establish a consistent speedup. The counter still flickers. In separate checks, all 24 reversal and cancellation gestures returned to the original selection. Both displays preserved the document boundaries and allowed zoomed panning in either direction within the same spread.
+
+These measurements exclude wireless transport. In a separate Universal Control experiment with another Mac, macOS accepted three pointer handoffs, but the receiving test window recorded no scroll or swipe during those intervals. That leaves no comparable Universal Control page turn.
+
 ##### Testing a temporary counter on 20 December 2026
 
 In a standalone test, ScreenCaptureKit sampled the counter line of a generated PDF in Preview. A click-through AppKit panel kept that line visible while the receiver changed spreads. In simultaneous recordings of 32 turns, Preview showed an intermediate number on 24 turns. The combined view showed none. An earlier variation with two recording streams caught a white frame during one backward turn.
