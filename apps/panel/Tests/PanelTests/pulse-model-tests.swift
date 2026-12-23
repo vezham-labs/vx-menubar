@@ -104,8 +104,9 @@ struct PulseModelTests {
     #expect(PulseHealth(.sample())?.summary == "100 · excellent")
     #expect(PulseHealth(.sample(battery: .sample("ac", capacity: 0)))?.score == 100)
     #expect(PulseHealth(.sample(cpu: nil)) == nil)
-    #expect(PulseHealth(.sample(cpu: .nan)) == nil)
-    #expect(PulseHealth(.sample(cpu: 101)) == nil)
+    for invalid in [-0.01, 100.01, 101, Double.infinity, .nan] {
+      #expect(PulseHealth(.sample(cpu: invalid)) == nil)
+    }
     #expect(PulseHealth(.sample(pressure: nil)) == nil)
     #expect(PulseHealth(.sample(usedGB: 246)) == nil)
     #expect(PulseHealth(.sample(usedGB: 200))?.score == 90)
@@ -115,8 +116,9 @@ struct PulseModelTests {
   @Test func scoreRespondsToLoadWithoutLosingTheOtherDeductions() {
     let battery = PulseSnapshot.Battery.sample("ac", cycles: 1000, capacity: 79)
     let burst: [(Double, Int, Int)] = [
-      (50.4, 50, 50), (50.6, 51, 40), (70, 70, 40), (71, 71, 40), (79, 79, 40),
-      (84.4, 84, 40), (84.6, 85, 30), (91, 91, 30), (85, 85, 30),
+      (49.99, 50, 50), (50, 50, 50), (50.01, 50, 40), (50.4, 50, 40), (50.6, 51, 40),
+      (70, 70, 40), (71, 71, 40), (79, 79, 40), (84.4, 84, 40), (84.6, 85, 40),
+      (84.99, 85, 40), (85, 85, 30), (85.01, 85, 30), (91, 91, 30), (85, 85, 30),
       (84, 84, 40), (51, 51, 40), (50, 50, 50), (20, 20, 50),
     ]
     for (load, displayed, score) in burst {

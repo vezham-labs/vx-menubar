@@ -9,6 +9,9 @@ struct PulseDetails: View {
     let memory = frame.snapshot.memory
     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
       if let cpu = frame.snapshot.cpu {
+        if let usage = cpu.usage, (0...100).contains(usage) {
+          row("CPU usage", String(format: "%.2f%%", usage))
+        }
         row("1-minute load", cpu.load1.map { String(format: "%.2f", $0) })
       }
       row("efficiency cores", sensors.efficiencyGHz.map { String(format: "%.2f GHz", $0) })
