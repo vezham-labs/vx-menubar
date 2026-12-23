@@ -51,7 +51,8 @@ struct PulseView: View {
             if let battery = frame.snapshot.batteries?.first, let percent = battery.percent {
               PulseBattery(battery: battery, percent: percent, frame: frame, history: pulse.history)
             }
-            PulseProcessList(frame: frame, visibleRows: availableHeight >= 826 ? 5 : 3)
+            PulseProcessList(
+              processes: frame.processes, visibleRows: availableHeight >= 826 ? 5 : 3)
           } else {
             HStack {
               ProgressView().controlSize(.small)

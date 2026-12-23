@@ -106,11 +106,16 @@ struct PulseProcessControl: Sendable, Equatable {
 
   static func path(_ pid: Int32) -> String? {
     var bytes = [UInt8](repeating: 0, count: Int(4 * MAXPATHLEN))
+    return path(pid, buffer: &bytes)
+  }
+
+  static func path(_ pid: Int32, buffer bytes: inout [UInt8]) -> String? {
     let length = bytes.withUnsafeMutableBytes {
       proc_pidpath(pid, $0.baseAddress, UInt32($0.count))
     }
     guard length > 0, length < bytes.count else { return nil }
-    return String(bytes: bytes.prefix { $0 != 0 }, encoding: .utf8)
+    let end = Int(length)
+    return String(bytes: bytes.prefix(bytes[end - 1] == 0 ? end - 1 : end), encoding: .utf8)
   }
 
   private static func parentName(_ parent: UInt32) -> String? {

@@ -9,17 +9,28 @@ struct PulseProcessSystem: Sendable {
     var sessionParent: Int32?
     var parentStarted: UInt64?
 
-    static func read(_ pid: Int32) -> Self? {
-      guard let process = Metadata.read(pid), process.uid < 500, process.savedUID == 0 else {
-        return nil
+    // vx-bot/NOTE: Several login helpers can share a parent. Keep this cache
+    // within one pass so publishing a report always rechecks process lifetimes.
+    static func reader(
+      user: uid_t = getuid(),
+      metadata: @escaping (Int32) -> Metadata? = Metadata.read,
+      path: @escaping (Int32) -> String? = PulseProcessControl.path
+    ) -> (Int32) -> Self? {
+      var parents = [Int32: Metadata]()
+      return { pid in
+        guard let process = metadata(pid), process.uid < 500, process.savedUID == 0 else {
+          return nil
+        }
+        if process.realUID == 0 {
+          return Self(uid: process.uid, name: process.name, started: process.started)
+        }
+        guard process.uid == 0, process.realUID == user, process.name == "login",
+          let parent = parents[process.parent] ?? metadata(process.parent),
+          let identity = session(process, parent: parent, path: path(pid), user: user)
+        else { return nil }
+        parents[process.parent] = parent
+        return identity
       }
-      if process.realUID == 0 {
-        return Self(uid: process.uid, name: process.name, started: process.started)
-      }
-      guard process.uid == 0, process.realUID == getuid(), process.name == "login",
-        let parent = Metadata.read(process.parent)
-      else { return nil }
-      return session(process, parent: parent, path: PulseProcessControl.path(pid), user: getuid())
     }
 
     // vx-bot/NOTE: login runs as root between a terminal and its shell.
@@ -79,66 +90,125 @@ struct PulseProcessSystem: Sendable {
   let sampled: ContinuousClock.Instant
 
   static func parse(_ data: Data, started: Date, includeCPU: Bool) -> Self? {
-    decode(data, started: started, includeCPU: includeCPU, identify: Identity.read)
+    decode(data, started: started, includeCPU: includeCPU, identify: Identity.reader())
   }
 
   static func decode(
     _ data: Data, started: Date, includeCPU: Bool, identify: (Int32) -> Identity?
   ) -> Self? {
     let sampled = ContinuousClock.now
-    let lines = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
-    guard
-      let header = lines.firstIndex(where: {
-        $0.split(whereSeparator: \.isWhitespace) == ["PID", "UID", "MEM", "%CPU"]
-      })
-    else { return nil }
-
-    var entries: [Entry] = []
-    var seen: Set<Int32> = []
     let before = started.timeIntervalSince1970 * 1_000_000
     let maximum = Double(ProcessInfo.processInfo.processorCount) * 100
-    for (rank, line) in lines[(header + 1)...].enumerated() {
-      let columns = line.split(whereSeparator: \.isWhitespace)
-      // vx-bot/NOTE: top sorts by footprint. Beyond the first 32 rows, only
-      // verified login sessions can bridge an otherwise hidden parent.
-      guard columns.count == 4, let uid = uid_t(columns[1]), uid < 500, rank < 32 || uid == 0,
-        let pid = Int32(columns[0]), pid > 1,
-        let bytes = footprint(columns[2]), bytes > 0, seen.insert(pid).inserted,
-        let identity = identify(pid), identity.uid == uid,
-        rank < 32 || (identity.sessionParent != nil && identity.name == "login"),
-        identity.started > 0, Double(identity.started) < before
-      else { continue }
+    return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Self? in
+      var entries: [Entry] = []
+      var seen: Set<Int32> = []
+      var readingRows = false
+      var rank = 0
+      for line in bytes.split(separator: 10) {
+        var fields = Fields(rest: line)
+        guard let first = fields.next() else { continue }
+        if !readingRows {
+          readingRows =
+            first.elementsEqual("PID".utf8)
+            && fields.next()?.elementsEqual("UID".utf8) == true
+            && fields.next()?.elementsEqual("MEM".utf8) == true
+            && fields.next()?.elementsEqual("%CPU".utf8) == true
+            && fields.next() == nil
+          continue
+        }
 
-      // vx-bot/NOTE: The initial CPU column has no preceding interval.
-      // Unavailable CPU never invalidates the measured physical footprint.
-      var cpu: Double?
-      if includeCPU, let percentage = decimal(columns[3]), (0...maximum).contains(percentage) {
-        cpu = percentage
+        // vx-bot/NOTE: The original rank includes tasks belonging to the user.
+        // Reject those by UID before parsing their remaining numeric fields.
+        let top = rank < 32
+        rank += 1
+        guard let owner = fields.next(), let uid = integer(owner), uid < 500, top || uid == 0,
+          let pid = integer(first), pid > 1,
+          let memory = fields.next(), let cpuField = fields.next(), fields.next() == nil,
+          let size = footprint(memory), size > 0, seen.insert(pid).inserted,
+          let identity = identify(pid), identity.uid == uid_t(uid),
+          top || (identity.sessionParent != nil && identity.name == "login"),
+          identity.started > 0, Double(identity.started) < before
+        else { continue }
+
+        // vx-bot/NOTE: The initial CPU column has no preceding interval.
+        // Unavailable CPU never invalidates the measured physical footprint.
+        var cpu: Double?
+        if includeCPU, let usage = decimal(cpuField), (0...maximum).contains(usage) {
+          cpu = usage
+        }
+        entries.append(Entry(pid: pid, identity: identity, bytes: size, cpu: cpu))
       }
-      entries.append(Entry(pid: pid, identity: identity, bytes: bytes, cpu: cpu))
+      return readingRows ? Self(entries: entries, sampled: sampled) : nil
     }
-    return Self(entries: entries, sampled: sampled)
   }
 
-  private static func decimal(_ value: Substring) -> Double? {
-    guard value.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }),
-      let parsed = Double(value), parsed.isFinite
-    else { return nil }
-    return parsed
+  // vx-bot/NOTE: top runs in the C locale. Borrow slices of that one input
+  // buffer instead of creating an array of Unicode substrings for every row.
+  private typealias Bytes = UnsafeRawBufferPointer.SubSequence
+
+  private struct Fields {
+    var rest: Bytes
+
+    mutating func next() -> Bytes? {
+      func space(_ byte: UInt8) -> Bool { byte == 32 || (9...13).contains(byte) }
+      var cursor = rest.startIndex
+      while cursor < rest.endIndex && space(rest[cursor]) { cursor += 1 }
+      let start = cursor
+      guard start < rest.endIndex else { return nil }
+      while cursor < rest.endIndex && !space(rest[cursor]) { cursor += 1 }
+      let field = rest[start..<cursor]
+      rest = rest[cursor...]
+      return field
+    }
   }
 
-  private static func footprint(_ token: Substring) -> UInt64? {
-    let amount = token.last == "+" || token.last == "-" ? token.dropLast() : token
+  private static func integer(_ token: Bytes) -> Int32? {
+    var value = 0
+    for byte in token {
+      guard (48...57).contains(byte) else { return nil }
+      value = value * 10 + Int(byte - 48)
+      guard value <= Int32.max else { return nil }
+    }
+    return Int32(value)
+  }
+
+  private static func decimal(_ token: Bytes) -> Double? {
+    guard !token.isEmpty, token.count > 1 || token.first != 46 else { return nil }
+    // vx-bot/NOTE: Preserve Double's rounding for unusually long mantissas.
+    if token.count > 15 {
+      guard token.allSatisfy({ (48...57).contains($0) || $0 == 46 }),
+        let value = Double(String(decoding: token, as: UTF8.self)), value.isFinite
+      else { return nil }
+      return value
+    }
+    var value = 0.0
+    var divisor = 0.0
+    for byte in token {
+      if byte == 46 && divisor == 0 {
+        divisor = 1
+      } else {
+        guard (48...57).contains(byte) else { return nil }
+        value = value * 10 + Double(byte - 48)
+        divisor *= 10
+      }
+    }
+    return divisor == 0 ? value : value / divisor
+  }
+
+  private static func footprint(_ token: Bytes) -> UInt64? {
+    let amount =
+      token.last == UInt8(ascii: "+") || token.last == UInt8(ascii: "-")
+      ? token.dropLast() : token
     guard let unit = amount.last, let value = decimal(amount.dropLast()),
       value > 0, value < 1_000_000
     else { return nil }
     let multiplier: Double
     switch unit {
-    case "B": multiplier = 1
-    case "K": multiplier = 1024
-    case "M": multiplier = 1_048_576
-    case "G": multiplier = 1_073_741_824
-    case "T": multiplier = 1_099_511_627_776
+    case UInt8(ascii: "B"): multiplier = 1
+    case UInt8(ascii: "K"): multiplier = 1024
+    case UInt8(ascii: "M"): multiplier = 1_048_576
+    case UInt8(ascii: "G"): multiplier = 1_073_741_824
+    case UInt8(ascii: "T"): multiplier = 1_099_511_627_776
     default: return nil
     }
     return UInt64(value * multiplier)
@@ -161,7 +231,7 @@ struct PulseProcessSystem: Sendable {
 
   func rows(
     excluding current: [Int32: PulseProcesses.Reading],
-    now: ContinuousClock.Instant = .now, identify: (Int32) -> Identity? = Identity.read
+    now: ContinuousClock.Instant = .now, identify: (Int32) -> Identity? = Identity.reader()
   ) -> [PulseProcess] {
     guard now >= sampled, now - sampled < .seconds(4) else { return [] }
     return entries.compactMap { entry in

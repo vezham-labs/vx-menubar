@@ -51,6 +51,79 @@ struct PulseProcessSystemTests {
     }
   }
 
+  @Test func numericColumnsAcceptPaddingAndMarkersWithoutAcceptingMalformedFields() throws {
+    let report =
+      "ignored\n\tPID  UID\tMEM\t%CPU  \r\n"
+      + "  123\t88  0.125M+\t12.75 \r\n"
+      + "124 88 4B- 0.03125\n"
+      + "125 88 1K 3.2.1\n"
+      + "126 88 1K .\n"
+      + "127 88 1..2M 0.0\n"
+      + "128 88 2e1M 0.0\n"
+      + "129 88 4M 1.0 extra\n"
+      + "999999999999999999999999 88 1K 1.0\n"
+      + "130 999999999999999999999999 1K 1.0\n"
+      + "131 88 1000000T 0.0\n"
+      + "132 88 1K 1.0000000000000001"
+    var lookedUp: [Int32] = []
+    let sample = try #require(
+      Sample.decode(Data(report.utf8), started: .now, includeCPU: true) { pid in
+        lookedUp.append(pid)
+        return task
+      })
+    #expect(lookedUp == [123, 124, 125, 126, 132])
+    #expect(sample.entries.map(\.bytes) == [131072, 4, 1024, 1024, 1024])
+    #expect(sample.entries.map(\.cpu) == [12.75, 0.03125, nil, nil, 1])
+  }
+
+  @Test func skippedUserRowsStillDetermineSystemRank() throws {
+    let users = (1...31).map { "\($0 + 100) 501 1M 0" }.joined(separator: "\n")
+    let report = "PID UID MEM %CPU\n\(users)\n  \t\n450 88 1M 0\n451 88 1M 0"
+    var lookedUp: [Int32] = []
+    let sample = try #require(
+      Sample.decode(Data(report.utf8), started: .now, includeCPU: false) { pid in
+        lookedUp.append(pid)
+        return task
+      })
+    #expect(lookedUp == [450])
+    #expect(sample.entries.map(\.pid) == [450])
+  }
+
+  @Test func parentLookupsAreSharedOnlyWithinOneValidationPass() {
+    var parentStart: UInt64 = 100
+    var parentReads = 0
+    var childReads = 0
+    var pathReads = 0
+    func metadata(_ pid: Int32) -> Sample.Metadata? {
+      if pid == 10 {
+        parentReads += 1
+        return Sample.Metadata(
+          pid: pid, parent: 1, name: "Terminal", uid: 501, realUID: 501, savedUID: 501,
+          started: parentStart)
+      }
+      childReads += 1
+      return Sample.Metadata(
+        pid: pid, parent: 10, name: "login", uid: 0, realUID: 501, savedUID: 0, started: 200)
+    }
+    func path(_ pid: Int32) -> String? {
+      pathReads += 1
+      return pid == 13 ? "/tmp/login" : "/usr/bin/login"
+    }
+    let collect = Sample.Identity.reader(user: 501, metadata: metadata, path: path)
+    #expect(collect(11)?.parentStarted == 100)
+    #expect(collect(12)?.parentStarted == 100)
+    #expect(collect(13) == nil)
+    #expect(parentReads == 1)
+    #expect(childReads == 3)
+    #expect(pathReads == 3)
+
+    parentStart = 300
+    let validate = Sample.Identity.reader(user: 501, metadata: metadata, path: path)
+    #expect(validate(11) == nil)
+    #expect(parentReads == 2)
+    #expect(childReads == 4)
+  }
+
   @Test func changeMarkersPreserveTheCurrentFootprintAndMeasuredCPU() throws {
     let sample = try decode(
       """

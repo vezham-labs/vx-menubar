@@ -50,7 +50,7 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   }
 
   static func topDrain(in rows: [Self]) -> Self? {
-    rows.filter { ($0.power ?? 0) > 0 }.max { a, b in
+    rows.lazy.filter { ($0.power ?? 0) > 0 }.max { a, b in
       a.power == b.power ? a.id > b.id : (a.power ?? 0) < (b.power ?? 0)
     }
   }
@@ -235,7 +235,7 @@ struct PulseProcesses: Sendable {
 
   static func protectedTasks(
     in current: [Int32: Reading], report: PulseProcessSystem?,
-    identify: (Int32) -> PulseProcessSystem.Identity? = PulseProcessSystem.Identity.read
+    identify: (Int32) -> PulseProcessSystem.Identity? = PulseProcessSystem.Identity.reader()
   ) -> (rows: [PulseProcess], parents: [Int32: Int32]) {
     var rows = report?.rows(excluding: current, identify: identify) ?? []
     var parents = report?.sessionParents(for: rows) ?? [:]
@@ -317,12 +317,16 @@ struct PulseProcesses: Sendable {
       rows[groups.owner(of: row.id), default: []].append(row)
     }
     return rows.compactMap { owner, entries in
+      if entries.count == 1, var row = entries.first {
+        row.power = measuredEnergy > 0 ? row.power.map { 100 * $0 / measuredEnergy } : nil
+        return row
+      }
       var members = entries
       for index in members.indices {
         let energy = members[index].power
         members[index].power = measuredEnergy > 0 ? energy.map { 100 * $0 / measuredEnergy } : nil
       }
-      guard members.count > 1 else { return members.first }
+      guard !members.isEmpty else { return nil }
       members.sort { $0.id < $1.id }
       let root = members.first { $0.id == owner } ?? members[0]
       let cpu = members.compactMap(\.cpu)
@@ -364,6 +368,8 @@ struct PulseProcesses: Sendable {
     let copied = ids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
     guard copied > 0 else { return [:] }
     var readings = [Int32: Reading]()
+    readings.reserveCapacity(Int(copied))
+    var pathBuffer = [UInt8](repeating: 0, count: Int(4 * MAXPATHLEN))
     for pid in ids.prefix(Int(copied)) where pid > 1 {
       guard let info = info(pid), let usage = usage(pid) else { continue }
       let name = withUnsafeBytes(of: info.pbi_name) {
@@ -378,7 +384,7 @@ struct PulseProcesses: Sendable {
         parent: Int32(clamping: info.pbi_ppid), name: fallback, start: usage.ri_proc_start_abstime,
         bytes: usage.ri_phys_footprint, user: usage.ri_user_time, system: usage.ri_system_time,
         energy: usage.ri_energy_nj, ownerID: info.pbi_uid,
-        executable: PulseProcessControl.path(pid),
+        executable: PulseProcessControl.path(pid, buffer: &pathBuffer),
         startedMicros: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
     }
     return readings

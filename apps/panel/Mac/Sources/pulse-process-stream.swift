@@ -36,41 +36,61 @@ final class PulseProcessStream: Sendable {
       "-stats", "pid,uid,mem,cpu",
     ]
     process.environment = ["LC_ALL": "C"]
-    process.qualityOfService = .background
+    // Sampling is user-visible while the menu is open. Utility priority
+    // keeps up with the one-second interval without competing with UI work.
+    process.qualityOfService = .utility
     process.standardInput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     let pipe = Pipe()
     process.standardOutput = pipe
     let reader = pipe.fileHandleForReading
-    defer { try? reader.close() }
-    guard fcntl(reader.fileDescriptor, F_SETFL, O_NONBLOCK) == 0 else { return }
-    var frames = Frames()
-    var bytes = [UInt8](repeating: 0, count: 32_768)
-    var started = Date.now
-    var lastFrame = ContinuousClock.now
-    var includeCPU = false
+    let fd = reader.fileDescriptor
+    guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { return }
     try Task.checkCancellation()
+    var started = Date.now
     try process.run()
-    defer { if process.isRunning { process.terminate() } }
 
-    while ContinuousClock.now - lastFrame < .seconds(5) {
-      try Task.checkCancellation()
-      let count = Darwin.read(reader.fileDescriptor, &bytes, bytes.count)
+    // vx-bot/NOTE: Sleep between reports. Only the pipe's read source touches
+    // its descriptor, including closing it after the last event has finished.
+    let queue = DispatchQueue(label: "app.vezham.panel.process-stream", qos: .utility)
+    let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+    let timeout = DispatchSource.makeTimerSource(queue: queue)
+    let (chunks, writer) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingOldest(8))
+    source.setEventHandler {
+      var data = Data(count: 32_768)
+      let count = data.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
       if count > 0 {
-        for data in frames.append(Data(bytes.prefix(count))) {
-          let received = Date.now
-          guard
-            let report = PulseProcessSystem.parse(data, started: started, includeCPU: includeCPU)
-          else { continue }
-          storage.latest.withLock { $0 = report }
-          // Only accept processes already alive before the measurement.
-          started = received
-          lastFrame = .now
-          includeCPU = true
-        }
-      } else {
-        guard count < 0, errno == EAGAIN || errno == EINTR else { return }
-        try await Task.sleep(for: .milliseconds(80))
+        data.count = count
+        // A lost chunk invalidates the entire stream, not just one row.
+        if case .dropped = writer.yield(data) { writer.finish() }
+      } else if count == 0 || (errno != EAGAIN && errno != EINTR) {
+        writer.finish()
+      }
+    }
+    source.setCancelHandler { try? reader.close() }
+    timeout.setEventHandler { writer.finish() }
+    timeout.schedule(deadline: .now() + .seconds(5))
+    timeout.activate()
+    source.activate()
+    defer {
+      source.cancel()
+      timeout.cancel()
+      if process.isRunning { process.terminate() }
+    }
+
+    var frames = Frames()
+    var includeCPU = false
+    for await chunk in chunks {
+      try Task.checkCancellation()
+      for data in frames.append(chunk) {
+        let received = Date.now
+        guard let report = PulseProcessSystem.parse(data, started: started, includeCPU: includeCPU)
+        else { continue }
+        storage.latest.withLock { $0 = report }
+        // Only accept processes already alive before the measurement.
+        started = received
+        timeout.schedule(deadline: .now() + .seconds(5))
+        includeCPU = true
       }
     }
   }
@@ -96,11 +116,20 @@ final class PulseProcessStream: Sendable {
           offset = end
           continue
         }
-        partial.append(data[offset..<end])
+        let slice = data[offset..<end]
         offset = end
-        guard newline != nil else { break }
-        let line = partial
-        partial = Data()
+        guard newline != nil else {
+          partial.append(slice)
+          break
+        }
+        let line: Data
+        if partial.isEmpty {
+          line = slice
+        } else {
+          partial.append(slice)
+          line = partial
+          partial = Data()
+        }
         if line.starts(with: "Processes:".utf8) {
           report = Data()
           remaining = 0

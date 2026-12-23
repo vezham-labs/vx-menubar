@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct PulseProcessList: View {
-  let frame: PulseFrame
+  let processes: [PulseProcess]
   let visibleRows: Int
   @State private var expanded = false
   @State private var search = ""
@@ -22,7 +22,7 @@ struct PulseProcessList: View {
   }
 
   private var rows: [PulseProcess] {
-    byPID ? frame.processes.flatMap(\.individualRows) : frame.processes
+    byPID ? processes.flatMap(\.individualRows) : processes
   }
 
   var body: some View {
@@ -398,7 +398,7 @@ struct PulseProcessList: View {
 
   private func submit(_ request: PulseProcessControl.Request) {
     guard
-      let process = frame.processes.flatMap(\.individualRows).first(where: {
+      let process = processes.flatMap(\.individualRows).first(where: {
         $0.identity == request.target.identity
       }),
       request.target.execute(request.action, process: process)
