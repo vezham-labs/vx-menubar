@@ -20,7 +20,6 @@ struct PulseLowLagButton: View {
     .buttonStyle(.glass).controlSize(.mini)
     .disabled(lag.phase == .stopping || lag.phase == .restoring)
     .help("Temporarily pause peer-to-peer Wi-Fi to check for lag")
-    .onChange(of: linked) { _, value in lag.linkChanged(value) }
     .alert(
       lag.phase == .retry ? "Restore AWDL?" : "Try Low Lag for 15 minutes?",
       isPresented: $confirming

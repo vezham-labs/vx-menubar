@@ -32,7 +32,9 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   private var window: ControlWindow?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    liveLink = model.link.$online.map { !$0.isEmpty }.removeDuplicates()
+    liveLink = model.link.$online.combineLatest(model.link.$state)
+      .map { online, state in !online.isEmpty || state == .inviting || state == .connecting }
+      .removeDuplicates()
       .sink { [weak self] active in self?.model.lag.linkChanged(active) }
     model.alerts.start()
     model.link.start()

@@ -49,7 +49,7 @@ final class PulseLowLag: ObservableObject {
   func canStart(linked: Bool) -> Bool {
     guard phase == .off else { return false }
     if linked || self.linked {
-      message = "Disconnect Panel Link before starting Low Lag."
+      message = "Finish pairing and disconnect Panel Link before starting Low Lag."
     } else if !wifi() {
       message = "Turn Wi-Fi on before starting Low Lag."
     } else if awdl() != true {

@@ -114,6 +114,20 @@ import Testing
     lag.shutdown()
   }
 
+  @Test func pairingBlocksNewRequestsAndStopsARequestWaitingForApproval() {
+    let system = System()
+    let lag = system.controller()
+    lag.linkChanged(true)
+    lag.confirm(linked: false)
+    #expect(system.requests.isEmpty)
+    lag.linkChanged(false)
+    lag.confirm(linked: false)
+    #expect(lag.phase == .requesting)
+    lag.linkChanged(true)
+    #expect(lag.phase == .stopping && system.session.released)
+    lag.shutdown()
+  }
+
   @Test func recoveryIsReachableWithoutAStatusStream() {
     let system = System()
     let lag = system.activate()
