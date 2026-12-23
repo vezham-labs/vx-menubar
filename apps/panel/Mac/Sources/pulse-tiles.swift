@@ -37,10 +37,6 @@ struct PulseTiles: View {
     let caption = [load, cores > 0 ? "\(cores) cores" : nil].compactMap { $0 }.joined(
       separator: " · ")
     let efficiency = min(cpu?.perCore?.count ?? 0, max(0, cpu?.eCoreCount ?? 0))
-    let bars = cpu?.perCoreEstimated == true ? "Estimated per-core usage" : "Per-core usage"
-    let help =
-      bars
-      + (cpu?.load1.map { String(format: "\n1-minute load %.2f across %d cores", $0, cores) } ?? "")
     return PulseTile(
       title: "CPU", icon: "cpu", tint: .mint,
       detail: positiveTemperature(frame.sensors.cpuTemperature ?? snapshot.thermal?.cpuTemp),
@@ -54,8 +50,8 @@ struct PulseTiles: View {
             .frame(height: min(18, max(2, value * 0.18)))
         }
       }.frame(maxHeight: .infinity, alignment: .bottom)
-        .help(efficiency > 0 ? help + "\nBlue · Efficiency cores\nGreen · Performance cores" : help)
     }
+    .help(frame.cpuHelp)
   }
 
   private var gpu: some View {
@@ -69,6 +65,7 @@ struct PulseTiles: View {
     ) {
       PulseTrend(series: history.gpu, color: .orange)
     }
+    .help(frame.gpuHelp)
   }
 
   private var memory: some View {
@@ -83,14 +80,11 @@ struct PulseTiles: View {
     ) {
       PulseTrend(series: history.memory, color: .yellow, shaded: true)
     }
+    .help(frame.memoryHelp)
   }
 
   private var disk: some View {
     let drive = snapshot.startupDisk
-    let rates = [
-      snapshot.diskIo?.readRate.map { String(format: "R %.1f", $0) },
-      snapshot.diskIo?.writeRate.map { String(format: "W %.1f", $0) },
-    ].compactMap { $0 }.joined(separator: " · ")
     return PulseTile(
       title: "Free space", icon: "internaldrive", tint: .blue,
       detail: drive.map { PulseFormat.storage($0.total) } ?? "",
@@ -102,7 +96,7 @@ struct PulseTiles: View {
           .tint(.blue).accessibilityLabel("Storage used")
       }
     }
-    .help(rates.isEmpty ? "Startup disk" : rates + " MB/s")
+    .help(frame.storageHelp)
   }
 
   private var network: some View {
@@ -144,6 +138,9 @@ struct PulseTiles: View {
           .tint(.mint).accessibilityHidden(true)
       }
     }
+    .help(
+      [snapshot.hardware?.cpuModel, temp?.sensor, frame.thermalState]
+        .compactMap { $0 }.joined(separator: " · "))
   }
 
   private func percent(_ value: Double?) -> String {
