@@ -21,6 +21,7 @@ struct PulseView: View {
   let availableHeight: CGFloat
   let clean: () -> Void
   @State private var height: CGFloat = 200
+  @State private var showDetails = false
 
   var body: some View {
     ScrollView {
@@ -32,10 +33,20 @@ struct PulseView: View {
             Button("Try Again", action: pulse.start).buttonStyle(.glass)
           }.panelCard()
         } else if let frame = pulse.frame {
-          health(frame.snapshot)
+          VStack(alignment: .leading, spacing: 2) {
+            Button {
+              showDetails.toggle()
+            } label: {
+              health(frame.snapshot)
+            }.buttonStyle(.plain)
+              .accessibilityHint(showDetails ? "Hide sensor details" : "Show sensor details")
+            if showDetails {
+              PulseDetails(frame: frame, history: pulse.history).padding(.bottom, 10)
+            }
+          }.panelGlass(in: PanelView.cardShape, interactive: false)
           PulseTiles(frame: frame, history: pulse.history)
           if let battery = frame.snapshot.batteries?.first, let percent = battery.percent {
-            batteryCard(battery, percent, frame.snapshot.thermal?.batteryPower)
+            batteryCard(battery, percent, frame)
           }
           PulseProcessList(frame: frame)
         } else {
@@ -72,6 +83,8 @@ struct PulseView: View {
       HStack(spacing: 6) {
         Image(systemName: "waveform.path.ecg").foregroundStyle(.mint)
         Text("Pulse").font(.headline)
+        Image(systemName: showDetails ? "chevron.up" : "chevron.down").font(.caption2)
+          .foregroundStyle(.secondary)
         Spacer()
         if let score = snapshot.score {
           Text(String(score)).font(.system(size: 23, weight: .semibold, design: .rounded))
@@ -83,9 +96,11 @@ struct PulseView: View {
       Text(specs.isEmpty ? "This Mac" : specs).font(.caption).foregroundStyle(.secondary)
         .lineLimit(1).minimumScaleFactor(0.8)
     }
-    .help(message).accessibilityElement(children: .combine)
+    .help("Mole CLI health · " + message + "\nClick for sensor details.").accessibilityElement(
+      children: .combine
+    )
     .padding(.horizontal, 14).padding(.vertical, 10)
-    .panelGlass(in: PanelView.cardShape, interactive: false)
+    .contentShape(Rectangle())
   }
 
   private func batteryIcon(_ level: Double) -> String {
@@ -93,15 +108,16 @@ struct PulseView: View {
     return "battery.\(Int(nearest))percent"
   }
 
-  private func batteryCard(_ battery: PulseSnapshot.Battery, _ percent: Double, _ power: Double?)
+  private func batteryCard(_ battery: PulseSnapshot.Battery, _ percent: Double, _ frame: PulseFrame)
     -> some View
   {
     let cycles = battery.cycleCount.map { "\($0) cycles" }
     let health = battery.capacity.flatMap { $0 > 0 ? "\($0)% health" : nil }
     let time = battery.timeLeft.flatMap { $0.contains(":") ? $0 + " left" : nil }
-    let watts = power.flatMap { $0 != 0 ? String(format: "%.1f W", abs($0)) : nil }
-    let status = [battery.status?.capitalized, watts, time].compactMap { $0 }.joined(
-      separator: " · ")
+    let watts = frame.batteryWatts.flatMap { $0 != 0 ? String(format: "%.1f W", abs($0)) : nil }
+    let status = [battery.status?.capitalized, watts, time, frame.lowPower ? "Low Power" : nil]
+      .compactMap { $0 }.joined(
+        separator: " · ")
     return HStack(spacing: 10) {
       VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 5) {
@@ -111,6 +127,10 @@ struct PulseView: View {
             .foregroundStyle(.secondary)
         }
         Text(status).foregroundStyle(.secondary)
+        if !pulse.history.power.isEmpty {
+          PulseTrend(series: pulse.history.power, color: .green, autoscale: true)
+            .frame(height: 12).help("Battery power · Recent samples")
+        }
       }.font(.system(size: 11.5))
       Spacer(minLength: 0)
       Text(String(format: "%.0f%%", percent))

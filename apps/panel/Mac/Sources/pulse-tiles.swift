@@ -26,11 +26,13 @@ struct PulseTiles: View {
   private var cpu: some View {
     let cpu = snapshot.cpu
     let cores = cpu?.coreCount ?? 0
-    let load = cpu?.load1.map { "Load " + String(format: "%.1f", $0) } ?? ""
+    let load = PulseFrame.workload(cpu?.usage)
+    let caption = [load, cores > 0 ? "\(cores) cores" : nil].compactMap { $0 }.joined(
+      separator: " · ")
     return PulseTile(
       title: "CPU", icon: "cpu", tint: .mint,
-      detail: positiveTemperature(snapshot.thermal?.cpuTemp),
-      reading: percent(cpu?.usage), caption: cores > 0 ? "\(cores) cores · \(load)" : load
+      detail: positiveTemperature(frame.sensors.cpuTemperature ?? snapshot.thermal?.cpuTemp),
+      reading: percent(cpu?.usage), caption: caption
     ) {
       HStack(alignment: .bottom, spacing: 3) {
         ForEach(Array((cpu?.perCore ?? []).prefix(32).enumerated()), id: \.offset) { i, value in
@@ -44,11 +46,12 @@ struct PulseTiles: View {
   }
 
   private var gpu: some View {
-    let cores = snapshot.graphics?.coreCount ?? 0
+    let watts = frame.sensors.gpuWatts.map { String(format: "%.1f W", $0) }
+    let caption = [PulseFrame.workload(frame.gpu), watts].compactMap { $0 }.joined(separator: " · ")
     return PulseTile(
       title: "GPU", icon: "square.3.layers.3d", tint: .orange,
       detail: positiveTemperature(snapshot.thermal?.gpuTemp),
-      reading: percent(frame.gpu), caption: cores > 0 ? "\(cores) cores" : "Graphics usage"
+      reading: percent(frame.gpu), caption: caption
     ) {
       PulseTrend(series: history.gpu, color: .orange)
     }
@@ -70,11 +73,15 @@ struct PulseTiles: View {
 
   private var disk: some View {
     let drive = snapshot.startupDisk
-    let rate = snapshot.diskIo?.readRate.map { String(format: "Read %.1f MB/s", $0) }
+    let rates = [
+      snapshot.diskIo?.readRate.map { String(format: "R %.1f", $0) },
+      snapshot.diskIo?.writeRate.map { String(format: "W %.1f", $0) },
+    ].compactMap { $0 }.joined(separator: " · ")
     return PulseTile(
       title: "Free space", icon: "internaldrive", tint: .blue,
       detail: drive.map { PulseFormat.storage($0.total) } ?? "",
-      reading: drive.map { PulseFormat.storage($0.free) } ?? "—", caption: rate ?? "Startup disk"
+      reading: drive.map { PulseFormat.storage($0.free) } ?? "—",
+      caption: rates.isEmpty ? "Startup disk" : rates + " MB/s"
     ) {
       if let drive {
         ProgressView(value: Double(min(drive.used, drive.total)), total: Double(drive.total))
@@ -94,12 +101,13 @@ struct PulseTiles: View {
   }
 
   private var thermal: some View {
-    let temp = snapshot.temperature
+    let temp = frame.temperature
+    let peak = history.peak.map { " · Peak " + positiveTemperature($0) } ?? ""
     return PulseTile(
       title: "Thermal", icon: "thermometer.medium", tint: .mint,
       detail: temp == nil ? "" : frame.thermalState,
       reading: temp.map { positiveTemperature($0.degrees) } ?? frame.thermalState,
-      caption: temp.map { $0.sensor + " temperature" } ?? "macOS thermal state"
+      caption: temp.map { $0.sensor + peak } ?? "macOS thermal state"
     ) {
       if let temp {
         ProgressView(value: min(100, temp.degrees), total: 100)
@@ -149,14 +157,16 @@ private struct PulseTile<Plot: View>: View {
   }
 }
 
-private struct PulseTrend: View {
+struct PulseTrend: View {
   let series: [Double]
   let color: Color
   var secondary = [Double]()
+  var autoscale = false
 
   var body: some View {
     Canvas { context, size in
-      let maximum = secondary.isEmpty ? 100 : max(series.max() ?? 0, secondary.max() ?? 0, 1)
+      let maximum =
+        secondary.isEmpty && !autoscale ? 100 : max(series.max() ?? 0, secondary.max() ?? 0, 1)
       for (values, tint) in [(secondary, Color.mint), (series, color)] where !values.isEmpty {
         var path = Path()
         let step = (size.width - 4) / CGFloat(max(values.count - 1, 1))

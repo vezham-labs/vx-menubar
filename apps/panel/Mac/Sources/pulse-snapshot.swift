@@ -27,6 +27,8 @@ struct PulseSnapshot: Decodable, Sendable {
     let used: UInt64?
     let usedPercent: Double?
     let pressure: String?
+    let swapUsed: UInt64?
+    let swapTotal: UInt64?
   }
   struct Disk: Decodable {
     let mount: String
@@ -96,13 +98,33 @@ struct PulseFrame: Sendable {
   let processes: [PulseProcess]
   let activity: PulseActivity
 
+  var sensors = PulseSensors()
+  var lowPower = false
+
+  var temperature: (sensor: String, degrees: Double)? {
+    if let degrees = sensors.cpuTemperature, degrees > 0 { return ("CPU", degrees) }
+    return snapshot.temperature
+  }
+
+  var batteryWatts: Double? {
+    if let volts = sensors.batteryVolts, let amps = sensors.batteryAmps {
+      return abs(volts * amps)
+    }
+    return snapshot.thermal?.batteryPower.map { abs($0) }
+  }
+
+  static func workload(_ usage: Double?) -> String? {
+    guard let usage, (0...100).contains(usage) else { return nil }
+    switch usage {
+    case ..<15: return "Idle"
+    case ..<40: return "Light"
+    case ..<75: return "Heavy"
+    default: return "Intensive"
+    }
+  }
+
   func topProcesses(byCPU: Bool) -> [PulseProcess] {
-    Array(
-      processes.sorted { a, b in
-        if byCPU, a.cpu != b.cpu { return (a.cpu ?? -1) > (b.cpu ?? -1) }
-        if a.bytes != b.bytes { return a.bytes > b.bytes }
-        return a.id < b.id
-      }.prefix(3))
+    Array(PulseProcessOrder(field: byCPU ? .cpu : .memory).rows(processes).prefix(3))
   }
 }
 
@@ -113,7 +135,19 @@ struct PulseHistory {
   private(set) var download = [Double]()
   private(set) var upload = [Double]()
 
-  mutating func append(_ frame: PulseFrame) {
+  private(set) var power = [Double]()
+  private var temperatures = [(ContinuousClock.Instant, Double)]()
+  private var sensor: String?
+  var peak: Double? { temperatures.map { $0.1 }.max() }
+
+  mutating func append(_ frame: PulseFrame, at time: ContinuousClock.Instant = .now) {
+    if let temp = frame.temperature {
+      if sensor != temp.sensor { temperatures.removeAll(keepingCapacity: true) }
+      sensor = temp.sensor
+      temperatures.append((time, temp.degrees))
+    }
+    temperatures.removeAll { $0.0.duration(to: time) >= .seconds(300) }
+    Self.add(frame.batteryWatts, to: &power)
     Self.add(frame.snapshot.memory?.usedPercent, to: &memory)
     Self.add(frame.gpu, to: &gpu)
     Self.add(frame.speed?.download, to: &download)
@@ -133,6 +167,7 @@ struct PulseHistory {
 actor PulseSampler {
   private var network = NetworkSpeedSampler()
   private var processes = PulseProcesses()
+  private var sensors = PulseSensorReader()
 
   func read(_ line: String) -> PulseFrame? {
     guard let snapshot = PulseSnapshot.decode(line) else { return nil }
@@ -148,7 +183,8 @@ actor PulseSampler {
     return PulseFrame(
       snapshot: snapshot, gpu: Self.gpuUsage() ?? usage, speed: network.sample(),
       connection: Self.connection(), thermalState: thermal, processes: processes.sample(),
-      activity: PulseActivity.read())
+      activity: PulseActivity.read(), sensors: sensors.sample(),
+      lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
   }
 
   private static func connection() -> String? {
