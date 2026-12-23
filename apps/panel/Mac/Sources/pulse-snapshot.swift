@@ -56,6 +56,7 @@ struct PulseSnapshot: Sendable {
     let cycleCount: Int?
     let capacity: Int?
     let health: String?
+    var capacityIsEstimate = false
     var stateLabel: String? {
       guard let state = status?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
         !state.isEmpty

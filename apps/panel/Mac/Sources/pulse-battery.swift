@@ -81,7 +81,9 @@ struct PulseBattery: View {
   private var details: some View {
     VStack(alignment: .leading, spacing: 6) {
       if let health = battery.capacity, (1...100).contains(health) {
-        row("estimated maximum capacity", value: "\(health)%")
+        row(
+          battery.capacityIsEstimate ? "estimated maximum capacity" : "maximum capacity",
+          value: "\(health)%")
       }
       if let cycles = battery.cycleCount, cycles >= 0 {
         row("cycles", value: cycles.formatted())

@@ -17,12 +17,16 @@ struct PulseNativeBattery: Sendable {
       else { continue }
       return Self(
         keys: keys, data: value("BatteryData") as? [String: Any],
-        cycles: value("CycleCount") as? Int, centidegrees: value("Temperature") as? Double)
+        cycles: value("CycleCount") as? Int, centidegrees: value("Temperature") as? Double,
+        reportedCapacity: PulseBatteryCapacity.current())
     }
     return nil
   }
 
-  init?(keys: [String: Any], data: [String: Any]?, cycles: Int?, centidegrees: Double?) {
+  init?(
+    keys: [String: Any], data: [String: Any]?, cycles: Int?, centidegrees: Double?,
+    reportedCapacity: Int? = nil
+  ) {
     guard let current = keys[kIOPSCurrentCapacityKey] as? Double,
       let maximum = keys[kIOPSMaxCapacityKey] as? Double, maximum > 0,
       (0...maximum).contains(current)
@@ -52,8 +56,8 @@ struct PulseNativeBattery: Sendable {
 
     // vx-bot/NOTE: Estimate battery wear from nominal versus design capacity.
     // IOPS Max Capacity is the scale of the current charge, not battery health.
-    var capacity: Int?
-    if let design = data?["DesignCapacity"] as? Double,
+    var capacity = reportedCapacity
+    if capacity == nil, let design = data?["DesignCapacity"] as? Double,
       let nominal = data?["NominalChargeCapacity"] as? Double,
       design > 0, nominal > 0, design.isFinite, nominal.isFinite
     {
@@ -62,7 +66,8 @@ struct PulseNativeBattery: Sendable {
     info = .init(
       percent: current * 100 / maximum, status: status,
       timeLeft: estimate, cycleCount: cycles.flatMap { $0 >= 0 ? $0 : nil },
-      capacity: capacity, health: keys[kIOPSBatteryHealthKey] as? String)
+      capacity: capacity, health: keys[kIOPSBatteryHealthKey] as? String,
+      capacityIsEstimate: reportedCapacity == nil && capacity != nil)
     temperature = centidegrees.flatMap { (100...10000).contains($0) ? $0 / 100 : nil }
   }
 }
