@@ -3,6 +3,7 @@ import SwiftUI
 struct PulseDetails: View {
   let frame: PulseFrame
   let history: PulseHistory
+  let desktopHealth: PulseMoleDesktop.Health?
 
   var body: some View {
     let sensors = frame.sensors
@@ -13,7 +14,16 @@ struct PulseDetails: View {
       }
       row("Efficiency cores", sensors.efficiencyGHz.map { String(format: "%.2f GHz", $0) })
       row("Performance cores", sensors.performanceGHz.map { String(format: "%.2f GHz", $0) })
+      if let count = frame.snapshot.graphics?.coreCount, count > 0 {
+        row("GPU cores", String(count))
+      }
+      row("GPU frequency", sensors.gpuGHz.map { String(format: "%.2f GHz", $0) })
       row("GPU power", sensors.gpuWatts.map { String(format: "%.2f W", $0) })
+      if let usage = sensors.memory {
+        row("App memory", PulseFormat.memory(usage.app))
+        row("Wired memory", PulseFormat.memory(usage.wired))
+        row("Compressed", PulseFormat.memory(usage.compressed))
+      }
       if let used = memory?.swapUsed {
         row(
           "Swap used",
@@ -31,8 +41,10 @@ struct PulseDetails: View {
     }
     .font(.callout).monospacedDigit()
     .padding(.horizontal, 14).padding(.top, 6)
-    if let health = frame.snapshot.healthScoreMsg, !health.isEmpty {
-      Text("Mole CLI · " + health)
+    let description =
+      desktopHealth?.explanation ?? frame.snapshot.healthScoreMsg.map { "Mole CLI · " + $0 }
+    if let description, !description.isEmpty {
+      Text(description)
         .font(.caption).fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14)
     }

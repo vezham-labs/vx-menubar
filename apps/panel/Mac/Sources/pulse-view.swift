@@ -45,7 +45,9 @@ struct PulseView: View {
               }.buttonStyle(.plain)
                 .accessibilityHint(showDetails ? "Hide sensor details" : "Show sensor details")
               if showDetails {
-                PulseDetails(frame: frame, history: pulse.history).padding(.bottom, 10)
+                PulseDetails(
+                  frame: frame, history: pulse.history, desktopHealth: pulse.desktop.health
+                ).padding(.bottom, 10)
               }
             }.panelGlass(in: PanelView.cardShape, interactive: false)
             PulseTiles(
@@ -53,7 +55,7 @@ struct PulseView: View {
               linked: !model.link.online.isEmpty, networkColors: model.networkColors
             )
             if let battery = frame.snapshot.batteries?.first, let percent = battery.percent {
-              batteryCard(battery, percent, frame)
+              PulseBattery(battery: battery, percent: percent, frame: frame, history: pulse.history)
             }
             PulseProcessList(frame: frame, visibleRows: availableHeight >= 826 ? 5 : 3)
           } else {
@@ -64,7 +66,9 @@ struct PulseView: View {
           }
           PulseActions(
             tools: pulse.tools, model: model, activity: pulse.frame?.activity, clean: clean)
-          if pulse.frame != nil { PulseRecentActivity(totals: model.totals) }
+          if pulse.frame != nil {
+            PulseRecentActivity(totals: model.totals, desktop: pulse.desktop.totals)
+          }
         }
         .onGeometryChange(for: CGFloat.self) {
           $0.size.height
@@ -80,6 +84,15 @@ struct PulseView: View {
     .onDisappear { pulse.stop() }
   }
 
+  private func healthColor(_ score: Int?) -> Color {
+    guard let score else { return .secondary }
+    switch score {
+    case ..<45: return .red
+    case ..<65: return .orange
+    default: return .mint
+    }
+  }
+
   private func health(_ snapshot: PulseSnapshot) -> some View {
     let hardware = snapshot.hardware
     let specs = [
@@ -87,74 +100,33 @@ struct PulseView: View {
       hardware?.totalRam?.replacingOccurrences(of: ".0 GB", with: " GB"),
       hardware?.osVersion, snapshot.uptime.map { "Up " + $0 },
     ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ·  ")
-    let message = snapshot.healthScoreMsg ?? ""
+    let health = pulse.desktop.health
+    let message = health?.explanation ?? "Mole CLI · " + (snapshot.healthScoreMsg ?? "")
+    let score = health?.score ?? snapshot.score
     return VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 6) {
-        Image(systemName: "waveform.path.ecg").foregroundStyle(.mint)
+        Image(systemName: "waveform.path.ecg").foregroundStyle(healthColor(score))
         Text("Pulse").font(.headline)
         Image(systemName: showDetails ? "chevron.up" : "chevron.down").font(.caption2)
           .foregroundStyle(.secondary)
         Spacer()
-        if let score = snapshot.score {
+        if let score {
           Text(String(score)).font(.system(size: 23, weight: .semibold, design: .rounded))
             .monospacedDigit()
-          Text(snapshot.healthLabel).font(.callout)
+          Text(health?.label ?? snapshot.healthLabel).font(.callout).lineLimit(1)
+            .minimumScaleFactor(0.8)
         }
       }
       Text(specs.isEmpty ? "This Mac" : specs).font(.caption).foregroundStyle(.secondary)
         .lineLimit(1).minimumScaleFactor(0.8)
     }
-    .help("Mole CLI health · " + message + "\nClick for sensor details.").accessibilityElement(
+    .help(message + "\nClick for sensor details.").accessibilityElement(
       children: .combine
     )
     .padding(.horizontal, 14).padding(.vertical, 10)
     .contentShape(Rectangle())
   }
 
-  private func batteryIcon(_ level: Double) -> String {
-    let nearest = (min(100, max(0, level)) / 25).rounded() * 25
-    return "battery.\(Int(nearest))percent"
-  }
-
-  private func batteryCard(_ battery: PulseSnapshot.Battery, _ percent: Double, _ frame: PulseFrame)
-    -> some View
-  {
-    let cycles = battery.cycleCount.map { "\($0) cycles" }
-    let health = battery.capacity.flatMap { $0 > 0 ? "\($0)% health" : nil }
-    let time = battery.timeEstimate
-    let watts = frame.batteryWatts.flatMap { $0 != 0 ? String(format: "%.1f W", abs($0)) : nil }
-    let status = [battery.status?.capitalized, watts, time, frame.lowPower ? "Low Power" : nil]
-      .compactMap { $0 }.joined(
-        separator: " · ")
-    return HStack(spacing: 10) {
-      VStack(alignment: .leading, spacing: 4) {
-        HStack(spacing: 5) {
-          Image(systemName: batteryIcon(percent)).foregroundStyle(.green)
-          Text("Battery").fontWeight(.semibold)
-          Text([cycles, health].compactMap { $0 }.joined(separator: " · "))
-            .foregroundStyle(.secondary)
-        }
-        Text(status).foregroundStyle(.secondary)
-        if !pulse.history.power.isEmpty {
-          PulseTrend(series: pulse.history.power, color: .green, autoscale: true)
-            .frame(height: 12).help("Battery power · Recent samples")
-        }
-      }.font(.system(size: 11.5))
-      Spacer(minLength: 0)
-      VStack(alignment: .trailing, spacing: 3) {
-        Text(String(format: "%.0f%%", percent))
-          .font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit()
-        if let adapter = frame.sensors.adapterWatts {
-          Label("\(adapter) W", systemImage: "bolt.fill")
-            .font(.caption).help("Connected power adapter rating")
-        }
-      }.layoutPriority(1)
-    }
-    .lineLimit(1).minimumScaleFactor(0.8)
-    .help(battery.health ?? "Battery").accessibilityElement(children: .combine)
-    .padding(.horizontal, 14).padding(.vertical, 12)
-    .panelGlass(in: PanelView.cardShape, interactive: false)
-  }
 }
 
 private struct PulseActions: View {
@@ -169,16 +141,7 @@ private struct PulseActions: View {
         indicator("Camera", "camera", activity?.camera, .green)
         indicator("Microphone", "mic", activity?.microphone, .orange)
         Spacer(minLength: 0)
-        Button(action: model.toggleAwake) {
-          Label("Awake", systemImage: tools.enabled ? "cup.and.saucer.fill" : "cup.and.saucer")
-        }
-        .foregroundStyle(tools.enabled ? Color.accentColor : .primary)
-        .accessibilityValue(tools.enabled ? "On" : "Off")
-        .help(
-          tools.deadline.map { "Awake until " + $0.formatted(date: .omitted, time: .shortened) }
-            ?? (tools.enabled
-              ? "Turn off Awake"
-              : model.pulseOptions.mode.rawValue + " · " + model.pulseOptions.duration.title))
+        PulseAwakeButton(tools: tools, options: model.pulseOptions, toggle: model.toggleAwake)
         Button(action: model.toggleCleaning) {
           Label("Screen", systemImage: "paintbrush")
         }
@@ -187,7 +150,7 @@ private struct PulseActions: View {
         .help(
           model.link.controllingID != nil || model.link.receivingID != nil
             ? "Return control to this Mac to clean the screen"
-            : "Clean Screen for " + model.pulseOptions.cleaning.title + " · Esc to exit")
+            : model.pulseOptions.cleaning.help)
         PulseDrives()
         Button(action: clean) { Image(systemName: "sparkles") }
           .accessibilityLabel("Clean this Mac").help("Review cleanup")

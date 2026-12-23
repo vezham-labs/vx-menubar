@@ -24,17 +24,21 @@ final class PulseTools: ObservableObject {
 
   private let create: (CFString, CFString) -> IOPMAssertionID?
   private let release: (IOPMAssertionID) -> IOReturn
+  private let desk: @MainActor () -> PulseDeskState
 
   init(
     create: @escaping (CFString, CFString) -> IOPMAssertionID? = PulseTools.createAssertion,
-    release: @escaping (IOPMAssertionID) -> IOReturn = IOPMAssertionRelease
+    release: @escaping (IOPMAssertionID) -> IOReturn = IOPMAssertionRelease,
+    desk: @escaping @MainActor () -> PulseDeskState = PulseDeskState.current
   ) {
     self.create = create
     self.release = release
+    self.desk = desk
   }
 
   isolated deinit {
     timer?.cancel()
+    monitor?.cancel()
     for id in held.values { _ = release(id) }
   }
 
@@ -42,22 +46,70 @@ final class PulseTools: ObservableObject {
   func toggleScreen() { toggle(.display) }
 
   private var timer: Task<Void, Never>?
+  private var monitor: Task<Void, Never>?
   @Published private(set) var deadline: Date?
+  @Published private(set) var activeClients = [String]()
+  @Published private(set) var watchingAI = false
   var enabled: Bool { awake || screen }
 
   func begin(_ mode: AwakeMode, duration: AwakeDuration) {
     shutdown()
     guard !enabled else { return }
-    toggle(mode == .display ? .display : .mac)
-    guard enabled, duration != .untilOff else { return }
-    deadline = Date().addingTimeInterval(Double(duration.rawValue * 60))
+    if mode == .desk, !checkDesk() { return }
+    toggle(mode == .system ? .mac : .display)
+    guard enabled else { return }
+    watchingAI = duration == .ai
+    if watchingAI {
+      updateAI([])
+    } else if duration != .untilOff {
+      expire(after: duration.rawValue * 60)
+    }
+    guard watchingAI || mode == .desk else { return }
+    let reader = watchingAI ? PulseAIReader() : nil
+    monitor = Task { [weak self] in
+      while !Task.isCancelled {
+        if let clients = await reader?.sample() {
+          guard !Task.isCancelled else { return }
+          self?.updateAI(clients)
+        }
+        try? await Task.sleep(for: .seconds(10))
+        if Task.isCancelled || (mode == .desk && self?.checkDesk() != true) { return }
+      }
+    }
+  }
+
+  func checkDesk() -> Bool {
+    guard let issue = desk().issue else { return true }
+    shutdown()
+    if error == nil { error = issue }
+    return false
+  }
+
+  func updateAI(_ clients: [String]) {
+    guard watchingAI, enabled else { return }
+    if activeClients != clients { activeClients = clients }
+    if clients.isEmpty {
+      if deadline == nil { expire(after: 300) }
+    } else if deadline != nil {
+      timer?.cancel()
+      timer = nil
+      deadline = nil
+    }
+  }
+
+  private func expire(after seconds: Int) {
+    deadline = Date().addingTimeInterval(Double(seconds))
     timer = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(duration.rawValue * 60))
+      try? await Task.sleep(for: .seconds(seconds))
       if !Task.isCancelled { self?.shutdown() }
     }
   }
 
   func shutdown() {
+    monitor?.cancel()
+    monitor = nil
+    watchingAI = false
+    activeClients = []
     timer?.cancel()
     timer = nil
     deadline = nil

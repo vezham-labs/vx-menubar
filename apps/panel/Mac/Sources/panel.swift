@@ -127,7 +127,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     networkSpeed?.setEnabled(
       visible && model.showNetworkSpeed,
       metrics: visible ? options.metrics : [], icon: icon || attention || cup, animateIcon: animate,
-      colors: model.networkColors)
+      colors: model.networkColors, layout: options.layout)
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool

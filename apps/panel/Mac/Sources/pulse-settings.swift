@@ -8,15 +8,23 @@ enum PulseClick: String, CaseIterable, Codable {
 enum AwakeMode: String, CaseIterable, Codable {
   case system = "Keep tasks awake"
   case display = "Keep screen and tasks awake"
+  case desk = "External display with lid closed"
 }
 enum AwakeDuration: Int, CaseIterable, Codable {
   case untilOff = 0
+  case ai = -1
   case quarter = 15
   case half = 30
   case hour = 60
   case two = 120
   case four = 240
-  var title: String { self == .untilOff ? "Until turned off" : "\(rawValue) min" }
+  var title: String {
+    switch self {
+    case .untilOff: "Until turned off"
+    case .ai: "While AI tools are active"
+    default: "\(rawValue) min"
+    }
+  }
 }
 
 struct PulseOptions: Codable, Equatable {
@@ -25,11 +33,7 @@ struct PulseOptions: Codable, Equatable {
   private var slots = Array(repeating: PulseMetric.none, count: PulseMetric.limit)
   var metrics: [PulseMetric] { PulseMetric.selected(slots) }
   var animateIcon = false
-  private var preferredLayout: PulseLayout?
-  var layout: PulseLayout {
-    get { preferredLayout ?? .stacked }
-    set { preferredLayout = newValue }
-  }
+  var layout = PulseLayout.stacked
 
   func metric(at index: Int) -> PulseMetric {
     slots.indices.contains(index) ? slots[index] : .none
@@ -101,10 +105,21 @@ struct PulseSettings: View {
         Picker("Duration", selection: $model.pulseOptions.duration) {
           ForEach(AwakeDuration.allCases, id: \.self) { Text($0.title).tag($0) }
         }
+        if model.pulseOptions.duration == .ai {
+          Text(
+            "Estimates activity from CPU use by recognized tools including Codex, Claude and Ollama. Awake stops after five quiet minutes, including waits for remote responses."
+          ).supporting()
+        }
         Toggle("Show a coffee cup while active", isOn: $model.pulseOptions.showCup)
-        Text(
-          "Applies the next time you start Awake. Closing the lid, manual sleep and low battery can still put the Mac to sleep."
-        ).supporting()
+        if model.pulseOptions.mode == .desk {
+          Text(
+            "Connect power, an external display, keyboard and mouse. macOS controls lid sleep. Awake stops if power or the display disconnects, or the Mac gets too hot."
+          ).supporting()
+        } else {
+          Text(
+            "Applies the next time you start Awake. Closing the lid, manual sleep and low battery can still put the Mac to sleep."
+          ).supporting()
+        }
       }
       Section("Clean Screen") {
         Picker("Duration", selection: $model.pulseOptions.cleaning) {
