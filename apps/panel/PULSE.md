@@ -75,6 +75,16 @@ The sixteen follow-up items below use macOS services, SwiftUI and AppKit. These 
 
 ## Air comparison
 
+### Follow-up menu check
+
+With the signed feature build on the M1 Air, 50 paired observations over ten seconds showed 60 in both apps. Multiple observations can cover one refresh. This short run does not test every workload or resolve differences at CPU transitions. The two menu captures were taken in sequence. Both showed 76% memory use, 88% charge, 69% maximum capacity, 1,620 cycles and 9.9 W discharge. On adapter power the earlier menu check showed a 95% active charge limit and a 24 W adapter.
+
+The top four memory rows were ChatGPT, Dia, WindowServer and Vezham Ark in both menus. Panel showed Mole fifth while Mole showed Rex Server. The Rex app and three server trees accounted for about 191 MB in a follow-up native probe, with no verified attribution for the full 531 MB in Mole’s earlier row. Keep unverified helpers separate. Panel also keeps independent maintenance totals.
+
+The live controls opened all three history views, grouped and individual process lists, a Top drain inspection with refresh, battery details and the verified SMART status. No cleanup, network switch, forced thermal condition, permission change or battery policy change was needed. The last full Nx pass ran 344 Panel tests, 23 Display Kit tests and 35 Link Kit tests.
+
+### Earlier health checks
+
 On the M1 Air, Pulse, Mole Desktop and the macOS power report all showed 69% maximum capacity and 1,619 cycles. The raw nominal-to-design ratio rounded to 70%.
 
 Open Pulse and Mole’s Status window on the same Mac. Alternate idle time, sustained CPU load and short bursts. Record the visible score, CPU percentage and memory pressure from both windows together. Each set below contains two 40-second runs and one test with five bursts lasting 1.05–2.35 seconds. The observer polled roughly every 200 ms. Several observations can cover one refresh.

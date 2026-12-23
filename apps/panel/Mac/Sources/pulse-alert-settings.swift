@@ -21,7 +21,7 @@ struct PulseAlertSettings: View {
         "Alerts appear below 20% on supported Bluetooth accessories, or when the startup disk has less than both 10% and 30 GB free."
       ).font(.caption).foregroundStyle(.secondary)
       Text(
-        "Panel checks activity without recording. When macOS identifies the app, use the notification’s Mute action to silence its camera and microphone alerts."
+        "Panel checks activity without recording. Camera and microphone use detected together for the same app share one alert. Use Mute to silence both for that app."
       ).font(.caption).foregroundStyle(.secondary)
     }
     .onAppear { alerts.refresh() }
