@@ -100,3 +100,84 @@ private let accepted =
     #expect(HeadlessDiscovery(host: host, changed: {}) == nil)
   }
 }
+
+@Test @MainActor func headlessStartupUsesDetectionAndWaitsThroughBoot() async throws {
+  let boot = LoginProbe(fingerprint: examplePin, locked: true)
+  let desktop = LoginProbe(fingerprint: examplePin, locked: false)
+  var elapsed = Duration.zero
+  let start = ContinuousClock.now
+  var approvals = 0
+  var checks = 0
+  try await HeadlessStartup.waitForDesktop(
+    detected: boot, fingerprint: examplePin,
+    probe: {
+      #expect(approvals == 1)
+      checks += 1
+      if checks == 1 { throw HeadlessError.unavailable }
+      return desktop
+    },
+    unlock: { approvals += 1 },
+    ready: { elapsed >= .seconds(46) },
+    now: { start.advanced(by: elapsed) }, sleep: { elapsed += $0 })
+  #expect(elapsed == .seconds(48))
+  #expect(approvals == 1)
+  #expect(checks == 2)
+}
+
+@Test @MainActor func headlessStartupHandlesAnotherClientWithoutResending() async throws {
+  let boot = LoginProbe(fingerprint: examplePin, locked: true)
+  let desktop = LoginProbe(fingerprint: examplePin, locked: false)
+  var attempts = 0
+  var elapsed = Duration.zero
+  let start = ContinuousClock.now
+  try await HeadlessStartup.waitForDesktop(
+    detected: boot, fingerprint: examplePin, probe: { desktop },
+    unlock: {
+      attempts += 1
+      throw HeadlessError.unavailable
+    }, ready: { elapsed >= .seconds(118) },
+    now: { start.advanced(by: elapsed) }, sleep: { elapsed += $0 })
+  #expect(attempts == 1)
+  #expect(elapsed == .seconds(118))
+}
+
+@Test @MainActor func headlessStartupTimesOutAfterTwoMinutes() async {
+  let desktop = LoginProbe(fingerprint: examplePin, locked: false)
+  let start = ContinuousClock.now
+  for locked in [true, false] {
+    var elapsed = Duration.zero
+    var approvals = 0
+    do {
+      try await HeadlessStartup.waitForDesktop(
+        detected: locked ? LoginProbe(fingerprint: examplePin, locked: true) : nil,
+        fingerprint: examplePin, probe: { desktop }, unlock: { approvals += 1 },
+        ready: { false }, now: { start.advanced(by: elapsed) }, sleep: { elapsed += $0 })
+      Issue.record("Opened before Screen Sharing was ready")
+    } catch {
+      #expect((error as? HeadlessError) == (locked ? .timeout : .sharing))
+    }
+    #expect(elapsed == .seconds(120))
+    #expect(approvals == (locked ? 1 : 0))
+  }
+}
+
+@Test @MainActor func headlessStartupRejectsChangedHostsAndCanceledApproval() async {
+  let boot = LoginProbe(fingerprint: examplePin, locked: true)
+  let other = LoginProbe(fingerprint: "changed", locked: false)
+  for failure in [HeadlessError.identity, .approval, .password] {
+    var checks = 0
+    do {
+      try await HeadlessStartup.waitForDesktop(
+        detected: boot, fingerprint: examplePin, probe: { other },
+        unlock: { if failure != .identity { throw failure } },
+        ready: {
+          checks += 1
+          return true
+        })
+      Issue.record("Opened after a rejected login")
+    } catch {
+      #expect((error as? HeadlessError) == failure)
+    }
+    #expect(checks == (failure == .identity ? 1 : 0))
+  }
+}

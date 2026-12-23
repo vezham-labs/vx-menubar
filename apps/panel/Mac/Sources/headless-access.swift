@@ -59,7 +59,7 @@ final class HeadlessAccess: ObservableObject {
     observe(id)
     persist()
     messages[id] = "Ready for \(host)"
-    if automatic && probe.locked { connect(id) }
+    if automatic && probe.locked { connect(id, detected: probe) }
   }
 
   private func persist() {
@@ -138,7 +138,7 @@ final class HeadlessAccess: ObservableObject {
           let probe = try await LoginSSH.check(host: mac.host, user: mac.user, pin: mac.fingerprint)
           try Task.checkCancellation()
           if probe.locked {
-            self?.connect(id)
+            self?.connect(id, detected: probe)
             return
           }
           normalReplies += 1
@@ -155,6 +155,10 @@ final class HeadlessAccess: ObservableObject {
   }
 
   func connect(_ id: UUID) {
+    connect(id, detected: nil)
+  }
+
+  private func connect(_ id: UUID, detected: LoginProbe?) {
     guard let mac = saved[id], mac.id == id, enabled.contains(id), !busy.contains(id) else {
       return
     }
@@ -164,13 +168,16 @@ final class HeadlessAccess: ObservableObject {
       guard let self else { return }
       do {
         messages[id] = "Checking \(mac.host)…"
-        let probe = try await LoginSSH.check(host: mac.host, user: mac.user, pin: mac.fingerprint)
-        try Task.checkCancellation()
-        if probe.locked {
-          try await unlock(mac)
-          messages[id] = "Waiting for macOS…"
-        }
-        try await waitForSharing(mac, afterUnlock: probe.locked)
+        try await HeadlessStartup.waitForDesktop(
+          detected: detected, fingerprint: mac.fingerprint,
+          probe: { try await LoginSSH.check(host: mac.host, user: mac.user, pin: mac.fingerprint) },
+          unlock: {
+            try await self.unlock(mac)
+          },
+          ready: {
+            self.messages[id] = "Waiting for Screen Sharing…"
+            return await SharingService.ready(mac.host)
+          })
         try Task.checkCancellation()
         guard let url = mac.sharingURL else { throw HeadlessError.address }
         let app = URL(fileURLWithPath: "/System/Applications/Utilities/Screen Sharing.app")
@@ -208,25 +215,57 @@ final class HeadlessAccess: ObservableObject {
       host: mac.host, user: mac.user, pin: mac.fingerprint, password: password)
     try Task.checkCancellation()
   }
+}
 
-  private func waitForSharing(_ mac: HeadlessMac, afterUnlock: Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(afterUnlock ? 120 : 12))
-    var stillLocked = false
-    while ContinuousClock.now < deadline {
-      if afterUnlock { try await Task.sleep(for: .seconds(3)) }
-      try Task.checkCancellation()
-      if await SharingService.ready(mac.host) {
-        if !afterUnlock { return }
-        do {
-          let state = try await LoginSSH.check(host: mac.host, user: mac.user, pin: mac.fingerprint)
-          if !state.locked { return }
-          stillLocked = true
-        } catch HeadlessError.unavailable { continue }
-      }
-      if !afterUnlock { try await Task.sleep(for: .seconds(1)) }
+// vx-bot/NOTE: Use the verified discovery result for approval. A second probe during
+// boot may already look like normal SSH. LoginSSH checks the key and FileVault banner
+// again on the connection carrying the password, even if a different client unlocks first.
+@MainActor
+enum HeadlessStartup {
+  static func waitForDesktop(
+    detected: LoginProbe?, fingerprint: String,
+    probe: () async throws -> LoginProbe, unlock: () async throws -> Void,
+    ready: () async -> Bool,
+    now: () -> ContinuousClock.Instant = { .now },
+    sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+  ) async throws {
+    try Task.checkCancellation()
+    let initial: LoginProbe
+    if let detected {
+      initial = detected
+    } else {
+      initial = try await probe()
     }
-    if stillLocked { throw HeadlessError.password }
-    throw afterUnlock ? HeadlessError.timeout : HeadlessError.sharing
+    try Task.checkCancellation()
+    guard initial.fingerprint == fingerprint else { throw HeadlessError.identity }
+    if initial.locked {
+      do {
+        try await unlock()
+      } catch HeadlessError.unavailable {
+        // A different client can finish unlocking while approval is pending.
+        // Never retry the password. Wait for the verified desktop instead.
+      }
+    }
+
+    let deadline = now().advanced(by: .seconds(120))
+    while now() < deadline {
+      try Task.checkCancellation()
+      if await ready() {
+        try Task.checkCancellation()
+        do {
+          let state = try await probe()
+          try Task.checkCancellation()
+          guard state.fingerprint == fingerprint else { throw HeadlessError.identity }
+          if !state.locked { return }
+        } catch HeadlessError.unavailable {
+          // During startup the sharing service and SSH may return in either order.
+        }
+      }
+      let remaining = now().duration(to: deadline)
+      if remaining > .zero { try await sleep(min(.seconds(2), remaining)) }
+    }
+    try Task.checkCancellation()
+    throw initial.locked ? HeadlessError.timeout : HeadlessError.sharing
   }
 }
 
