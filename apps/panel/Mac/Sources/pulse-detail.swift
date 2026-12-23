@@ -39,6 +39,13 @@ struct PulseDetails: View {
             + (memory?.swapTotal.map { " of " + PulseFormat.memory($0) } ?? ""))
       }
       row("startup drive SMART", frame.snapshot.driveHealth?.rawValue ?? "unavailable")
+      if let disk = frame.snapshot.startupDisk {
+        row("disk usage", disk.usageLabel)
+        row("free now", PulseFormat.storage(disk.free))
+        if disk.available > disk.free {
+          row("available estimate", PulseFormat.storage(disk.available))
+        }
+      }
       row("disk read", PulseFormat.transfer(frame.snapshot.diskIo?.readRate))
       row("disk write", PulseFormat.transfer(frame.snapshot.diskIo?.writeRate))
       if let temp = frame.temperature, let peak = history.peak {

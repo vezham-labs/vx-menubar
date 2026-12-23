@@ -38,7 +38,12 @@ struct PulseSnapshot: Sendable {
     let mount: String
     let total: UInt64
     let used: UInt64
+    var estimate: PulseStorageEstimate?
     var free: UInt64 { total - min(used, total) }
+    var available: UInt64 { estimate?.available(total: total, free: free) ?? free }
+    var isLowSpace: Bool {
+      total > 0 && used <= total && free < 30_000_000_000 && free <= total / 10
+    }
     var usageLabel: String? {
       guard total > 0, used <= total else { return nil }
       let percent = Int((100 * Double(used) / Double(total)).rounded())

@@ -106,6 +106,7 @@ struct PulseNativeSampler: Sendable {
       ]), let total = volume.volumeTotalCapacity,
       let used = PulseMenuSampler.usedSpace(total: total, free: volume.volumeAvailableCapacity)
     else { return nil }
-    return .init(mount: "/", total: UInt64(total), used: used)
+    return .init(
+      mount: "/", total: UInt64(total), used: used, estimate: PulseStorageEstimate.current())
   }
 }

@@ -6,6 +6,7 @@ struct PulseTiles: View {
   let lag: PulseLowLag
   let linked: Bool
   let networkColors: NetworkColors
+  var dashboard = false
   @State private var showNetwork = false
 
   private var snapshot: PulseSnapshot { frame.snapshot }
@@ -15,12 +16,16 @@ struct PulseTiles: View {
       HStack(spacing: 8) {
         cpu
         gpu
+        if dashboard { memory }
+      }
+      if !dashboard {
+        HStack(spacing: 8) {
+          memory
+          disk
+        }
       }
       HStack(spacing: 8) {
-        memory
-        disk
-      }
-      HStack(spacing: 8) {
+        if dashboard { disk }
         network
         thermal
       }
@@ -34,8 +39,11 @@ struct PulseTiles: View {
     let cpu = snapshot.cpu
     let cores = cpu?.coreCount ?? 0
     let load = PulseFrame.cpuWorkload(load: cpu?.load1, cores: cores)
-    let caption = [load, cores > 0 ? "\(cores) cores" : nil].compactMap { $0 }.joined(
+    var caption = [load, cores > 0 ? "\(cores) cores" : nil].compactMap { $0 }.joined(
       separator: " · ")
+    if dashboard, let load1 = cpu?.load1, load1.isFinite, load1 >= 0 {
+      caption += String(format: " · load avg %.1f", load1)
+    }
     let efficiency = min(cpu?.perCore?.count ?? 0, max(0, cpu?.eCoreCount ?? 0))
     return PulseTile(
       title: "CPU", icon: "cpu", tint: .mint,
@@ -71,8 +79,11 @@ struct PulseTiles: View {
   private var memory: some View {
     let memory = snapshot.memory
     let pressure = memory?.pressure?.lowercased() ?? ""
-    let caption = [memory?.used, memory?.total].compactMap { $0.map(PulseFormat.memory) }
+    var caption = [memory?.used, memory?.total].compactMap { $0.map(PulseFormat.memory) }
       .joined(separator: " / ")
+    if dashboard, let swap = memory?.swapUsed {
+      caption += " · \(PulseFormat.memory(swap)) swap"
+    }
     return PulseTile(
       title: "Memory", icon: "memorychip", tint: .yellow,
       detail: pressure == "warn" ? "high" : pressure,
@@ -85,15 +96,19 @@ struct PulseTiles: View {
 
   private var disk: some View {
     let drive = snapshot.startupDisk
+    let estimated = drive.map { $0.available > $0.free } ?? false
+    let caption =
+      snapshot.diskIo?.caption(dashboard: dashboard) ?? drive?.usageLabel ?? "startup disk"
     return PulseTile(
-      title: "Free space", icon: "internaldrive", tint: .blue,
+      title: estimated ? "Available" : "Free space", icon: "internaldrive", tint: .blue,
       detail: drive.map { PulseFormat.storage($0.total) } ?? "",
-      reading: drive.map { PulseFormat.storage($0.free) } ?? "—",
-      caption: drive?.usageLabel ?? "startup disk"
+      reading: drive.map { PulseFormat.storage($0.available) } ?? "—",
+      caption: caption
     ) {
       if let drive {
         ProgressView(value: Double(min(drive.used, drive.total)), total: Double(drive.total))
-          .tint(.blue).accessibilityLabel("Storage used")
+          .tint(drive.isLowSpace ? Color.red : Color.blue)
+          .accessibilityLabel(drive.isLowSpace ? "Storage used, low free space" : "Storage used")
       }
     }
     .help(frame.storageHelp)

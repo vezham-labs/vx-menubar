@@ -15,6 +15,26 @@ extension PulseFormat {
   }
 }
 
+extension PulseSnapshot.IO {
+  private var read: String? { PulseFormat.transfer(readRate) }
+  private var write: String? { PulseFormat.transfer(writeRate) }
+
+  func caption(dashboard: Bool) -> String? {
+    switch (read, write) {
+    case (let read?, let write?) where dashboard: "read \(read) · write \(write)"
+    case (let read?, let write?):
+      (writeRate ?? 0) > (readRate ?? 0) ? "write \(write)" : "read \(read)"
+    case (let read?, nil): "read \(read)"
+    case (nil, let write?): "write \(write)"
+    case (nil, nil): nil
+    }
+  }
+
+  var labels: [String] {
+    [read.map { "Read " + $0 }, write.map { "Write " + $0 }].compactMap { $0 }
+  }
+}
+
 extension PulseFrame {
   var cpuHelp: String {
     let cpu = snapshot.cpu
@@ -60,10 +80,19 @@ extension PulseFrame {
   }
 
   var storageHelp: String {
-    let rates = [
-      PulseFormat.transfer(snapshot.diskIo?.readRate).map { "Read " + $0 },
-      PulseFormat.transfer(snapshot.diskIo?.writeRate).map { "Write " + $0 },
-    ].compactMap { $0 }
-    return (["Free space on the startup disk"] + rates).joined(separator: "\n")
+    var lines = [String]()
+    if let drive = snapshot.startupDisk {
+      lines.append("Startup disk · \(PulseFormat.storage(drive.free)) free now")
+      if drive.available > drive.free {
+        lines.append(
+          "Estimated available space includes storage macOS may reclaim for important files.")
+      }
+      if let usage = drive.usageLabel { lines.append(usage) }
+      if drive.isLowSpace { lines.append("Free space is low.") }
+    }
+    if let labels = snapshot.diskIo?.labels, !labels.isEmpty {
+      lines.append("All disks · " + labels.joined(separator: " · "))
+    }
+    return lines.joined(separator: "\n")
   }
 }
