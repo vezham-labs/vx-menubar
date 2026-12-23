@@ -63,6 +63,15 @@ struct PulseProcessInspector: View {
       Spacer()
       if let threads = data.threads { Text("\(threads) threads") }
     }
+    Text(data.origin.explanation).foregroundStyle(.secondary)
+    if let agent = data.agent {
+      location("Matching launch agent", agent.description)
+        .help(
+          "This definition matches the executable. Its registration and launch trigger are unknown."
+        )
+    }
+    LabeledContent("Keeping awake", value: data.assertions?.description ?? "unavailable")
+      .help("Active sleep assertions held by this PID when sampled")
     if let started = data.started {
       LabeledContent("Started", value: started.formatted(date: .abbreviated, time: .standard))
     }
@@ -139,7 +148,9 @@ extension PulseProcessInspection {
     let details = [
       "\(process.name) · \(scope)",
       "Memory \(PulseFormat.memory(process.bytes)) · CPU \(cpu) · power share \(power)",
-      process.explanation, process.recommendation,
+      process.explanation, process.recommendation, origin.explanation,
+      agent.map { "Matching launch agent " + $0.description },
+      assertions.map { "Keeping awake " + $0.description },
       "PID \(identity.pid) · \(owner) · sampled \(sampledAt.formatted())",
       started.map { "Started \($0.formatted())" },
       threads.map { "\($0) threads" },

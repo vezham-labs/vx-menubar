@@ -5,6 +5,7 @@ struct PulseProcessInspection: Sendable {
   struct Relative: Sendable, Identifiable {
     let id: Int32
     let name: String
+    var executable: String?
 
     var label: String { "\(name) · \(id)" }
   }
@@ -25,6 +26,9 @@ struct PulseProcessInspection: Sendable {
   let bytesWritten: UInt64
   let parents: [Relative]
   let children: [Relative]
+  let origin: PulseProcessOrigin
+  let assertions: PulseSleepAssertions?
+  let agent: PulseLaunchAgent?
   let files: Files?
   let sampledAt: Date
 
@@ -43,16 +47,23 @@ struct PulseProcessInspection: Sendable {
     var task = proc_taskinfo()
     let size = Int32(MemoryLayout.size(ofValue: task))
     let hasTask = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &task, size) == size
+    let parents = ancestors(of: info)
+    let origin = PulseProcessOrigin(parents: parents)
+    let agent =
+      owned && origin == .launchd
+      ? path.flatMap { PulseLaunchAgent.matching($0, bundleID: process.bundleID) } : nil
     let details = Self(
       identity: process.identity, started: start > 0 ? Date(timeIntervalSince1970: start) : nil,
       owner: owner, executable: path, directory: owned ? workingDirectory(pid) : nil,
       threads: hasTask ? task.pti_threadnum : nil,
       bytesRead: usage.ri_diskio_bytesread, bytesWritten: usage.ri_diskio_byteswritten,
-      parents: ancestors(of: info), children: descendants(of: info),
+      parents: parents, children: descendants(of: info),
+      origin: origin, assertions: PulseSleepAssertions.read(pid), agent: agent,
       files: owned ? openFiles(pid, includePaths: includePaths) : nil, sampledAt: Date())
     guard PulseProcesses.usage(pid)?.ri_proc_start_abstime == process.start,
       let latest = PulseProcesses.info(pid), latest.pbi_uid == info.pbi_uid,
       latest.pbi_ruid == info.pbi_ruid, latest.pbi_svuid == info.pbi_svuid,
+      latest.pbi_ppid == info.pbi_ppid,
       path == PulseProcessControl.path(pid)
     else { return nil }
     return details
@@ -86,7 +97,14 @@ struct PulseProcessInspection: Sendable {
         break
       }
       guard precedes(parent, child) else { break }
-      chain.append(relative(parent))
+      var entry = relative(parent)
+      entry.executable = PulseProcessControl.path(parentID)
+      guard let current = PulseProcesses.info(parentID),
+        current.pbi_start_tvsec == parent.pbi_start_tvsec,
+        current.pbi_start_tvusec == parent.pbi_start_tvusec,
+        current.pbi_ppid == parent.pbi_ppid
+      else { break }
+      chain.append(entry)
       child = parent
     }
     return chain

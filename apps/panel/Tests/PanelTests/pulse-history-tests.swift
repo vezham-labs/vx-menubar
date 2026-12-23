@@ -128,4 +128,28 @@ struct PulseTotalsTests {
       #expect((stored.values.ledger?.seen.count ?? 0) == 128)
     }
   }
+
+  @Test func historyIsBoundedPerCategoryAndNeverInventsDatesForManualTotals() throws {
+    let run = appRun
+    try withTotals { totals, defaults in
+      #expect(totals.setStarting(spaceGB: "4", apps: "", optimizations: "", price: "0.55"))
+      #expect(totals.values.history(.cleaned).isEmpty)
+      for i in (1...25).reversed() {
+        totals.recordClean(
+          bytes: 1_000_000_000, partial: i == 25, now: Date(timeIntervalSince1970: Double(i)))
+      }
+      totals.recordSessions([run, run])
+      let data = PulseTotals(defaults: defaults).values
+      #expect(data.history(.apps).count == 1)
+      #expect(data.history(.optimized).isEmpty)
+      #expect(data.history(.cleaned).count == 20)
+      #expect(data.history(.cleaned).first?.date == Date(timeIntervalSince1970: 25))
+      #expect(data.history(.cleaned).first?.partial == true)
+      #expect(data.estimatedValue == Decimal(1595) / 100)
+      #expect(!totals.setStarting(spaceGB: "1", apps: "", optimizations: "", price: "-0.25"))
+      #expect(totals.values == data)
+      #expect(totals.setStarting(spaceGB: "4", apps: "", optimizations: "", price: "0"))
+      #expect(totals.values.estimatedValue == nil)
+    }
+  }
 }

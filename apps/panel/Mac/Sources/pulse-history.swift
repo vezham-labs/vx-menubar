@@ -1,4 +1,26 @@
-import SwiftUI
+import Combine
+import Foundation
+
+struct PulseMaintenanceRecord: Codable, Equatable, Identifiable {
+  enum Kind: String, Codable {
+    case cleaned = "cleaned"
+    case apps = "apps removed"
+    case optimized = "optimizations"
+
+    var title: String {
+      switch self {
+      case .cleaned: "Cleanup history"
+      case .apps: "App removal history"
+      case .optimized: "Optimization history"
+      }
+    }
+  }
+  var id = UUID()
+  let kind: Kind
+  let date: Date
+  let amount: UInt64
+  var partial = false
+}
 
 struct MaintenanceEvent: Equatable, Sendable {
   enum Kind { case uninstall, optimize }
@@ -33,6 +55,23 @@ final class PulseTotals: ObservableObject {
     var startingBytes: UInt64?
     var apps: UInt64?
     var optimizations: UInt64?
+    private var recent: [PulseMaintenanceRecord]?
+    var dollarsPerGB: Decimal?
+    var rate: Decimal { dollarsPerGB ?? Decimal(60) / 100 }
+    var estimatedValue: Decimal? {
+      guard let total, total > 0, rate > 0 else { return nil }
+      return Decimal(total) * rate / 1_000_000_000
+    }
+
+    func history(_ kind: PulseMaintenanceRecord.Kind) -> [PulseMaintenanceRecord] {
+      (recent ?? []).filter { $0.kind == kind }
+    }
+
+    mutating func append(_ entry: PulseMaintenanceRecord) {
+      let rows = (history(entry.kind) + [entry]).sorted { $0.date > $1.date }
+      recent = (recent ?? []).filter { $0.kind != entry.kind } + rows.prefix(20)
+    }
+
     var hasStartingValues: Bool { startingBytes != nil || apps != nil || optimizations != nil }
 
     var total: UInt64? {
@@ -59,12 +98,13 @@ final class PulseTotals: ObservableObject {
     }
   }
 
-  func recordClean(bytes: UInt64, partial: Bool) {
+  func recordClean(bytes: UInt64, partial: Bool, now: Date = .now) {
     var next = values
     let (sum, overflow) = next.cleaned.addingReportingOverflow(bytes)
     guard !overflow else { return }
     next.cleaned = sum
     next.partial = next.partial || partial
+    next.append(.init(kind: .cleaned, date: now, amount: bytes, partial: partial))
     _ = save(next)
   }
 
@@ -80,6 +120,7 @@ final class PulseTotals: ObservableObject {
       let (sum, overflow) = (current ?? 0).addingReportingOverflow(run.items)
       guard !overflow else { continue }
       if uninstall { next.apps = sum } else { next.optimizations = sum }
+      next.append(.init(kind: uninstall ? .apps : .optimized, date: run.ended, amount: run.items))
       ledger.seen[run.id] = run.ended
     }
     guard next != values else { return }
@@ -88,12 +129,22 @@ final class PulseTotals: ObservableObject {
     _ = save(next)
   }
 
-  func setStarting(spaceGB: String, apps: String, optimizations: String, now: Date = .now) -> Bool {
+  func setStarting(
+    spaceGB: String, apps: String, optimizations: String, price: String? = nil, now: Date = .now
+  ) -> Bool {
     let input = [spaceGB, apps, optimizations].map {
       $0.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     var next = values
     let separator = Locale.current.decimalSeparator ?? "."
+    if let price {
+      let amount = price.trimmingCharacters(in: .whitespacesAndNewlines)
+        .replacingOccurrences(of: separator, with: ".")
+      guard amount.wholeMatch(of: /[0-9]{1,4}(?:\.[0-9]{1,4})?/) != nil,
+        let rate = Decimal(string: amount, locale: Locale(identifier: "en_US_POSIX"))
+      else { return false }
+      next.dollarsPerGB = rate
+    }
     let gb = input[0].replacingOccurrences(of: separator, with: ".")
     next.startingBytes = Self.bytes(gb, unit: "GB")
     next.apps = UInt64(input[1])
@@ -129,101 +180,5 @@ final class PulseTotals: ObservableObject {
     guard amount <= Decimal(Int64.max) else { return nil }
     let value = NSDecimalNumber(decimal: amount).uint64Value
     return Decimal(value) == amount ? value : nil
-  }
-}
-
-struct PulseRecentActivity: View {
-  @ObservedObject var totals: PulseTotals
-  @State private var expanded = false
-  @State private var editing = false
-  @State private var space = ""
-  @State private var apps = ""
-  @State private var optimizations = ""
-  @State private var invalid = false
-
-  var body: some View {
-    let values = totals.values
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 4) {
-        metric("cleaned", amount(values))
-        metric("apps removed", values.apps?.formatted() ?? "—")
-        metric("optimizations", values.optimizations?.formatted() ?? "—")
-      }
-      DisclosureGroup(isExpanded: $expanded) {
-        VStack(alignment: .leading, spacing: 7) {
-          if editing {
-            editor
-          } else {
-            Text(
-              "Panel saves totals on this Mac. Open history in Clean to include verified app removals and optimizations."
-            )
-            .font(.caption).foregroundStyle(.secondary)
-            if values.partial {
-              Text("Some cleanup sizes were incomplete.").font(.caption).foregroundStyle(.secondary)
-            }
-            Button(values.hasStartingValues ? "Edit totals" : "Set starting totals") {
-              space = values.startingGB
-              apps = values.apps.map(String.init) ?? ""
-              optimizations = values.optimizations.map(String.init) ?? ""
-              invalid = false
-              editing = true
-            }.controlSize(.small)
-          }
-        }.padding(.top, 5)
-      } label: {
-        Label("Maintenance totals", systemImage: "chart.bar")
-          .fontWeight(.semibold)
-          .help("Review and edit totals saved on this Mac")
-      }
-    }
-    .font(.callout)
-    .fixedSize(horizontal: false, vertical: true)
-    .padding(.horizontal, 14).padding(.vertical, 10)
-    .panelGlass(in: PanelView.cardShape, interactive: false)
-    .onChange(of: expanded) { editing = false }
-    .onDisappear { expanded = false }
-  }
-
-  @ViewBuilder private var editor: some View {
-    Text(
-      "Enter space cleaned before Panel and current counts. Blank fields clear the starting values."
-    )
-    .font(.caption).foregroundStyle(.secondary)
-    field("Prior cleanup (GB)", text: $space)
-    field("Apps removed", text: $apps)
-    field("Optimizations", text: $optimizations)
-    if invalid { Text("Check the size and use whole numbers for counts.").font(.caption) }
-    HStack {
-      Spacer()
-      Button("Cancel") { editing = false }.buttonStyle(.glass)
-      Button("Save") {
-        invalid = !totals.setStarting(spaceGB: space, apps: apps, optimizations: optimizations)
-        if !invalid { editing = false }
-      }.buttonStyle(.glassProminent)
-    }.controlSize(.small)
-  }
-
-  private func amount(_ values: PulseTotals.Values) -> String {
-    guard let total = values.total else { return "—" }
-    if total == 0 { return values.partial ? "—" : "0 B" }
-    return ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .decimal)
-      + (values.partial ? "+" : "")
-  }
-
-  private func field(_ label: String, text: Binding<String>) -> some View {
-    HStack {
-      Text(label)
-      Spacer()
-      TextField(label, text: text).labelsHidden()
-        .multilineTextAlignment(.trailing).frame(width: 110)
-        .accessibilityLabel(Text(label))
-    }
-  }
-
-  private func metric(_ title: String, _ value: String) -> some View {
-    VStack(spacing: 2) {
-      Text(value).font(.headline).lineLimit(1).minimumScaleFactor(0.75).monospacedDigit()
-      Text(title).font(.caption).foregroundStyle(.secondary)
-    }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
   }
 }

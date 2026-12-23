@@ -57,7 +57,7 @@ struct PulseView: View {
           PulseActions(
             tools: pulse.tools, model: model, activity: pulse.frame?.activity, clean: clean)
           if pulse.frame != nil {
-            PulseRecentActivity(totals: model.totals)
+            PulseRecentActivity(totals: model.totals, openClean: clean)
           }
         }
         .onGeometryChange(for: CGFloat.self) {
