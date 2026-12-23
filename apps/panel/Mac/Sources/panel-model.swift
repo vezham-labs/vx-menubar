@@ -25,6 +25,7 @@ final class PanelModel: ObservableObject {
   private var subscriptions: [NSObjectProtocol] = []
   private var suspensions = Set<Notification.Name>()
 
+  let clean = CleanModel()
   let link: LinkModel
   let shortcuts: ShortcutModel
   var openPreferences: () -> Void = {}

@@ -41,7 +41,6 @@ JS
     mkdir -p "$contents/MacOS" "$contents/Resources"
     install -m 755 "$scratch/release/Panel" "$contents/MacOS/Panel"
     cp "$generated/Info.plist" "$contents/"
-    install -m 755 Mac/Resources/{mole,preview-cleanup}.command "$contents/Resources/"
     cp "$generated/Panel.icns" Mac/Resources/MonitorControl-License.txt "$contents/Resources/"
     bash Scripts/sign.sh "$task" "$stage/Panel.app" "$app"
     ;;

@@ -44,15 +44,13 @@ Each screen has its own **Display** control and independent brightness slider. C
 
 ## Clean
 
-Choose **This Mac** if you’re viewing a connected device. With the settings button visible, **Clean** appears in the footer. Look for the sparkles icon beside **Switch Edge** when space is limited.
+Choose **This Mac → Clean** in the menu bar. When space is limited, look for the sparkles icon beside **Switch Edge**. Clean uses the separately installed [Mole CLI](https://github.com/tw93/Mole) on this Mac. Neither Terminal nor Mole Desktop needs to be open. Panel checks `/opt/homebrew/bin/mole`, `/usr/local/bin/mole` and `~/.local/bin/mole`. Homebrew users can install the CLI with `brew install mole`.
 
-Panel uses the separately installed [Mole CLI](https://github.com/tw93/Mole) on this Mac. Install it with `brew install mole` if needed. Panel checks `/opt/homebrew/bin/mole`, `/usr/local/bin/mole` and `~/.local/bin/mole` in Terminal. Mole Desktop is optional.
+1. Choose **Scan This Mac** to run `mole clean --dry-run`. Close the menu at any time and return to Clean to check progress. **Stop** cancels the running operation.
+2. Review the estimate and Mole report. Panel shows up to 500 recent lines. When Mole writes a fresh preview list up to 4 MB, **Files** shows its first 2,000 entries. **Clear** discards the results in Panel. Mole manages its own preview file and logs.
+3. To proceed, choose **Review Cleanup…**, type **CLEAN** and click **Delete Permanently**. An incomplete scan or a changed CLI requires another preview.
 
-- **Preview Cleanup in Terminal…** runs `mole clean --dry-run`. Review the list before deciding. A failed preview stops the workflow. Press Return to cancel.
-- Typing **CLEAN** after a successful preview runs `mole clean`. Mole scans again and can find different items, particularly if granted administrator access. It deletes files permanently and can empty this Mac’s Trash. Run `mole clean --whitelist` in Terminal to manage protected items before previewing.
-- **Open Mole CLI…** opens Mole’s interactive menu directly. Its own commands and confirmations apply.
-
-Panel never schedules cleanup or forwards these actions over Link. Mole runs in Terminal and handles its own output and permission prompts.
+**Mole rescans when deleting.** The files and total can change. Cleanup can empty Trash and use existing administrator authorization to remove system caches. Stopping cannot restore files already deleted. Panel does not ask for an administrator password, schedule cleanup or forward it over Link. macOS may ask for privacy permissions.
 
 ## Preferences
 

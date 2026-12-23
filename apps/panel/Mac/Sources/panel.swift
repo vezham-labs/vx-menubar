@@ -98,6 +98,16 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     preferencesWindow?.makeKeyAndOrderFront(nil)
   }
 
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let job = model.clean.job else { return .terminateNow }
+    model.clean.stop()
+    Task {
+      await job.value
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
     networkSpeed?.setEnabled(false)
     model.link.shutdown()

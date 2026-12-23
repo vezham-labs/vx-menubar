@@ -10,6 +10,7 @@ struct PanelView: View {
   @ObservedObject private var link: LinkModel
   let footerSizeChanged: (CGSize) -> Void
   @State private var footerSize = CGSize.zero
+  @State private var showClean = false
 
   init(model: PanelModel, footerSizeChanged: @escaping (CGSize) -> Void) {
     self.model = model
@@ -28,6 +29,8 @@ struct PanelView: View {
       VStack(spacing: Self.spacing) {
         if model.showLink {
           LinkView(link: model.link)
+        } else if showClean {
+          CleanView(clean: model.clean)
         } else {
           QuickControls(link: link, showLink: $model.showLink)
           if !connectedMacs.isEmpty {
@@ -53,10 +56,11 @@ struct PanelView: View {
           }
         }
         Group {
-          if model.showLink {
+          if model.showLink || showClean {
             Button {
-              model.link.dismissInvitation()
+              if model.showLink { model.link.dismissInvitation() }
               model.showLink = false
+              showClean = false
             } label: {
               Label("Back to Panel", systemImage: "chevron.left")
                 .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
@@ -67,7 +71,11 @@ struct PanelView: View {
               if showsEdges { SwitchEdgeMenu(link: link) }
               if model.options.footer != .hidden {
                 if !connectedMacs.contains(where: { $0.id == link.targetMac }) {
-                  CleanMenu(compact: showsEdges && model.options.footer == .text)
+                  CleanButton(
+                    clean: model.clean, compact: showsEdges && model.options.footer == .text
+                  ) {
+                    showClean = true
+                  }
                 }
                 footer
               }
@@ -85,7 +93,10 @@ struct PanelView: View {
     }
     .environment(\.sliderOptions, model.options.sliders)
     .background { PanelBackdrop(footerSize: footerSize) }
-    .onChange(of: !model.showLink && !showsEdges && model.options.footer == .hidden) {
+    .onChange(of: link.attention) { _, pending in
+      if !pending.isEmpty { showClean = false }
+    }
+    .onChange(of: !model.showLink && !showClean && !showsEdges && model.options.footer == .hidden) {
       _, hidden in
       if hidden {
         footerSize = .zero
