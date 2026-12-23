@@ -171,7 +171,7 @@ Use **Panel Settings → Link** or the saved Mac’s **Screen Sharing → Set Up
 
 Panel keeps the encrypted password and a wrapped Secure Enclave key in a separate local Keychain item. The controlling Mac needs a Secure Enclave. Panel never puts the password in an SSH argument, a connection URL or a preference. **Edit → Remove Login** removes the stored credential. Forgetting the Mac removes it too. Update the saved login after changing the remote password.
 
-Automatic checks are limited to a short window after Link disconnects, starts or resumes. If the Mac stays offline longer, use **Open Screen Sharing**. Pausing Link or locking the controlling Mac cancels the check. A changed or missing host key stops the connection. Verify the Mac independently before setting it up again. This feature cannot turn on a powered-off Mac.
+Panel checks briefly when Link disconnects, starts or resumes, and when the saved hostname advertises a new address. If a check times out or you cancel approval, use **Open Screen Sharing**. Pausing Link or locking the controlling Mac cancels the check. A changed or missing host key stops the connection. Verify the Mac independently before setting it up again. This feature cannot turn on a powered-off Mac.
 
 ### Send a file, image or text
 

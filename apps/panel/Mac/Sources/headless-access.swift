@@ -14,6 +14,8 @@ final class HeadlessAccess: ObservableObject {
   private var enabled = Set<UUID>()
   private var online = Set<UUID>()
   private var jobs = [UUID: Task<Void, Never>]()
+  private var discovery = [UUID: HeadlessDiscovery]()
+  private var dismissed = Set<UUID>()
   private var approvals = [UUID: UnlockApproval]()
   private var settings: NSWindow?
 
@@ -54,6 +56,7 @@ final class HeadlessAccess: ObservableObject {
     cancel(id)
     try LoginVault.save(password, for: mac)
     saved[id] = mac
+    observe(id)
     persist()
     messages[id] = "Ready for \(host)"
     if automatic && probe.locked { connect(id) }
@@ -67,6 +70,7 @@ final class HeadlessAccess: ObservableObject {
     guard saved[id] != nil else { return }
     saved[id]?.automatic = value
     persist()
+    observe(id)
     if value && !online.contains(id) { watch(id) }
     if !value { cancel(id) }
   }
@@ -76,6 +80,7 @@ final class HeadlessAccess: ObservableObject {
     cancel(id)
     try LoginVault.remove(id)
     saved[id] = nil
+    observe(id)
     persist()
   }
 
@@ -83,12 +88,17 @@ final class HeadlessAccess: ObservableObject {
     let current = active ? Set(peers.filter(\.enabled).map(\.id)) : []
     let disconnected = self.online.subtracting(online)
     let started = current.subtracting(enabled)
-    for id in enabled.subtracting(current) { cancel(id) }
+    for id in enabled.subtracting(current) {
+      discovery[id] = nil
+      cancel(id)
+    }
     if !active { closeSettings() }
     self.enabled = current
     self.online = online
+    for id in started { observe(id) }
     for id in current {
       if online.contains(id) {
+        dismissed.remove(id)
         if !busy.contains(id) && jobs[id] != nil { cancel(id) }
       } else if started.contains(id) || disconnected.contains(id) {
         watch(id)
@@ -96,7 +106,18 @@ final class HeadlessAccess: ObservableObject {
     }
   }
 
+  private func observe(_ id: UUID) {
+    discovery[id] = nil
+    dismissed.remove(id)
+    guard enabled.contains(id), let mac = saved[id], mac.id == id, mac.automatic else { return }
+    discovery[id] = HeadlessDiscovery(host: mac.host) { [weak self] in
+      guard let self, !online.contains(id) else { return }
+      watch(id)
+    }
+  }
+
   func cancel(_ id: UUID) {
+    if busy.contains(id) { dismissed.insert(id) }
     approvals.removeValue(forKey: id)?.invalidate()
     jobs.removeValue(forKey: id)?.cancel()
     busy.remove(id)
@@ -107,9 +128,10 @@ final class HeadlessAccess: ObservableObject {
   // normal screen lock must never request a password or open a remote desktop.
   private func watch(_ id: UUID) {
     guard let mac = saved[id], mac.id == id, mac.automatic, enabled.contains(id),
-      jobs[id] == nil
+      jobs[id] == nil, !dismissed.contains(id)
     else { return }
     jobs[id] = Task { [weak self] in
+      var normalReplies = 0
       for _ in 0..<25 {
         do {
           try await Task.sleep(for: .seconds(4))
@@ -119,6 +141,8 @@ final class HeadlessAccess: ObservableObject {
             self?.connect(id)
             return
           }
+          normalReplies += 1
+          if normalReplies >= 2 { break }
         } catch HeadlessError.identity {
           if !Task.isCancelled { self?.messages[id] = HeadlessError.identity.localizedDescription }
           break
@@ -155,6 +179,7 @@ final class HeadlessAccess: ObservableObject {
         if !Task.isCancelled { messages[id] = "Screen Sharing opened" }
       } catch {
         if !Task.isCancelled {
+          dismissed.insert(id)
           messages[id] =
             (error as? HeadlessError)?.localizedDescription ?? "Connection interrupted. Try again."
         }

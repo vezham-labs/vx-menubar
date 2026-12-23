@@ -10,9 +10,12 @@ struct HeadlessMac: Codable, Equatable, Sendable {
   let fingerprint: String
   var automatic: Bool
 
-  static func valid(host: String, user: String) -> Bool {
+  static func validHost(_ host: String) -> Bool {
     host.wholeMatch(of: /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local/) != nil
-      && user.wholeMatch(of: /[a-zA-Z_][a-zA-Z0-9._-]{0,63}/) != nil
+  }
+
+  static func valid(host: String, user: String) -> Bool {
+    validHost(host) && user.wholeMatch(of: /[a-zA-Z_][a-zA-Z0-9._-]{0,63}/) != nil
   }
 
   var binding: Data {

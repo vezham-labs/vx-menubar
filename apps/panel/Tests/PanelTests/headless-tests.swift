@@ -94,3 +94,9 @@ private let accepted =
     #expect(throws: HeadlessError.self) { try LoginVault.save(Data(input.utf8), for: mac) }
   }
 }
+
+@Test @MainActor func headlessDiscoveryNeverWatchesArbitraryEndpoints() {
+  for host in ["", "remote.example", "mini.local:2222", "_ssh._tcp.local", "127.0.0.1"] {
+    #expect(HeadlessDiscovery(host: host, changed: {}) == nil)
+  }
+}
