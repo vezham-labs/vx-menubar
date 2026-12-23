@@ -114,6 +114,49 @@ import Testing
     lag.shutdown()
   }
 
+  @Test func stalledStopChecksTheInterfaceBeforeOfferingRestore() {
+    for up: Bool? in [true, false, nil] {
+      let system = System()
+      let lag = system.activate()
+      lag.stop()
+      system.now += .seconds(9)
+      lag.check()
+      #expect(lag.phase == .stopping)
+      system.awdl = up
+      system.now += .seconds(1)
+      lag.check()
+      #expect(lag.phase == (up == true ? .off : .retry))
+      #expect(lag.needsRecoveryControl == (up != true))
+      #expect(system.requests == [false])
+      lag.shutdown()
+    }
+  }
+
+  @Test func stalledRestoreReleasesItsLeaseAndRequiresANewRequest() {
+    let system = System()
+    let lag = system.activate()
+    lag.stop()
+    system.session.result = .retry
+    lag.check()
+    lag.confirm(linked: true)
+    let stalled = system.session
+    system.now += .seconds(89)
+    lag.check()
+    #expect(lag.phase == .restoring && !stalled.released)
+    system.now += .seconds(1)
+    lag.check()
+    #expect(lag.phase == .retry && stalled.released)
+    #expect(system.requests == [false, true])
+    stalled.result = .restored
+    lag.check()
+    #expect(lag.phase == .retry)
+    system.awdl = true
+    lag.confirm(linked: true)
+    #expect(lag.phase == .off && !lag.needsRecoveryControl)
+    #expect(system.requests == [false, true])
+    lag.shutdown()
+  }
+
   @Test func pairingBlocksNewRequestsAndStopsARequestWaitingForApproval() {
     let system = System()
     let lag = system.controller()

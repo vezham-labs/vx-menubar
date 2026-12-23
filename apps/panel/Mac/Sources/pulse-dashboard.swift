@@ -46,6 +46,15 @@ private struct PulseDashboard: View {
   @ObservedObject var link: LinkModel
 
   var body: some View {
+    VStack(spacing: 0) {
+      PulseLidControl(session: model.lidOverride, compact: true)
+        .padding(.horizontal, 16)
+      dashboard
+    }
+    .frame(minWidth: 880, minHeight: 510)
+  }
+
+  private var dashboard: some View {
     GeometryReader { size in
       if let frame = pulse.frame {
         ScrollView {
@@ -77,9 +86,11 @@ private struct PulseDashboard: View {
         }
         .scrollBounceBehavior(.basedOnSize)
       } else {
-        ProgressView("Reading this Mac…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(spacing: 12) {
+          PulseLowLagRecovery(lag: model.lag, linked: !link.online.isEmpty)
+          ProgressView("Reading this Mac…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.padding(16)
       }
     }
-    .frame(minWidth: 880, minHeight: 510)
   }
 }

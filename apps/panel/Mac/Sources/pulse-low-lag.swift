@@ -68,6 +68,7 @@ final class PulseLowLag: ObservableObject {
   func confirm(linked: Bool) {
     let retry = phase == .retry
     guard retry || canStart(linked: linked) else { return }
+    if retry { message = nil }
     if retry && awdl() == true {
       phase = .off
       return
@@ -93,7 +94,7 @@ final class PulseLowLag: ObservableObject {
     }
     sawPause = retry
     phase = retry ? .restoring : .requesting
-    deadline = clock() + .seconds(900)
+    deadline = clock() + .seconds(retry ? 90 : 900)
     monitor = Task { [weak self] in
       while !Task.isCancelled {
         try? await Task.sleep(for: .milliseconds(500))
@@ -105,7 +106,9 @@ final class PulseLowLag: ObservableObject {
 
   func check() {
     guard let session else { return }
-    if let result = session.result {
+    let recovering = phase == .stopping || phase == .restoring
+    // A missed helper reply must leave Restore available if AWDL is still down.
+    if let result = session.result ?? (recovering && clock() >= deadline ? .retry : nil) {
       session.release()
       networkWatch = nil
       self.session = nil
@@ -142,6 +145,7 @@ final class PulseLowLag: ObservableObject {
     guard phase == .requesting || phase == .active else { return }
     networkWatch = nil
     session?.release()
+    deadline = clock() + .seconds(10)
     phase = .stopping
   }
 
