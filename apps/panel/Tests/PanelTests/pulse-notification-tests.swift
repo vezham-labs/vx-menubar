@@ -5,8 +5,8 @@ import Testing
 
 @MainActor
 struct PulseNotificationTests {
-  @MainActor private final class Session: PulseLagSession {
-    var result: PulseLagResult?
+  @MainActor private final class Session: PulseAdminSession {
+    var result: PulseAdminResult?
     var released = false
     func release() { released = true }
   }

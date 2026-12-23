@@ -3,17 +3,17 @@ import Darwin
 import Foundation
 
 @MainActor
-protocol PulseLagSession: AnyObject {
-  var result: PulseLagResult? { get }
+protocol PulseAdminSession: AnyObject {
+  var result: PulseAdminResult? { get }
   func release()
 }
 
-enum PulseLagResult {
+enum PulseAdminResult {
   case declined, restored, retry
 }
 
 @MainActor
-final class PulseLagWatchdog: PulseLagSession {
+final class PulseWatchdog: PulseAdminSession {
   private let gate = Process()
   private let input = Pipe()
   private let request = Process()
@@ -38,7 +38,11 @@ final class PulseLagWatchdog: PulseLagSession {
     return nil
   }
 
-  init(restoreOnly: Bool) throws {
+  enum Purpose { case lowLag, closedLid }
+  private let purpose: Purpose
+
+  init(_ purpose: Purpose, restoreOnly: Bool) throws {
+    self.purpose = purpose
     // vx-bot/NOTE: The pipe is a lease. Its only writer lives in Panel.
     // Closing it or losing Panel ends the unprivileged gate, even during approval.
     guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC) == 0
@@ -48,8 +52,14 @@ final class PulseLagWatchdog: PulseLagSession {
     gate.standardOutput = FileHandle.nullDevice
     gate.standardError = FileHandle.nullDevice
     try gate.run()
-    let script = Self.command(
-      parent: getpid(), lease: gate.processIdentifier, restoreOnly: restoreOnly)
+    let script =
+      switch purpose {
+      case .lowLag:
+        Self.command(parent: getpid(), lease: gate.processIdentifier, restoreOnly: restoreOnly)
+      case .closedLid:
+        PulseLidCommand.script(
+          parent: getpid(), lease: gate.processIdentifier, restoreOnly: restoreOnly)
+      }
     request.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
     request.arguments = [
       "-e",
@@ -82,13 +92,15 @@ final class PulseLagWatchdog: PulseLagSession {
     try? input.fileHandleForWriting.close()
   }
 
-  var result: PulseLagResult? {
+  var result: PulseAdminResult? {
     guard !request.isRunning else { return nil }
-    guard let data = try? output.fileHandleForReading.read(upToCount: 64) else { return .declined }
+    let missing: PulseAdminResult = purpose == .closedLid ? .retry : .declined
+    guard let data = try? output.fileHandleForReading.read(upToCount: 64) else { return missing }
     switch String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) {
     case "restored": return .restored
     case "retry": return .retry
-    default: return .declined
+    case "declined": return .declined
+    default: return missing
     }
   }
 

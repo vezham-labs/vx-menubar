@@ -100,6 +100,7 @@ private struct PulseActions: View {
           .accessibilityLabel("Clean this Mac").help("Review cleanup")
       }
       .buttonStyle(.glass).controlSize(.small).lineLimit(1)
+      PulseLidControl(session: model.lidOverride, compact: true)
       if let error = tools.error { Text(error).font(.caption) }
     }
     .padding(.horizontal, 12).padding(.vertical, 10)

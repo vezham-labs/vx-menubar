@@ -14,20 +14,20 @@ final class PulseLowLag: ObservableObject {
   private var networkWatch: AnyObject?
   private let wifi: () -> Bool
   private let awdl: () -> Bool?
-  private let open: (Bool) throws -> any PulseLagSession
+  private let open: (Bool) throws -> any PulseAdminSession
   private let clock: () -> ContinuousClock.Instant
   private var observer: AnyCancellable?
   private var monitor: Task<Void, Never>?
-  private var session: (any PulseLagSession)?
+  private var session: (any PulseAdminSession)?
   private var deadline = ContinuousClock.now
   private var sawPause = false
   private var linked = false
 
   convenience init() {
     self.init(
-      wifi: { PulseLagWatchdog.radioOn }, awdl: { PulseLagWatchdog.interfaceUp },
+      wifi: { PulseWatchdog.radioOn }, awdl: { PulseWatchdog.interfaceUp },
       watch: { try PulseWiFiWatch(changed: $0) },
-      open: { try PulseLagWatchdog(restoreOnly: $0) })
+      open: { try PulseWatchdog(.lowLag, restoreOnly: $0) })
     observer = NSWorkspace.shared.notificationCenter.publisher(
       for: NSWorkspace.willSleepNotification
     )
@@ -37,7 +37,7 @@ final class PulseLowLag: ObservableObject {
   init(
     wifi: @escaping () -> Bool, awdl: @escaping () -> Bool?,
     clock: @escaping () -> ContinuousClock.Instant = { .now },
-    watch: Watch? = nil, open: @escaping (Bool) throws -> any PulseLagSession
+    watch: Watch? = nil, open: @escaping (Bool) throws -> any PulseAdminSession
   ) {
     self.watch = watch
     self.wifi = wifi

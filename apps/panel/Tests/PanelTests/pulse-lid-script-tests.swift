@@ -1,0 +1,136 @@
+import Foundation
+import Testing
+
+@testable import Panel
+
+// Keep shell fixtures off the main actor so gesture delivery can run on schedule.
+@Suite(.serialized)
+struct PulseLidScriptTests {
+  // vx-bot/NOTE: fd 3 records simulated writes even when normal output is redirected.
+  // All fake state stays in this one shell. Its environment has no executable search path.
+  private static let fixture = #"""
+    exec 3>&1
+    disabled=0
+    ticks=0
+    case "$SCENARIO" in occupied|recover) disabled=1 ;; esac
+
+    fixture_alive() {
+      if [ "$1" = 202 ]; then
+        case "$SCENARIO" in
+          cancelled) return 1 ;;
+          lease) if [ "$ticks" -gt 0 ]; then printf 'lease-ended\n' >&3; return 1; fi ;;
+        esac
+      fi
+      return 0
+    }
+
+    fixture_sleep() {
+      ticks=$((ticks + 1))
+      if [ "$ticks" -gt 12 ]; then printf 'overrun\n' >&3; return 1; fi
+      if [ "$SCENARIO" = timer ]; then remaining=1; fi
+      if [ "$SCENARIO" = stalled ]; then SECONDS=901; fi
+      return 0
+    }
+
+    fixture_power() {
+      case "$*" in
+        "-g")
+          printf 'System-wide power settings:\n'
+          case "$SCENARIO" in
+            absent) return 0 ;;
+            malformed) printf ' SleepDisabled 0 extra\n'; return 0 ;;
+            unknown) printf ' SleepDisabled 2\n'; return 0 ;;
+            duplicate) printf ' SleepDisabled 0\n' ;;
+            conflict) printf ' SleepDisabled 1\n' ;;
+            failedRead) printf ' SleepDisabled 0\n'; return 1 ;;
+          esac
+          printf ' SleepDisabled\t\t%s\n' "$disabled" ;;
+        "-g batt")
+          case "$SCENARIO" in
+            battery) printf "Now drawing from 'Battery Power'\n"; return 0 ;;
+            failedAC) printf "Now drawing from 'AC Power'\n"; return 1 ;;
+            unplug|retry|noEffect)
+              if [ "$disabled" = 1 ]; then
+                printf 'unplugged\n' >&3
+                printf "Now drawing from 'Battery Power'\n"
+                return 0
+              fi ;;
+          esac
+          printf "Now drawing from 'AC Power'\n -InternalBattery-0 31%%; charging\n" ;;
+        "-a disablesleep 1")
+          printf 'enable\n' >&3
+          disabled=1
+          if [ "$SCENARIO" = partial ]; then return 1; fi ;;
+        "-a disablesleep 0")
+          printf 'reset\n' >&3
+          case "$SCENARIO" in
+            retry) return 1 ;;
+            noEffect) return 0 ;;
+          esac
+          disabled=0 ;;
+        *) printf 'unexpected\n' >&3; return 1 ;;
+      esac
+    }
+    """#
+
+  private func run(_ scenario: String, restoreOnly: Bool = false) throws -> [String] {
+    let original = PulseLidCommand.script(parent: 101, lease: 202, restoreOnly: restoreOnly)
+    let mock =
+      original
+      .replacingOccurrences(of: "/usr/bin/pmset", with: "fixture_power")
+      .replacingOccurrences(of: "/bin/sleep", with: "fixture_sleep")
+      .replacingOccurrences(of: "kill -0", with: "fixture_alive")
+    let reviewed =
+      mock
+      .replacingOccurrences(of: "/usr/bin/awk", with: "")
+      .replacingOccurrences(of: "/dev/null", with: "")
+      .replacingOccurrences(of: "/^[01]$/", with: "")
+    try #require(!reviewed.contains("/"))
+    try #require(!reviewed.contains("pmset") && !reviewed.contains("kill"))
+    try #require(!reviewed.contains("PATH=") && !reviewed.contains("system("))
+    let process = Process()
+    process.executableURL = URL(filePath: "/bin/sh")
+    process.environment = ["SCENARIO": scenario, "PATH": "/dev/null", "LC_ALL": "C"]
+    process.arguments = ["-c", Self.fixture + "\n" + mock]
+    process.standardInput = FileHandle.nullDevice
+    let output = Pipe()
+    process.standardOutput = output
+    try process.run()
+    let data = try output.fileHandleForReading.readToEnd() ?? Data()
+    process.waitUntilExit()
+    try #require(process.terminationStatus == 0)
+    return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+  }
+
+  @Test(arguments: [
+    "occupied", "absent", "malformed", "unknown", "duplicate", "conflict",
+    "failedRead", "battery", "failedAC", "cancelled",
+  ])
+  func declinesWithoutChangingTheSetting(_ scenario: String) throws {
+    #expect(try run(scenario) == ["declined"])
+  }
+
+  @Test func restoresOnUnplugAndLeaseLoss() throws {
+    #expect(try run("unplug") == ["enable", "unplugged", "reset", "restored"])
+    #expect(try run("lease") == ["enable", "lease-ended", "reset", "restored"])
+  }
+
+  @Test func expiresAndCleansUpEvenOnAPartiallyFailedEnable() throws {
+    let script = PulseLidCommand.script(parent: 101, lease: 202, restoreOnly: false)
+    #expect(script.contains("remaining=900"))
+    #expect(try run("timer") == ["enable", "reset", "restored"])
+    #expect(try run("stalled") == ["enable", "reset", "restored"])
+    #expect(try run("partial") == ["enable", "reset", "restored"])
+  }
+
+  @Test(arguments: ["retry", "noEffect"])
+  func verifiesEveryRestoreAndBoundsRetries(_ scenario: String) throws {
+    #expect(try run(scenario) == ["enable", "unplugged", "reset", "reset", "reset", "retry"])
+  }
+
+  @Test func explicitRecoveryIsIdempotentAndNeverEnablesTheOverride() throws {
+    #expect(try run("recover", restoreOnly: true) == ["reset", "restored"])
+    #expect(try run("clear", restoreOnly: true) == ["restored"])
+    #expect(try run("unknown", restoreOnly: true) == ["retry"])
+  }
+}

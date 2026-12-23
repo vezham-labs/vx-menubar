@@ -177,6 +177,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    model.lidOverride.shutdown()
     model.lag.shutdown()
     model.alerts.shutdown()
     model.cleaner.stop(.quit, restore: false)

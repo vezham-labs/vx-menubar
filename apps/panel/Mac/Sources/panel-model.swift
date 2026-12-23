@@ -31,6 +31,7 @@ final class PanelModel: ObservableObject {
   let cleaner = PulseScreen()
   let alerts = PulseAlerts()
   let lag = PulseLowLag()
+  let lidOverride = PulseLidOverride()
   var togglePulse: () -> Void = {}
   var openPulseDashboard: () -> Void = {}
   var closeMenu: () -> Void = {}

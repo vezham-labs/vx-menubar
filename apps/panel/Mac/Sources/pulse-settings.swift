@@ -136,6 +136,9 @@ struct PulseSettings: View {
           ).supporting()
         }
       }
+      Section("Without an external display") {
+        PulseLidControl(session: model.lidOverride)
+      }
       Section("Clean Screen") {
         Picker("Duration", selection: $model.pulseOptions.cleaning) {
           ForEach(CleaningDuration.allCases, id: \.self) { Text($0.title).tag($0) }

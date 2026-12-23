@@ -4,8 +4,8 @@ import Testing
 @testable import Panel
 
 @MainActor @Suite struct PulseLowLagTests {
-  private final class FakeSession: PulseLagSession {
-    var result: PulseLagResult?
+  private final class FakeSession: PulseAdminSession {
+    var result: PulseAdminResult?
     var released = false
     func release() { released = true }
   }
@@ -145,7 +145,7 @@ import Testing
   }
 
   @Test func privilegedCommandsAreBoundedAndSetRestorationBeforePause() throws {
-    let script = PulseLagWatchdog.command(parent: 101, lease: 202, restoreOnly: false)
+    let script = PulseWatchdog.command(parent: 101, lease: 202, restoreOnly: false)
     #expect(script.contains("kill -0 101 && kill -0 202"))
     #expect(script.contains("remaining=900"))
     let trap = try #require(script.range(of: "trap restore EXIT"))
@@ -153,7 +153,7 @@ import Testing
     let leaseCheck = try #require(script.range(of: "alive || exit 0", options: .backwards))
     #expect(leaseCheck.upperBound < trap.lowerBound)
     #expect(trap.upperBound < pause.lowerBound)
-    let retry = PulseLagWatchdog.command(parent: 101, lease: 202, restoreOnly: true)
+    let retry = PulseWatchdog.command(parent: 101, lease: 202, restoreOnly: true)
     #expect(!retry.contains("awdl0 down"))
     #expect(retry.contains("/sbin/ifconfig awdl0 up"))
   }
