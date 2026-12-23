@@ -85,6 +85,59 @@ struct PulseProcessSystemTests {
     }
   }
 
+  @Test func onlyTheCurrentUsersSystemLoginCanBridgeAProtectedSession() throws {
+    func session(
+      _ realUID: uid_t = 501, owner: uid_t = 501, parent: Int32 = 99,
+      parentStart: UInt64 = 100, path: String? = "/usr/bin/login"
+    ) -> Sample.Identity? {
+      let login = Sample.Metadata(
+        pid: 100, parent: parent, name: "login", uid: 0, realUID: realUID,
+        savedUID: 0, started: 200)
+      let host = Sample.Metadata(
+        pid: 99, parent: 1, name: "Terminal", uid: owner, realUID: owner,
+        savedUID: owner, started: parentStart)
+      return Sample.Identity.session(login, parent: host, path: path, user: 501)
+    }
+    let login = try #require(session())
+    #expect(login.sessionParent == 99)
+    #expect(login.parentStarted == 100)
+    #expect(session(502) == nil)
+    #expect(session(owner: 502) == nil)
+    #expect(session(parent: 75) == nil)
+    #expect(session(parentStart: 201) == nil)
+    #expect(session(path: "/tmp/login") == nil)
+    #expect(session(path: nil) == nil)
+  }
+
+  @Test func onlyValidatedSessionsExtendTheFirst32MemoryRows() throws {
+    let first = (200..<232).map { "\($0) 88 48M" }
+    let rest = ["440 88 24M", "441 0 14M", "442 0 2600K", "443 502 100K", "444 0 31K"]
+    let report = (["PID UID MEM"] + first + rest).joined(separator: "\n")
+    let session = Sample.Identity(
+      uid: 0, name: "login", started: 40, sessionParent: 20, parentStarted: 30)
+    func identify(_ pid: Int32) -> Sample.Identity? {
+      if pid == 441 { return .init(uid: 0, name: "launchd", started: 2) }
+      if pid == 442 { return session }
+      if pid == 444 { return .init(uid: 0, name: "login", started: 40) }
+      return task
+    }
+    let sample = try #require(Sample.decode(Data(report.utf8), started: .now, identify: identify))
+    let rows = sample.rows(excluding: [:], identify: identify)
+    #expect(rows.count == 33)
+    #expect(sample.sessionParents(for: rows) == [442: 20])
+    #expect(sample.sessionParents(for: rows.filter { $0.id != 442 }).isEmpty)
+    var recycled = session
+    recycled.parentStarted = 32
+    let stale = sample.rows(excluding: [:]) { $0 == 442 ? recycled : identify($0) }
+    #expect(sample.sessionParents(for: stale).isEmpty)
+    var moved = session
+    moved.sessionParent = 35
+    let changed = sample.rows(excluding: [:]) { $0 == 442 ? moved : identify($0) }
+    #expect(sample.sessionParents(for: changed).isEmpty)
+    let exited = sample.rows(excluding: [:]) { $0 == 442 ? nil : identify($0) }
+    #expect(sample.sessionParents(for: exited).isEmpty)
+  }
+
   @Test func reportsDoNotOverlapAndRetryOnlyAfterTheDeadline() {
     var cache = PulseSystemReport<Int>.Cache(interval: .seconds(60))
     let now = ContinuousClock.now

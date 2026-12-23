@@ -27,6 +27,22 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   var isExecutableGroup: Bool { !members.isEmpty && category != .app }
   var individualRows: [PulseProcess] { members.isEmpty ? [self] : members }
 
+  struct MemberTotal {
+    let name: String
+    let count: Int
+    let bytes: UInt64
+  }
+
+  var memberBreakdown: [MemberTotal] {
+    let tasks = Dictionary(grouping: members, by: \.name)
+    var totals = [MemberTotal]()
+    for (name, rows) in tasks {
+      let bytes = rows.reduce(UInt64(0)) { $0 + $1.bytes }
+      totals.append(MemberTotal(name: name, count: rows.count, bytes: bytes))
+    }
+    return totals.sorted { $0.bytes == $1.bytes ? $0.name < $1.name : $0.bytes > $1.bytes }
+  }
+
   static func topDrain(in rows: [Self]) -> Self? {
     rows.filter { ($0.power ?? 0) > 0 }.max { a, b in
       a.power == b.power ? a.id > b.id : (a.power ?? 0) < (b.power ?? 0)
@@ -52,9 +68,12 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   }
 
   var explanation: String {
+    if isSystemSnapshot {
+      return "Read-only system process. Memory refreshes once a minute."
+    }
     if isExecutableGroup {
       return
-        "These processes run the same executable under the same user. Choose a PID to inspect one."
+        "This total includes related processes. Choose a PID to inspect one."
     }
     if category != .app {
       switch name {
@@ -176,6 +195,7 @@ struct PulseProcesses: Sendable {
     var energy: UInt64 = 0
     var ownerID: uid_t?
     var executable: String?
+    var startedMicros: UInt64?
     var systemOwned: Bool { ownerID.map { $0 != getuid() || $0 == 0 } ?? false }
   }
 
@@ -196,24 +216,42 @@ struct PulseProcesses: Sendable {
       if app.activationPolicy == .regular { appPaths[pid] = app.bundleURL?.path }
     }
     let current = Self.readProcesses()
-    let sampled = sample(
+    let system = PulseProcessSystem.report.current()
+    let protectedRows = system?.liveRows(excluding: current) ?? []
+    return sample(
       current, apps: apps, now: mach_absolute_time(), bundles: bundles,
-      accessories: accessories, appPaths: appPaths)
-    guard let system = PulseProcessSystem.report.current() else { return sampled }
-    return sampled + system.liveRows(excluding: current)
+      accessories: accessories, appPaths: appPaths, protectedRows: protectedRows,
+      sessionParents: system?.sessionParents(for: protectedRows) ?? [:])
   }
 
   mutating func sample(
     _ current: [Int32: Reading], apps: [Int32: String], now: UInt64,
     bundles: [Int32: String] = [:], accessories: Set<Int32> = [],
-    appPaths: [Int32: String] = [:]
+    appPaths: [Int32: String] = [:], protectedRows: [PulseProcess] = [],
+    sessionParents: [Int32: Int32] = [:]
   ) -> [PulseProcess] {
     defer {
       previous = current
       lastTime = now
     }
+    // vx-bot/NOTE: Kernel snapshots use wall time. Keep Mach start times
+    // for PID identity and CPU deltas on all directly sampled tasks.
+    var sessions: [Int32: PulseProcessGroups.Session] = [:]
+    var snapshots: [Int32: PulseProcess] = [:]
+    for row in protectedRows
+    where row.id > 1 && row.isSystemSnapshot && row.category == .system
+      && row.start > 0 && current[row.id] == nil && snapshots[row.id] == nil
+    {
+      snapshots[row.id] = row
+      guard row.name == "login", let parentID = sessionParents[row.id],
+        let parent = current[parentID], parent.ownerID == getuid(),
+        let started = parent.startedMicros, started > 0, started <= row.start
+      else { continue }
+      sessions[row.id] = .init(parent: parentID, started: row.start)
+    }
     let groups = PulseProcessGroups(
-      readings: current, apps: apps, bundles: bundles, accessories: accessories, appPaths: appPaths)
+      readings: current, apps: apps, bundles: bundles, accessories: accessories, appPaths: appPaths,
+      sessions: sessions)
     var rows = [Int32: [PulseProcess]]()
     var measuredEnergy = 0.0
     for (pid, process) in current {
@@ -240,6 +278,9 @@ struct PulseProcesses: Sendable {
         bundleID: bundles[pid])
       rows[groups.owner(of: pid), default: []].append(row)
     }
+    for row in snapshots.values {
+      rows[groups.owner(of: row.id), default: []].append(row)
+    }
     return rows.compactMap { owner, entries in
       var members = entries
       for index in members.indices {
@@ -252,7 +293,8 @@ struct PulseProcesses: Sendable {
       let cpu = members.compactMap(\.cpu)
       let power = members.compactMap(\.power)
       return PulseProcess(
-        id: root.id, name: root.name, bytes: members.reduce(0) { $0 + $1.bytes },
+        id: root.id, name: groups.titles[owner] ?? root.name,
+        bytes: members.reduce(0) { $0 + $1.bytes },
         cpu: cpu.isEmpty ? nil : cpu.reduce(0, +),
         power: power.isEmpty ? nil : power.reduce(0, +),
         start: root.start, category: root.category, bundleID: root.bundleID, members: members)
@@ -299,7 +341,8 @@ struct PulseProcesses: Sendable {
         parent: Int32(clamping: info.pbi_ppid), name: fallback, start: usage.ri_proc_start_abstime,
         bytes: usage.ri_phys_footprint, user: usage.ri_user_time, system: usage.ri_system_time,
         energy: usage.ri_energy_nj, ownerID: info.pbi_uid,
-        executable: PulseProcessControl.path(pid))
+        executable: PulseProcessControl.path(pid),
+        startedMicros: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
     }
     return readings
   }

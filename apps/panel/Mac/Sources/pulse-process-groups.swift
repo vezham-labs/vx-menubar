@@ -6,11 +6,17 @@ struct PulseProcessGroups {
     let path: String
   }
 
+  struct Session {
+    let parent: Int32
+    let started: UInt64
+  }
+
   private var owners: [Int32: Int32] = [:]
+  private(set) var titles: [Int32: String] = [:]
 
   init(
     readings: [Int32: PulseProcesses.Reading], apps: [Int32: String], bundles: [Int32: String],
-    accessories: Set<Int32>, appPaths: [Int32: String]
+    accessories: Set<Int32>, appPaths: [Int32: String], sessions: [Int32: Session] = [:]
   ) {
     // vx-bot/NOTE: launchd may start a helper independently of its parent.
     // Only associate an exact package path with one running owner of the same user.
@@ -18,6 +24,32 @@ struct PulseProcessGroups {
     for (pid, path) in appPaths where path.hasSuffix(".app") && apps[pid] != nil {
       guard let uid = readings[pid]?.ownerID else { continue }
       packages[Executable(uid: uid, path: path), default: []].append(pid)
+    }
+
+    // vx-bot/NOTE: A headless app can launch from another app without
+    // registering with Workspace. Keep each exact install path separate.
+    var services: [Executable: [Int32]] = [:]
+    for (pid, record) in readings where apps[pid] == nil {
+      guard let uid = record.ownerID, uid == getuid(), let path = record.executable,
+        path.hasPrefix("/"), let boundary = path.range(of: ".app/Contents/"),
+        path[boundary.upperBound...].hasPrefix("MacOS/")
+      else { continue }
+      let binary = path[boundary.upperBound...].dropFirst("MacOS/".count)
+      let stem = path[..<boundary.lowerBound]
+      guard !binary.isEmpty, !binary.contains("/"), let title = stem.split(separator: "/").last,
+        packages[Executable(uid: uid, path: String(stem) + ".app")] == nil
+      else { continue }
+      services[Executable(uid: uid, path: path), default: []].append(pid)
+      titles[pid] = String(title)
+    }
+
+    func oldest(_ ids: [Int32]) -> Int32? {
+      ids.min { (readings[$0]?.start ?? 0, $0) < (readings[$1]?.start ?? 0, $1) }
+    }
+    var serviceOwners: [Int32: Int32] = [:]
+    for ids in services.values {
+      guard let owner = oldest(ids) else { continue }
+      for id in ids { serviceOwners[id] = owner }
     }
 
     // vx-bot/NOTE: WebKit services can be children of launchd. For these
@@ -70,14 +102,21 @@ struct PulseProcessGroups {
         {
           return matches.first
         }
-        guard child.parent > 1, let parent = readings[child.parent],
+        if root == nil, let service = serviceOwners[ancestor] { return service }
+        var parentID = child.parent
+        if let session = sessions[parentID] {
+          guard let started = child.startedMicros, session.started <= started else { break }
+          parentID = session.parent
+        }
+        guard parentID > 1, let parent = readings[parentID],
           parent.ownerID == child.ownerID, parent.start <= child.start
         else { break }
-        ancestor = child.parent
+        ancestor = parentID
       }
       return root
     }
 
+    for (pid, session) in sessions { owners[pid] = appOwner(session.parent) }
     var tools = [Executable: [Int32]]()
     for (pid, reading) in readings {
       if let app = appOwner(pid) {
@@ -88,10 +127,7 @@ struct PulseProcessGroups {
     }
     for pids in tools.values where pids.count > 1 {
       // vx-bot/NOTE: Keep a stable representative for pinning and row selection.
-      guard
-        let first = pids.min(by: { (readings[$0]?.start ?? 0, $0) < (readings[$1]?.start ?? 0, $1) }
-        )
-      else { continue }
+      guard let first = oldest(pids) else { continue }
       for pid in pids { owners[pid] = first }
     }
   }

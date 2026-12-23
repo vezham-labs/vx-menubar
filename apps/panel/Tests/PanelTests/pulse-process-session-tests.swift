@@ -1,0 +1,101 @@
+import Darwin
+import Testing
+
+@testable import Panel
+
+struct PulseProcessSessionTests {
+  private typealias Reading = PulseProcesses.Reading
+  private let current = "/tmp/Current/Session Server.app/Contents/MacOS/worker"
+  private let versioned = "/tmp/2429/Session Server.app/Contents/MacOS/worker"
+  private let mib: UInt64 = 1_048_576
+
+  private func task(
+    _ name: String, executable: String, parent: Int32, started: UInt64,
+    megabytes: UInt64, user: uid_t = getuid()
+  ) -> Reading {
+    Reading(
+      parent: parent, name: name, start: started, bytes: megabytes * mib,
+      user: 0, system: 0, ownerID: user, executable: executable, startedMicros: started)
+  }
+
+  private func login(_ pid: Int32, started: UInt64 = 200, name: String = "login") -> PulseProcess {
+    PulseProcess(
+      id: pid, name: name, bytes: 5 * mib / 2, cpu: 0, start: started,
+      category: .system, isSystemSnapshot: true)
+  }
+
+  @Test func sessionServersKeepTheirOwnDescendantsAndCountEachPIDOnce() throws {
+    var sampler = PulseProcesses()
+    let desktop = "/Applications/Desktop.app"
+    var readings: [Int32: Reading] = [
+      10: task(
+        "Desktop", executable: desktop + "/Contents/MacOS/Desktop", parent: 1, started: 40,
+        megabytes: 108),
+      20: task("worker", executable: current, parent: 1, started: 100, megabytes: 51),
+      30: task("worker", executable: versioned, parent: 10, started: 105, megabytes: 19),
+      31: task("worker", executable: versioned, parent: 10, started: 106, megabytes: 22),
+      32: task("ssh", executable: "/usr/bin/ssh", parent: 30, started: 107, megabytes: 3),
+      33: task("bash", executable: "/bin/bash", parent: 31, started: 108, megabytes: 1),
+    ]
+    var sessions = [PulseProcess]()
+    var parents = [Int32: Int32]()
+    for index in 0..<74 {
+      let pid = Int32(1_000 + index)
+      sessions.append(login(pid))
+      parents[pid] = 20
+      readings[pid + 100] = task(
+        "bash", executable: "/bin/bash", parent: pid, started: 300, megabytes: 4)
+    }
+    let rows = sampler.sample(
+      readings, apps: [10: "Desktop"], now: 500, appPaths: [10: desktop],
+      protectedRows: sessions, sessionParents: parents)
+    let ordered = PulseProcessOrder().rows(rows)
+    #expect(ordered.map(\.id) == [20, 10, 30])
+    #expect(ordered.map(\.name) == ["Session Server", "Desktop", "Session Server"])
+    #expect(ordered.map(\.bytes) == [532 * mib, 108 * mib, 45 * mib])
+    let primary = try #require(rows.first { $0.id == 20 })
+    let secondary = try #require(rows.first { $0.id == 30 })
+    #expect(primary.individualRows.count == 149)
+    #expect(primary.memberBreakdown.map(\.name) == ["bash", "login", "worker"])
+    #expect(primary.memberBreakdown.map(\.count) == [74, 74, 1])
+    #expect(primary.memberBreakdown.reduce(UInt64(0)) { $0 + $1.bytes } == primary.bytes)
+    #expect(primary.power == nil)
+    #expect(secondary.individualRows.map(\.id).sorted() == [30, 31, 32, 33])
+    let protected = primary.individualRows.filter(\.isSystemSnapshot)
+    #expect(protected.count == 74)
+    #expect(
+      protected.allSatisfy { $0.category == .system && PulseProcessControl.inspect($0) == nil })
+    let expected = Array(readings.keys) + sessions.map(\.id)
+    #expect(rows.flatMap(\.individualRows).map(\.id).sorted() == expected.sorted())
+  }
+
+  @Test func staleOrMismatchedLoginMappingsCannotAdoptAShell() {
+    let foreign: uid_t = getuid() == 501 ? 502 : 501
+    func joined(
+      _ intermediate: PulseProcess, parent: Int32 = 20, owner: uid_t = getuid(),
+      shellOwner: uid_t = getuid()
+    ) -> Bool {
+      var sampler = PulseProcesses()
+      let rows = sampler.sample(
+        [
+          20: task(
+            "worker", executable: current, parent: 1, started: 100, megabytes: 51, user: owner),
+          40: task(
+            "bash", executable: "/bin/bash", parent: 30, started: 300, megabytes: 4,
+            user: shellOwner),
+        ], apps: [:], now: 500, protectedRows: [intermediate], sessionParents: [30: parent])
+      return rows.contains { $0.id == 20 && $0.individualRows.contains { $0.id == 40 } }
+    }
+    #expect(joined(login(30)))
+    #expect(!joined(login(30, started: 99)))
+    #expect(!joined(login(30, started: 301)))
+    #expect(!joined(login(31)))
+    #expect(!joined(login(30), parent: 999))
+    #expect(!joined(login(30, name: "other")))
+    #expect(!joined(login(30), owner: foreign))
+    #expect(!joined(login(30), shellOwner: foreign))
+    var unverified = login(30)
+    unverified.isSystemSnapshot = false
+    #expect(!joined(unverified))
+  }
+}

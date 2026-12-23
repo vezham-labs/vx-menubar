@@ -9,6 +9,45 @@ struct PulseProcessSystem: Sendable {
     let uid: uid_t
     let name: String
     let started: UInt64
+    var sessionParent: Int32?
+    var parentStarted: UInt64?
+
+    static func read(_ pid: Int32) -> Self? {
+      guard let process = Metadata.read(pid), process.uid < 500, process.savedUID == 0 else {
+        return nil
+      }
+      if process.realUID == 0 {
+        return Self(uid: process.uid, name: process.name, started: process.started)
+      }
+      guard process.uid == 0, process.realUID == getuid(), process.name == "login",
+        let parent = Metadata.read(process.parent)
+      else { return nil }
+      return session(process, parent: parent, path: PulseProcessControl.path(pid), user: getuid())
+    }
+
+    // vx-bot/NOTE: login runs as root between a terminal and its shell.
+    // Require the system binary and same-user owner, never just the process name.
+    static func session(_ child: Metadata, parent: Metadata, path: String?, user: uid_t) -> Self? {
+      guard user != 0, child.pid > 1, child.parent > 1, child.pid != child.parent,
+        child.uid == 0, child.savedUID == 0, child.realUID == user,
+        child.name == "login", path == "/usr/bin/login",
+        parent.pid == child.parent, parent.uid == user, parent.realUID == user,
+        parent.savedUID == user, parent.started > 0, parent.started <= child.started
+      else { return nil }
+      return Self(
+        uid: child.uid, name: child.name, started: child.started,
+        sessionParent: parent.pid, parentStarted: parent.started)
+    }
+  }
+
+  struct Metadata {
+    let pid: Int32
+    let parent: Int32
+    let name: String
+    let uid: uid_t
+    let realUID: uid_t
+    let savedUID: uid_t
+    let started: UInt64
 
     static func read(_ pid: Int32) -> Self? {
       var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
@@ -16,8 +55,7 @@ struct PulseProcessSystem: Sendable {
       var size = MemoryLayout<kinfo_proc>.stride
       guard pid > 1, sysctl(&mib, 4, &info, &size, nil, 0) == 0,
         size == MemoryLayout<kinfo_proc>.stride, info.kp_proc.p_pid == pid,
-        info.kp_proc.p_stat != SZOMB, info.kp_proc.p_stat != 0,
-        info.kp_eproc.e_pcred.p_ruid == 0, info.kp_eproc.e_pcred.p_svuid == 0
+        info.kp_proc.p_stat != SZOMB, info.kp_proc.p_stat != 0
       else { return nil }
       let time = info.kp_proc.p_un.__p_starttime
       guard time.tv_sec > 0, (0..<1_000_000).contains(time.tv_usec) else { return nil }
@@ -26,7 +64,9 @@ struct PulseProcessSystem: Sendable {
       }
       guard !name.isEmpty else { return nil }
       return Self(
-        uid: info.kp_eproc.e_ucred.cr_uid, name: name,
+        pid: pid, parent: info.kp_eproc.e_ppid, name: name,
+        uid: info.kp_eproc.e_ucred.cr_uid, realUID: info.kp_eproc.e_pcred.p_ruid,
+        savedUID: info.kp_eproc.e_pcred.p_svuid,
         started: UInt64(time.tv_sec) * 1_000_000 + UInt64(time.tv_usec))
     }
   }
@@ -93,14 +133,15 @@ struct PulseProcessSystem: Sendable {
     var entries: [Entry] = []
     var seen: Set<Int32> = []
     let before = started.timeIntervalSince1970 * 1_000_000
-    for line in lines[(header + 1)...].prefix(32) {
+    for (rank, line) in lines[(header + 1)...].enumerated() {
       let columns = line.split(whereSeparator: \.isWhitespace)
       // vx-bot/NOTE: Only accept system-owned tasks that predate the report.
       // Process names come from the kernel after verifying ownership.
       guard columns.count == 3, let pid = Int32(columns[0]), pid > 1,
-        let uid = uid_t(columns[1]), uid < 500,
+        let uid = uid_t(columns[1]), uid < 500, rank < 32 || uid == 0,
         let bytes = footprint(columns[2]), bytes > 0,
         let identity = identify(pid), identity.uid == uid,
+        rank < 32 || (identity.sessionParent != nil && identity.name == "login"),
         identity.started > 0, Double(identity.started) < before,
         seen.insert(pid).inserted
       else { continue }
@@ -123,6 +164,21 @@ struct PulseProcessSystem: Sendable {
     default: return nil
     }
     return UInt64(value * multiplier)
+  }
+
+  func sessionParents(for liveRows: [PulseProcess]) -> [Int32: Int32] {
+    let live = Set(
+      liveRows.lazy.filter {
+        $0.isSystemSnapshot && $0.category == .system && $0.name == "login"
+      }.map(\.identity))
+    var result: [Int32: Int32] = [:]
+    for entry in entries {
+      guard let parent = entry.identity.sessionParent, entry.identity.uid == 0,
+        live.contains(.init(pid: entry.pid, start: entry.identity.started))
+      else { continue }
+      result[entry.pid] = parent
+    }
+    return result
   }
 
   func liveRows(excluding current: [Int32: PulseProcesses.Reading]) -> [PulseProcess] {

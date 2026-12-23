@@ -283,13 +283,17 @@ struct PulseProcessList: View {
         ProcessIcon(process: process, pinned: order.pins.contains(process.identity))
         Text(process.name).fontWeight(.semibold).lineLimit(2)
         Spacer(minLength: 0)
-        pinButton(process).labelStyle(.iconOnly)
-        Menu {
-          actions(process)
-        } label: {
-          Image(systemName: "ellipsis.circle")
+        if process.isSystemSnapshot {
+          Image(systemName: "lock").accessibilityLabel("Read only")
+        } else {
+          pinButton(process).labelStyle(.iconOnly)
+          Menu {
+            actions(process)
+          } label: {
+            Image(systemName: "ellipsis.circle")
+          }
+          .menuIndicator(.hidden).fixedSize().accessibilityLabel("Process actions")
         }
-        .menuIndicator(.hidden).fixedSize().accessibilityLabel("Process actions")
       }.buttonStyle(.plain)
       if !group.members.isEmpty {
         Picker("Inspect", selection: $selectedMember) {
@@ -306,9 +310,22 @@ struct PulseProcessList: View {
         Spacer()
         Text("Power \(power(process))").help(Self.powerHelp)
       }.fontWeight(.medium)
+      if process.members.contains(where: \.isSystemSnapshot) {
+        let breakdown = process.memberBreakdown
+        ForEach(breakdown.prefix(4), id: \.name) { part in
+          HStack {
+            Text("\(part.count) × \(part.name)").lineLimit(1)
+            Spacer()
+            Text(PulseFormat.memory(part.bytes))
+          }.foregroundStyle(.secondary)
+        }
+        if breakdown.count > 4 {
+          Text("Plus \(breakdown.count - 4) more process types").foregroundStyle(.secondary)
+        }
+      }
       Text(process.explanation).foregroundStyle(.secondary)
       if let advice = process.recommendation { Text(advice).fontWeight(.medium) }
-      if !process.isExecutableGroup {
+      if !process.isExecutableGroup && !process.isSystemSnapshot {
         Divider()
         PulseProcessInspector(process: process).id(process.identity)
         if PulseProcessControl.inspect(process) == nil {

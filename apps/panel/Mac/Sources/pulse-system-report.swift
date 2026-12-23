@@ -79,7 +79,11 @@ final class PulseSystemReport<Value: Sendable>: Sendable {
       process.arguments = ["SPPowerDataType", "-json", "-timeout", "3"]
     case .topSystem:
       process.executableURL = URL(filePath: "/usr/bin/top")
-      process.arguments = ["-F", "-R", "-l", "1", "-n", "32", "-o", "mem", "-stats", "pid,uid,mem"]
+      // vx-bot/NOTE: The same report covers small protected login processes.
+      // Ordinary system rows are still limited to the first 32 by the decoder.
+      process.arguments = [
+        "-F", "-R", "-l", "1", "-n", "4096", "-o", "mem", "-stats", "pid,uid,mem",
+      ]
       process.environment = ["LC_ALL": "C"]
       process.qualityOfService = .background
     case .systemCPU(let entries):
