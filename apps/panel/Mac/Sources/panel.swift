@@ -23,6 +23,9 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   private var preferencesWindow: NSWindow?
   private var item: NSStatusItem?
   private var networkSpeed: NetworkSpeedDisplay?
+  private let pulseSymbol = PulseSymbol()
+  private var motionSettings: AnyCancellable?
+  private var lastCPU: Double?
   private var state: AnyCancellable?
   private var liveLink: AnyCancellable?
   private var visibility: AnyCancellable?
@@ -48,6 +51,18 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     self.item = item
     guard let button = item.button else { return }
     networkSpeed = NetworkSpeedDisplay(button: button)
+    networkSpeed?.onCPU = { [weak self] load in
+      guard let self else { return }
+      lastCPU = load
+      if let owner = self.item?.button, pulseSymbol.superview != nil {
+        pulseSymbol.show(on: owner, load: load)
+      }
+    }
+    motionSettings = NSWorkspace.shared.notificationCenter.publisher(
+      for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
+    )
+    .receive(on: RunLoop.main)
+    .sink { [weak self] _ in self?.updateVisibility() }
     button.target = self
     button.action = #selector(togglePanel)
     button.sendAction(on: [.leftMouseDown, .rightMouseDown])
@@ -84,7 +99,16 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     let options = model.pulseOptions
     let cup = model.pulse.tools.enabled && options.showCup
     let attention = !model.link.attention.isEmpty
-    if !attention {
+    let icon = options.showIcon || (options.metrics.isEmpty && !model.showNetworkSpeed)
+    let animate =
+      visible && options.animateIcon && icon && !attention && !cup
+      && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    if animate, let button = item.button {
+      pulseSymbol.show(on: button, load: lastCPU)
+    } else {
+      pulseSymbol.hide()
+    }
+    if !attention && !animate {
       let name =
         cup
         ? "cup.and.saucer.fill"
@@ -96,7 +120,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     }
     networkSpeed?.setEnabled(
       visible && model.showNetworkSpeed,
-      metric: visible ? options.metric : .none, icon: options.showIcon || attention || cup)
+      metrics: visible ? options.metrics : [], icon: icon || attention || cup, animateIcon: animate)
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool

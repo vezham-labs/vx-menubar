@@ -83,7 +83,7 @@ final class PulseScreen: ObservableObject {
     countdown = nil
     media.remove()
     mediaBlocked = false
-    subscriptions.forEach { NotificationCenter.default.removeObserver($0) }
+    for subscription in subscriptions { NotificationCenter.default.removeObserver(subscription) }
     subscriptions = []
     for window in windows {
       window.contentView = nil

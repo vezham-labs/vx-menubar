@@ -84,7 +84,7 @@ actor PulseAlertReader {
 
   // vx-bot/NOTE: Only read metadata already published by connected HID services.
   // Do not initiate a Bluetooth scan or open a device.
-  private static func batteryLevels() -> [String: Int]? {
+  static func batteryLevels() -> [String: Int]? {
     var levels: [String: Int] = [:]
     for service in [kIOHIDDeviceKey, "IOHIDEventService"] {
       var iterator: io_iterator_t = 0

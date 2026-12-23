@@ -202,7 +202,7 @@ actor PulseSampler {
     return SCNetworkInterfaceGetLocalizedDisplayName(interface) as String? ?? device
   }
 
-  private static func gpuUsage() -> Double? {
+  static func gpuUsage() -> Double? {
     let service = IOServiceGetMatchingService(
       kIOMainPortDefault, IOServiceMatching("IOAccelerator"))
     guard service != IO_OBJECT_NULL else { return nil }
