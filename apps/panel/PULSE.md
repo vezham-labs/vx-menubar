@@ -36,13 +36,19 @@ Alerts remain opt-in for camera, microphone, Bluetooth accessories and disk spac
 - [Apple’s closed-display mode](https://support.apple.com/en-ge/guide/macbook-air/apd8cdd74f57/mac) needs external accessories. Desk mode checks power, display and thermal state and releases its assertion if conditions change. Panel leaves system sleep settings alone.
 - Process actions check executable, role, owner, PID and start time again at confirmation. Bulk eject checks mounted drive identity before unmounting and protects disks with excluded volumes. macOS may hide a process that holds a volume open.
 
+## Air comparison
+
+The signed build and Mole Desktop 1.26.0 were captured five seconds apart on the same built-in display. Both menus showed 60 Fair, 95% charge, 65°C, 237 GB used (97%), 7 GB cleaned, 5 apps removed and 24 optimizations. The earlier pair showed 30 in Pulse and 50 in Mole while the desktop snapshot was catching up. Use the timestamp in details when comparing scores. CPU, GPU, memory and network metrics come from independent samples.
+
+A live speed test measured 40.7 Mbps down and 87.7 Mbps up, with 101.7 ms idle and 638.1 ms under load. These are observations for that run. The physical lid was left open.
+
 ## What the readings mean
 
 - CPU and GPU load and transfer rates vary between samples. Workload names are Pulse's own usage bands. A dash represents a missing measurement. Frequencies and GPU watts require a second sample.
 - The primary menu shows three processes on compact displays and five when space permits. It keeps 30 chart samples in memory. The five-minute peak is session-local and resets when the sensor changes. Temperature falls back to another named sensor only when the CPU is unavailable. The M1 Air has no fan.
 - Power share is each process group's fraction of measured energy change during a sample. A missing reading means the system did not expose a usable delta. Wattage is available at the GPU, battery and system levels where reported.
 - The menu bar sampler runs separately for selected metrics. Recording alerts poll every two seconds and can miss very short events. A shared camera may have no identifiable owner. Some accessories do not publish a Bluetooth HID battery percentage.
-- Cleanup totals include completed Panel operations and any starting amount entered by the user. Recent CLI sessions can be partial, ambiguous or missing. Pulse skips unverifiable runs and remembers a bounded set of run identifiers and timestamps to avoid duplicates. It does not store deletion paths. Older unseen operations can be missed.
+- Panel’s local cleanup totals include completed Panel operations and any starting amount entered by the user. Recent CLI sessions can be partial, ambiguous or missing. Pulse skips unverifiable runs and remembers a bounded set of run identifiers and timestamps to avoid duplicates. It does not store deletion paths. Older unseen operations can be missed.
 
 ## Operating boundaries
 
