@@ -40,13 +40,13 @@ struct PulseNativeSamplerTests {
     }
     #expect(advance(20).usage == nil)
     for _ in 1...8 { _ = advance(20) }
-    for expected in [33, 59, 59, 72, 85, 98] {
+    for expected in [20, 59, 59, 72, 85, 98] {
       let cpu = advance(98)
       #expect(cpu.displayedUsage == expected)
       #expect(cpu.perCore == [Double(expected)])
     }
     for _ in 1...2 { _ = advance(98) }
-    for expected in [85, 78, 69, 59, 49, 40, 20, 20] {
+    for expected in [98, 78, 69, 59, 49, 40, 20, 20] {
       let cpu = advance(20)
       #expect(cpu.displayedUsage == expected)
     }
@@ -57,6 +57,35 @@ struct PulseNativeSamplerTests {
       let cpu = advance(20)
       #expect(cpu.displayedUsage == expected)
     }
+  }
+
+  @Test func singleIntervalNoiseDoesNotChangeTheScoreButSustainedActivityDoes() throws {
+    var window = PulseCPUWindow()
+    let start = ContinuousClock.now
+    var tick = 0
+    var busy: UInt64 = 0
+    func advance(_ load: UInt64) -> (usage: Double, perCore: [Double])? {
+      tick += 1
+      busy += load
+      let total = UInt64(tick) * 100
+      return window.append(
+        Counters(
+          time: start + .milliseconds(tick * 300),
+          cores: [.init(busy: busy, idle: total - busy)], drives: [:]))
+    }
+
+    for _ in 1...9 { _ = advance(49) }
+    // One overlapping measurement reaches 50.75%, then drops back to 49%.
+    for load: UInt64 in [56, 42, 49, 49, 49, 55] {
+      let sample = try #require(advance(load))
+      #expect(sample.usage == 49)
+      #expect(sample.perCore == [49])
+      #expect(PulseHealth(.sample(cpu: sample.usage))?.score == 100)
+    }
+    let sustained = try #require(advance(55))
+    #expect(sustained.usage == 50.5)
+    #expect(sustained.perCore == [50.5])
+    #expect(PulseHealth(.sample(cpu: sustained.usage))?.score == 90)
   }
 
   @Test func rollingWindowWeightsRealTicksAndDropsStaleOrResetCores() {

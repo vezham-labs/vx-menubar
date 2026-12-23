@@ -118,8 +118,8 @@ struct PulseNativeCounters: Sendable {
   }
 }
 
-// Keep an extra half-interval on either side of the 1.8 s CPU window.
-// Use the same real tick interval for total activity and every per-core bar.
+// Use one measured interval for total activity and every per-core bar.
+// Keep two dashboard intervals of tick counters while Pulse is open.
 struct PulseCPUWindow {
   static let stride = Duration.milliseconds(300)
   private var samples = [PulseNativeCounters]()
@@ -132,6 +132,8 @@ struct PulseCPUWindow {
     let extendedStart = current.time - Self.stride * 8
     samples.removeAll { $0.time < extendedStart - tolerance }
     defer { samples.append(current) }
+
+    if let filtered = medianLoad(endingAt: current) { return filtered }
 
     let steadyStart = current.time - Self.stride * 6
     let steady = current.cpuUsage(since: samples.first { $0.time >= steadyStart - tolerance })
@@ -151,5 +153,26 @@ struct PulseCPUWindow {
     if swing <= -15 { return extended }
     if swing >= 15 && steady.usage <= 50 { return recent }
     return steady
+  }
+
+  // Compare overlapping 1.2 s measurements across the last two refreshes.
+  // A single noisy interval shouldn't switch the score back and forth.
+  // Keep the adaptive path for steep swings, missed probes and warm-up.
+  private func medianLoad(endingAt current: PulseNativeCounters) -> (
+    usage: Double, perCore: [Double]
+  )? {
+    guard samples.count == 8 else { return nil }
+    let points = samples + [current]
+    let readings = (0...4).compactMap { index -> (usage: Double, perCore: [Double])? in
+      let start = points[index]
+      let end = points[index + 4]
+      let elapsed = end.time - start.time
+      guard abs((elapsed - Self.stride * 4) / Self.stride) <= 0.5 else { return nil }
+      return end.cpuUsage(since: start)
+    }
+    guard readings.count == 5 else { return nil }
+    let loads = readings.map { $0.usage }
+    guard let low = loads.min(), let high = loads.max(), high - low < 35 else { return nil }
+    return readings.suffix(3).sorted { $0.usage < $1.usage }[1]
   }
 }
