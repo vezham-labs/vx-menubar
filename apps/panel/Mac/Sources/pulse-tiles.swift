@@ -6,6 +6,7 @@ struct PulseTiles: View {
   let lag: PulseLowLag
   let linked: Bool
   let networkColors: NetworkColors
+  @State private var showNetwork = false
 
   private var snapshot: PulseSnapshot { frame.snapshot }
 
@@ -23,6 +24,9 @@ struct PulseTiles: View {
         network
         thermal
       }
+      if showNetwork {
+        PulseNetworkDetails(colors: networkColors)
+      }
     }
   }
 
@@ -32,6 +36,8 @@ struct PulseTiles: View {
     let load = PulseFrame.workload(cpu?.usage)
     let caption = [load, cores > 0 ? "\(cores) cores" : nil].compactMap { $0 }.joined(
       separator: " · ")
+    let efficiency = min(cpu?.perCore?.count ?? 0, max(0, cpu?.eCoreCount ?? 0))
+    let help = cpu?.perCoreEstimated == true ? "Estimated per-core usage" : "Per-core usage"
     return PulseTile(
       title: "CPU", icon: "cpu", tint: .mint,
       detail: positiveTemperature(frame.sensors.cpuTemperature ?? snapshot.thermal?.cpuTemp),
@@ -40,11 +46,12 @@ struct PulseTiles: View {
       HStack(alignment: .bottom, spacing: 3) {
         ForEach(Array((cpu?.perCore ?? []).prefix(32).enumerated()), id: \.offset) { i, value in
           RoundedRectangle(cornerRadius: 2)
-            .fill(i < (cpu?.eCoreCount ?? 0) ? Color.cyan : Color.mint)
+            .fill(i < efficiency ? Color.blue : Color.green)
+            .padding(.leading, i == efficiency && efficiency > 0 ? 3 : 0)
             .frame(height: min(18, max(2, value * 0.18)))
         }
       }.frame(maxHeight: .infinity, alignment: .bottom)
-        .help(cpu?.perCoreEstimated == true ? "Estimated per-core usage" : "Per-core usage")
+        .help(efficiency > 0 ? help + "\nBlue · Efficiency cores\nGreen · Performance cores" : help)
     }
   }
 
@@ -70,7 +77,7 @@ struct PulseTiles: View {
       detail: pressure == "warn" ? "High" : pressure.capitalized,
       reading: percent(memory?.usedPercent), caption: caption
     ) {
-      PulseTrend(series: history.memory, color: .yellow)
+      PulseTrend(series: history.memory, color: .yellow, shaded: true)
     }
   }
 
@@ -84,25 +91,35 @@ struct PulseTiles: View {
       title: "Free space", icon: "internaldrive", tint: .blue,
       detail: drive.map { PulseFormat.storage($0.total) } ?? "",
       reading: drive.map { PulseFormat.storage($0.free) } ?? "—",
-      caption: rates.isEmpty ? "Startup disk" : rates + " MB/s"
+      caption: drive?.usageLabel ?? "Startup disk"
     ) {
       if let drive {
         ProgressView(value: Double(min(drive.used, drive.total)), total: Double(drive.total))
           .tint(.blue).accessibilityLabel("Storage used")
       }
     }
+    .help(rates.isEmpty ? "Startup disk" : rates + " MB/s")
   }
 
   private var network: some View {
-    PulseTile(
-      title: "Network", icon: "globe", tint: .cyan, detail: frame.connection ?? "",
-      reading: frame.speed?.downloadText ?? "—",
-      caption: frame.speed.map { "↑ " + $0.uploadText } ?? "Measuring…", captionWidth: 73
-    ) {
-      PulseTrend(
-        series: history.download, color: networkColors.download.color,
-        secondary: history.upload, secondaryColor: networkColors.upload.color)
+    Button {
+      showNetwork.toggle()
+    } label: {
+      PulseTile(
+        title: "Network", icon: "globe", tint: .cyan, detail: frame.connection ?? "",
+        reading: frame.speed?.downloadText ?? "—",
+        caption: frame.speed.map { "↑ " + $0.uploadText } ?? "Measuring…", captionWidth: 73,
+        expanded: showNetwork
+      ) {
+        PulseTrend(
+          series: history.download, color: networkColors.download.color,
+          secondary: history.upload, secondaryColor: networkColors.upload.color)
+      }
+      .contentShape(RoundedRectangle(cornerRadius: 21))
     }
+    .buttonStyle(.plain)
+    .help("Network by App and Speed Test")
+    .accessibilityHint(showNetwork ? "Close network details" : "Show Network by App and Speed Test")
     .overlay(alignment: .bottomTrailing) {
       PulseLowLagButton(lag: lag, linked: linked)
         .padding(.trailing, 10).padding(.bottom, 7)
@@ -144,6 +161,7 @@ private struct PulseTile<Plot: View>: View {
   let reading: String
   let caption: String
   var captionWidth: CGFloat = .infinity
+  var expanded: Bool?
   @ViewBuilder let plot: () -> Plot
 
   var body: some View {
@@ -151,8 +169,16 @@ private struct PulseTile<Plot: View>: View {
       HStack(spacing: 4) {
         Image(systemName: icon).foregroundStyle(tint)
         Text(title).fontWeight(.semibold).layoutPriority(1)
+        if let expanded {
+          Image(systemName: expanded ? "chevron.up" : "chevron.down")
+            .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+        }
         Spacer(minLength: 0)
-        Text(detail).font(.caption)
+        if !detail.isEmpty {
+          Text(detail).font(.system(size: 10.5, weight: .medium))
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
+        }
       }.font(.system(size: 12))
       Text(reading).font(.system(size: 21, weight: .semibold, design: .rounded))
         .monospacedDigit()
@@ -174,6 +200,7 @@ struct PulseTrend: View {
   var secondary = [Double]()
   var secondaryColor: Color = .red
   var autoscale = false
+  var shaded = false
 
   private static let lineWidth: CGFloat = 1.8
 
@@ -214,6 +241,17 @@ struct PulseTrend: View {
             y: 1 + (size.height - 2) * (1 - min(1, value / maximum)))
         }
         let paths = Self.paths(points, over: reference)
+        if shaded, points.count > 1, let first = points.first, let last = points.last {
+          var area = paths.solid
+          area.addLine(to: CGPoint(x: last.x, y: size.height))
+          area.addLine(to: CGPoint(x: first.x, y: size.height))
+          area.closeSubpath()
+          context.fill(
+            area,
+            with: .linearGradient(
+              Gradient(colors: [tint.opacity(0.32), tint.opacity(0.03)]),
+              startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+        }
         context.stroke(
           paths.solid, with: .color(tint),
           style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round, lineJoin: .round))
