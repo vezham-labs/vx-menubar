@@ -42,6 +42,10 @@ Alerts remain opt-in for camera, microphone, Bluetooth accessories and disk spac
 
 Compare the native dashboard with the Status window in Mole on the same Mac. Their update times and scoring rules can differ. Pulse estimates maximum battery capacity from nominal and design charge. On the test M1 Air it reported 70% while macOS reported 69%.
 
+On the M1 Air, 23 of 30 paired, one-second observations matched Mole Desktop exactly. The mean absolute gap was 1.83 points and the largest gap was 10. Both showed 30 during sustained high CPU use. Differences clustered around load changes. Panel had no Mole watcher during the run. The apps sample independently, so these results describe one run on this Mac.
+
+The isolated first-use check ran the Clean view and its production installer with a temporary destination. One click exposed **Scan This Mac**. Moving the installation folder away brought back **Install Mole CLI**. A separate test removed the launcher after a dry-run report and verified that reinstalling still required a new preview. No files were cleaned.
+
 A live speed test measured 40.7 Mbps down and 87.7 Mbps up, with 101.7 ms idle and 638.1 ms under load. These are observations for that run. The physical lid was left open.
 
 ## What the readings mean
