@@ -29,42 +29,6 @@ import Testing
     }
   }
 
-  @Test func statusStreamsOnlySnapshotsWithAlertsAndFinderQueriesDisabled() async throws {
-    let script = try stub(
-      #"""
-      [[ $# -eq 5 && "$*" == "status --watch --interval 1s --proc-cpu-alerts=false" ]] || exit 98
-      [[ "$MOLE_TEST_NO_AUTH" == 1 ]] || exit 99
-      printf '{"sample":1}\r\n'
-      printf '{"sample":3}\n' >&2
-      printf '{"sample":2}'
-      """#)
-    defer { try? FileManager.default.removeItem(at: script) }
-    let messages = Mutex<[String]>([])
-    let status = try await MoleProcess.run(executable: script, operation: .status) { line in
-      messages.withLock { $0.append(line) }
-    }
-    let lines = messages.withLock { $0 }
-    #expect(status == 0)
-    #expect(lines == [#"{"sample":1}"#, #"{"sample":2}"#])
-  }
-
-  @Test func skipsOversizedSnapshotsAndResumesAtTheNextLine() async throws {
-    let script = try stub(
-      #"""
-      printf '"%1048574s"\n' ''
-      printf '"%1048575s"\n' ''
-      printf '{"ready":true}\n'
-      """#)
-    defer { try? FileManager.default.removeItem(at: script) }
-    let sizes = Mutex<[Int]>([])
-    let status = try await MoleProcess.run(executable: script, operation: .status) { line in
-      sizes.withLock { $0.append(line.utf8.count) }
-    }
-    let lengths = sizes.withLock { $0 }
-    #expect(status == 0)
-    #expect(lengths == [1 << 20, 14])
-  }
-
   @Test func longReportsKeepMultibyteCharactersIntact() async throws {
     let script = try stub(
       """
@@ -89,7 +53,7 @@ import Testing
     }
   }
 
-  @Test(arguments: [MoleProcess.Operation.preview, .status])
+  @Test(arguments: [MoleProcess.Operation.preview, .history])
   func cancellingStopsIsolatedHelpersEvenIfTheyIgnoreTermination(_ operation: MoleProcess.Operation)
     async throws
   {

@@ -1,0 +1,68 @@
+import Foundation
+import IOKit.ps
+
+struct PulseNativeBattery: Sendable {
+  let info: PulseSnapshot.Battery
+  let temperature: Double?
+
+  static func sample(value: (String) -> Any?) -> Self? {
+    guard let details = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+      let sources = IOPSCopyPowerSourcesList(details)?.takeRetainedValue() as? [CFTypeRef]
+    else { return nil }
+    for source in sources {
+      guard
+        let keys = IOPSGetPowerSourceDescription(details, source)?.takeUnretainedValue()
+          as? [String: Any], keys[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+        keys[kIOPSIsPresentKey] as? Bool != false
+      else { continue }
+      return Self(
+        keys: keys, data: value("BatteryData") as? [String: Any],
+        cycles: value("CycleCount") as? Int, centidegrees: value("Temperature") as? Double)
+    }
+    return nil
+  }
+
+  init?(keys: [String: Any], data: [String: Any]?, cycles: Int?, centidegrees: Double?) {
+    guard let current = keys[kIOPSCurrentCapacityKey] as? Double,
+      let maximum = keys[kIOPSMaxCapacityKey] as? Double, maximum > 0,
+      (0...maximum).contains(current)
+    else { return nil }
+    let charging = keys[kIOPSIsChargingKey] as? Bool == true
+    let discharging = keys[kIOPSPowerSourceStateKey] as? String == kIOPSBatteryPowerValue
+    let status: String?
+    if charging {
+      status = "charging"
+    } else if discharging {
+      status = "discharging"
+    } else if keys[kIOPSIsChargedKey] as? Bool == true {
+      status = "charged"
+    } else if keys[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue {
+      status = "ac"
+    } else {
+      status = nil
+    }
+
+    var estimate: String?
+    if charging || discharging,
+      let minutes = keys[charging ? kIOPSTimeToFullChargeKey : kIOPSTimeToEmptyKey] as? Int,
+      (1..<6000).contains(minutes)
+    {
+      estimate = String(format: "%d:%02d", minutes / 60, minutes % 60)
+    }
+
+    // vx-bot/NOTE: Estimate battery wear from nominal versus design capacity.
+    // IOPS Max Capacity is the scale of the current charge, not battery health.
+    var capacity: Int?
+    if let design = data?["DesignCapacity"] as? Double,
+      let nominal = data?["NominalChargeCapacity"] as? Double,
+      design > 0, nominal > 0, design.isFinite, nominal.isFinite
+    {
+      capacity = Int(min(100, 100 * nominal / design).rounded())
+    }
+    info = .init(
+      percent: current * 100 / maximum, status: status,
+      timeLeft: estimate, cycleCount: cycles.flatMap { $0 >= 0 ? $0 : nil },
+      capacity: capacity, health: keys[kIOPSBatteryHealthKey] as? String)
+    temperature = centidegrees.flatMap { (100...10000).contains($0) ? $0 / 100 : nil }
+  }
+}

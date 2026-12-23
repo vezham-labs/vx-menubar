@@ -1,99 +1,11 @@
 import SwiftUI
-import Synchronization
 
-struct PulseSessionCounts: Sendable, Equatable {
-  var clean = 0
-  var uninstall = 0
-  var optimize = 0
-  var other = 0
-  var total: Int { clean + uninstall + optimize + other }
-
-  struct Run: Equatable, Sendable {
-    enum Kind { case uninstall, optimize }
-    let id: String
-    let kind: Kind
-    let items: UInt64
-    let ended: Date
-  }
-  var verified: [Run] = []
-
-  private struct History: Decodable {
-    struct Session: Decodable {
-      struct Actions: Decodable {
-        let failed: Int
-        let removed, trashed, rebuilt: UInt64?
-      }
-      let command: String
-      let runId, attribution, endedAt: String?
-      let items, failedTasks: Int?
-      let actions: Actions?
-
-      func verified(using formatter: DateFormatter) -> Run? {
-        guard let runId, runId.wholeMatch(of: /[a-zA-Z0-9_-]{1,96}/) != nil,
-          attribution == "run", let endedAt, let ended = formatter.date(from: endedAt),
-          formatter.string(from: ended) == endedAt,
-          let items, items > 0, failedTasks == 0, let actions, actions.failed == 0
-        else { return nil }
-
-        // vx-bot/NOTE: Uninstall can remove many files per app. Confirm successful
-        // actions, then use the session's app count rather than its deletion count.
-        let count = UInt64(items)
-        let kind: Run.Kind
-        switch command {
-        case "uninstall":
-          guard let removed = actions.removed, let trashed = actions.trashed,
-            removed >= count || trashed >= count - removed
-          else { return nil }
-          kind = .uninstall
-        case "optimize":
-          guard actions.rebuilt == count else { return nil }
-          kind = .optimize
-        default: return nil
-        }
-        return Run(id: runId, kind: kind, items: count, ended: ended)
-      }
-    }
-    let sessions: [Session]
-  }
-
-  @concurrent static func load(executable: URL, run: CleanModel.Runner = MoleProcess.run) async
-    -> Self?
-  {
-    // vx-bot/NOTE: The CLI also emits deletion details. Keep the response transient
-    // and bounded. Decode only session metadata, never deletion paths.
-    let buffer = Mutex<Data?>(Data())
-    let status = try? await run(executable, .history) { line in
-      buffer.withLock { data in
-        guard let count = data?.count, count + line.utf8.count <= 128 * 1024 else {
-          data = nil
-          return
-        }
-        data?.append(contentsOf: line.utf8)
-      }
-    }
-    let decoder = JSONDecoder()
-    decoder.keyDecodingStrategy = .convertFromSnakeCase
-    guard status == 0, !Task.isCancelled, let data = buffer.withLock({ $0 }),
-      let history = try? decoder.decode(History.self, from: data),
-      history.sessions.count <= 20
-    else { return nil }
-
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-    let byID = Dictionary(grouping: history.sessions, by: \.runId)
-    return history.sessions.reduce(into: Self()) { counts, session in
-      if byID[session.runId]?.count == 1, let run = session.verified(using: formatter) {
-        counts.verified.append(run)
-      }
-      switch session.command {
-      case "clean": counts.clean += 1
-      case "uninstall": counts.uninstall += 1
-      case "optimize": counts.optimize += 1
-      default: counts.other += 1
-      }
-    }
-  }
+struct MaintenanceEvent: Equatable, Sendable {
+  enum Kind { case uninstall, optimize }
+  let id: String
+  let kind: Kind
+  let items: UInt64
+  let ended: Date
 }
 
 @MainActor
@@ -147,27 +59,19 @@ final class PulseTotals: ObservableObject {
     }
   }
 
-  func recordClean(_ summary: MoleReport.Summary) {
-    guard !summary.empty else { return }
+  func recordClean(bytes: UInt64, partial: Bool) {
     var next = values
-    if summary.space == "Partially measured" {
-      next.partial = true
-    } else {
-      guard let size = summary.space.wholeMatch(of: /([0-9]+(?:\.[0-9]+)?) ?([KMGT]?B)(\+?)/),
-        let bytes = Self.bytes(String(size.1), unit: String(size.2))
-      else { return }
-      let (sum, overflow) = next.cleaned.addingReportingOverflow(bytes)
-      guard !overflow else { return }
-      next.cleaned = sum
-      next.partial = next.partial || !size.3.isEmpty
-    }
+    let (sum, overflow) = next.cleaned.addingReportingOverflow(bytes)
+    guard !overflow else { return }
+    next.cleaned = sum
+    next.partial = next.partial || partial
     _ = save(next)
   }
 
-  func recordSessions(_ counts: PulseSessionCounts, now: Date = .now) {
+  func recordSessions(_ events: [MaintenanceEvent], now: Date = .now) {
     var next = values
     var ledger = next.ledger ?? Ledger()
-    for run in counts.verified where run.ended <= now && ledger.seen[run.id] == nil {
+    for run in events where run.items > 0 && run.ended <= now && ledger.seen[run.id] == nil {
       let uninstall = run.kind == .uninstall
       guard run.ended > (uninstall ? ledger.appsThrough : ledger.optimizationsThrough) else {
         continue
@@ -216,8 +120,7 @@ final class PulseTotals: ObservableObject {
     return true
   }
 
-  private static func bytes(_ input: String, unit: String) -> UInt64? {
-    // vx-bot/NOTE: Mole's bytes_to_human reports decimal units, rounded for display.
+  nonisolated static func bytes(_ input: String, unit: String) -> UInt64? {
     guard input.wholeMatch(of: /[0-9]{1,19}(?:\.[0-9]{1,12})?/) != nil,
       var amount = Decimal(string: input, locale: Locale(identifier: "en_US_POSIX")),
       let power = ["B", "KB", "MB", "GB", "TB"].firstIndex(of: unit)
@@ -232,8 +135,6 @@ final class PulseTotals: ObservableObject {
 struct PulseRecentActivity: View {
   @ObservedObject var totals: PulseTotals
   @State private var expanded = false
-  @State private var loading = false
-  @State private var counts: PulseSessionCounts?
   @State private var editing = false
   @State private var space = ""
   @State private var apps = ""
@@ -250,14 +151,11 @@ struct PulseRecentActivity: View {
       }
       DisclosureGroup(isExpanded: $expanded) {
         VStack(alignment: .leading, spacing: 7) {
-          if loading {
-            ProgressView().controlSize(.small)
-          } else if editing {
+          if editing {
             editor
           } else {
-            sessions
             Text(
-              "Panel tracks cleanup sizes. Opening this section adds verified app removals and optimizations from the last 20 Mole sessions."
+              "Panel saves totals on this Mac. Open history in Clean to include verified app removals and optimizations."
             )
             .font(.caption).foregroundStyle(.secondary)
             if values.partial {
@@ -273,55 +171,25 @@ struct PulseRecentActivity: View {
           }
         }.padding(.top, 5)
       } label: {
-        Label("Recent Mole sessions", systemImage: "clock.arrow.circlepath")
+        Label("Maintenance totals", systemImage: "chart.bar")
           .fontWeight(.semibold)
-          .help("Read up to 20 sessions and update verified app and optimization totals")
+          .help("Review and edit totals saved on this Mac")
       }
     }
     .font(.callout)
     .fixedSize(horizontal: false, vertical: true)
     .padding(.horizontal, 14).padding(.vertical, 10)
     .panelGlass(in: PanelView.cardShape, interactive: false)
-    .task(id: expanded) {
-      editing = false
-      counts = nil
-      loading = expanded
-      guard expanded, let cli = MoleInstallation.find() else {
-        loading = false
-        return
-      }
-      let result = await PulseSessionCounts.load(executable: cli.url)
-      guard !Task.isCancelled, expanded else { return }
-      if let result { totals.recordSessions(result) }
-      counts = result
-      loading = false
-    }
+    .onChange(of: expanded) { editing = false }
     .onDisappear { expanded = false }
-  }
-
-  @ViewBuilder private var sessions: some View {
-    if let counts {
-      if counts.total == 0 {
-        Text("No recent sessions").foregroundStyle(.secondary)
-      } else {
-        HStack {
-          metric("Clean", String(counts.clean))
-          metric("Uninstall", String(counts.uninstall))
-          metric("Optimize", String(counts.optimize))
-          if counts.other > 0 { metric("Other", String(counts.other)) }
-        }
-      }
-    } else {
-      Text("Couldn’t read Mole history.").foregroundStyle(.secondary)
-    }
   }
 
   @ViewBuilder private var editor: some View {
     Text(
-      "Enter space cleaned before Panel and current counts. Edited counts include all sessions up to now. Leave a field blank to clear it."
+      "Enter space cleaned before Panel and current counts. Blank fields clear the starting values."
     )
     .font(.caption).foregroundStyle(.secondary)
-    field("Cleaned (GB)", text: $space)
+    field("Prior cleanup (GB)", text: $space)
     field("Apps removed", text: $apps)
     field("Optimizations", text: $optimizations)
     if invalid { Text("Check the size and use whole numbers for counts.").font(.caption) }

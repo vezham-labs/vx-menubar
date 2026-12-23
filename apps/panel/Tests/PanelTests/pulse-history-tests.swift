@@ -3,67 +3,6 @@ import Testing
 
 @testable import Panel
 
-private let appRun = """
-  {"command":"uninstall","run_id":"20250101110000-222-14-42","ended_at":"2025-01-01 11:00:01",
-   "attribution":"run","items":2,"failed_tasks":0,"actions":{"failed":0,"removed":8,"trashed":3}}
-  """
-private let taskRun = """
-  {"command":"optimize","run_id":"20250101110000-222-14-43","ended_at":"2025-01-01 11:00:01",
-   "attribution":"run","items":3,"failed_tasks":0,"actions":{"failed":0,"rebuilt":3}}
-  """
-
-private func history(_ sessions: [String]) async throws -> PulseSessionCounts {
-  let json = "{\"sessions\":[\(sessions.joined(separator: ","))]}"
-  let result = await PulseSessionCounts.load(executable: URL(fileURLWithPath: "/fixture/mole")) {
-    _, _, output in
-    output(json)
-    return 0
-  }
-  return try #require(result)
-}
-
-@Suite struct PulseHistoryTests {
-  private func summary(_ json: String, status: Int32 = 0) async -> PulseSessionCounts? {
-    await PulseSessionCounts.load(executable: URL(fileURLWithPath: "/fixture/mole")) {
-      _, operation, output in
-      #expect(operation == .history)
-      for line in json.components(separatedBy: "\n") { output(line) }
-      return status
-    }
-  }
-
-  @Test func countsSessionsRatherThanItemsOrDeletions() async {
-    let counts = await summary(
-      """
-      {
-        "sessions": [
-          {"command": "clean", "items": 42},
-          {"command": "uninstall", "items": 9},
-          {"command": "optimize", "failed_tasks": 1},
-          {"command": "clean", "size": "1 GB"},
-          {"command": "purge"}
-        ],
-        "deletions": [{"path": "/fixture/ignored", "command": "clean"}]
-      }
-      """)
-    #expect(counts == PulseSessionCounts(clean: 2, uninstall: 1, optimize: 1, other: 1))
-  }
-
-  @Test func emptyHistoryDiffersFromFailure() async {
-    let empty = #"{"sessions":[]}"#
-    #expect(await summary(empty) == PulseSessionCounts())
-    #expect(await summary(empty, status: 1) == nil)
-    #expect(await summary(#"{"sessions":[{}]}"#) == nil)
-    #expect(await summary("{}") == nil)
-  }
-
-  @Test func rejectsResponsesExceedingBounds() async {
-    let rows = Array(repeating: #"{"command":"clean"}"#, count: 21).joined(separator: ",")
-    #expect(await summary("{\"sessions\":[\(rows)]}") == nil)
-    #expect(await summary(String(repeating: " ", count: 131_073) + #"{"sessions":[]}"#) == nil)
-  }
-}
-
 @MainActor
 struct PulseTotalsTests {
   private func withTotals(_ body: (PulseTotals, UserDefaults) -> Void) throws {
@@ -76,8 +15,8 @@ struct PulseTotalsTests {
   @Test func accumulatesDecimalSizesAndPersistsWithoutInferringAppsFromFiles() throws {
     try withTotals { totals, defaults in
       #expect(totals.values.total == 0)
-      for size in ["500 B", "25 KB", "1.5 MB", "1.00 GB", "0.25 TB"] {
-        totals.recordClean(.init(space: size, items: "3 items", empty: false))
+      for bytes: UInt64 in [500, 25_000, 1_500_000, 1_000_000_000, 250_000_000_000] {
+        totals.recordClean(bytes: bytes, partial: false)
       }
       let stored = PulseTotals(defaults: defaults)
       #expect(stored.values == totals.values)
@@ -88,18 +27,14 @@ struct PulseTotalsTests {
     }
   }
 
-  @Test func ignoresEmptyAndUnrecognizedSizesAndPreservesPartialMeasurements() throws {
+  @Test func invalidSizesCannotReplaceLocalTotalsAndPartialFlagsPersist() throws {
     try withTotals { totals, defaults in
-      totals.recordClean(.nothing)
-      totals.recordClean(.init(space: "12 GB", items: nil, empty: true))
-      for size in ["12", "-10 MB", "NaN GB", "1 MB unknown", "999999999999999 TB"] {
-        totals.recordClean(.init(space: size, items: nil, empty: false))
-      }
+      totals.recordClean(bytes: .max, partial: false)
       #expect(totals.values == PulseTotals.Values())
-      totals.recordClean(.init(space: "Partially measured", items: "1 item", empty: false))
+      totals.recordClean(bytes: 0, partial: true)
       #expect(totals.values.partial && totals.values.cleaned == 0)
-      totals.recordClean(.init(space: "2.5 MB+", items: "1 item", empty: false))
-      totals.recordClean(.init(space: "10 KB", items: nil, empty: false))
+      totals.recordClean(bytes: 2_500_000, partial: true)
+      totals.recordClean(bytes: 10_000, partial: false)
       let stored = PulseTotals(defaults: defaults)
       #expect(stored.values.partial && stored.values.cleaned == 2_510_000)
     }
@@ -107,7 +42,7 @@ struct PulseTotalsTests {
 
   @Test func startingValuesCanBeReplacedAndClearedWithoutChangingPanelHistory() throws {
     try withTotals { totals, defaults in
-      totals.recordClean(.init(space: "1 GB", items: "4 items", empty: false))
+      totals.recordClean(bytes: 1_000_000_000, partial: false)
       #expect(totals.setStarting(spaceGB: "1.25", apps: "3", optimizations: "8"))
       let stored = PulseTotals(defaults: defaults)
       #expect(stored.values.total == 2_250_000_000)
@@ -136,15 +71,15 @@ struct PulseTotalsTests {
     }
   }
 
-  @Test func verifiedItemsAccumulateOnceAcrossOverlapsAndRelaunches() async throws {
-    let first = try await history([appRun])
-    let both = try await history([taskRun, appRun])
-    let duplicate = try await history([
-      appRun, appRun.replacingOccurrences(of: #""items":2"#, with: #""items":7"#),
-    ])
+  private let appRun = MaintenanceEvent(
+    id: "apps", kind: .uninstall, items: 2, ended: Date(timeIntervalSince1970: 1000))
+  private let taskRun = MaintenanceEvent(
+    id: "tasks", kind: .optimize, items: 3, ended: Date(timeIntervalSince1970: 1000))
+
+  @Test func verifiedItemsAccumulateOnceAcrossOverlapsAndRelaunches() throws {
+    let first = [appRun]
+    let both = [taskRun, appRun]
     try withTotals { totals, defaults in
-      totals.recordSessions(duplicate)
-      #expect(totals.values.apps == nil)
       totals.recordSessions(first)
       totals.recordSessions(both)
       let stored = PulseTotals(defaults: defaults)
@@ -156,38 +91,12 @@ struct PulseTotalsTests {
     }
   }
 
-  @Test func incompleteFailedAmbiguousAndDryRunsNeverIncreaseTotals() async throws {
-    let invalid = [
-      ("uninstall", "uninstall-dry-run"),
-      (#""attribution":"run""#, #""attribution":"ambiguous""#),
-      (#""attribution":"run""#, #""attribution":"command""#),
-      ("2025-01-01 11:00:01", ""),
-      ("2025-01-01 11:00:01", "2025-02-31 11:00:01"),
-      ("20250101110000-222-14-42", "/fixture/ignored"),
-      ("20250101110000-222-14-42", ""),
-      (#""failed_tasks":0"#, #""failed_tasks":1"#),
-      (#""failed":0"#, #""failed":1"#),
-      (#""items":2"#, #""items":15"#),
-      (#""items":2"#, #""items":0"#),
-      ("failed_tasks", "missing"),
-    ]
-    for (original, changed) in invalid {
-      let data = try await history([
-        appRun.replacingOccurrences(of: original, with: changed), taskRun,
-      ])
-      #expect(data.verified.count == 1)
-      #expect(data.verified.first?.kind == .optimize)
-    }
-    let empty = try await history([taskRun.replacingOccurrences(of: "rebuilt", with: "missing")])
-    #expect(empty.verified.isEmpty)
-  }
-
-  @Test func manualCountsExcludeEarlierRunsOnlyForEditedFields() async throws {
-    let data = try await history([appRun, taskRun])
-    let later = appRun.replacingOccurrences(of: "-14-42", with: "-14-44")
-      .replacingOccurrences(of: "11:00:01", with: "11:00:03")
-    let next = try await history([later, appRun, taskRun])
-    let cutoff = try #require(data.verified.first?.ended)
+  @Test func manualCountsExcludeEarlierRunsOnlyForEditedFields() throws {
+    let data = [appRun, taskRun]
+    let later = MaintenanceEvent(
+      id: "later", kind: .uninstall, items: 2, ended: appRun.ended.addingTimeInterval(2))
+    let next = [later, appRun, taskRun]
+    let cutoff = appRun.ended
     try withTotals { totals, defaults in
       #expect(totals.setStarting(spaceGB: "", apps: "9", optimizations: "", now: cutoff))
       let stored = PulseTotals(defaults: defaults)
@@ -205,11 +114,11 @@ struct PulseTotalsTests {
 
   @Test func evictedIDsCannotBeReplayedAndFutureRunsAreIgnored() throws {
     try withTotals { totals, defaults in
-      func rows(_ i: Int) -> PulseSessionCounts {
+      func rows(_ i: Int) -> [MaintenanceEvent] {
         let date = Date(timeIntervalSince1970: Double(i))
-        return PulseSessionCounts(verified: [
+        return [
           .init(id: String(i), kind: .optimize, items: 1, ended: date)
-        ])
+        ]
       }
       for i in 1...130 { totals.recordSessions(rows(i)) }
       let stored = PulseTotals(defaults: defaults)

@@ -17,6 +17,7 @@ extension CleanModel.Phase {
 
 struct CleanView: View {
   @ObservedObject var clean: CleanModel
+  let totals: PulseTotals
   @State private var confirming = false
 
   var body: some View {
@@ -36,6 +37,9 @@ struct CleanView: View {
       }.panelCard()
       if !clean.busy && !clean.report.lines.isEmpty {
         CleanDetails(report: clean.report, files: clean.files).panelCard()
+      }
+      if !clean.busy && !confirming && clean.phase != .missing {
+        CleanHistory(totals: totals).panelCard()
       }
     }
     .frame(width: 292)

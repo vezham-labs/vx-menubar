@@ -40,8 +40,8 @@ struct PulseDetails: View {
     }
     .font(.callout).monospacedDigit()
     .padding(.horizontal, 14).padding(.top, 6)
-    if let explanation = frame.snapshot.healthExplanation {
-      Text(explanation)
+    if let assessment = frame.health {
+      Text(assessment.explanation)
         .font(.caption).fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14)
     }

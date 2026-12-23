@@ -7,9 +7,7 @@ import Testing
 struct PulseExtraReadingsTests {
   @Test func estimateUsesRemainingRangeAndRespectsTheTarget() {
     func estimate(_ charge: Int, _ state: String = "charging", _ time: String = "0:44") -> String? {
-      let line =
-        #"{"cpu":{"usage":1},"batteries":[{"percent":\#(charge),"status":"\#(state)","time_left":"\#(time)"}]}"#
-      return PulseSnapshot.decode(line)?.batteries?.first?.estimate(to: 95)
+      PulseSnapshot.Battery.sample(state, time, charge: charge).estimate(to: 95)
     }
     #expect(estimate(88) == "95% in 0:26")
     #expect(estimate(94, "charging", "0:01") == "95% in 0:01")
@@ -36,9 +34,7 @@ struct PulseExtraReadingsTests {
     ])
     #expect(PulseChargeLimit.limit(in: invalid) == nil)
     #expect(PulseChargeLimit.limit(in: Data([1, 2])) == nil)
-    let line =
-      #"{"cpu":{"usage":2},"batteries":[{"percent":80,"status":"charging","time_left":"1:00"}]}"#
-    let battery = try #require(PulseSnapshot.decode(line)?.batteries?.first)
+    let battery = PulseSnapshot.Battery.sample("charging", "1:00")
     #expect(battery.estimate(to: 90) == "90% in 0:30")
     #expect(battery.estimate(to: 80) == nil)
     #expect(battery.estimate(to: nil) == nil)
@@ -46,8 +42,7 @@ struct PulseExtraReadingsTests {
 
   @Test func statusNamesDistinguishPowerSourceFromCharging() {
     func label(_ state: String) -> String? {
-      PulseSnapshot.decode(#"{"cpu":{"usage":1},"batteries":[{"status":"\#(state)"}]}"#)?
-        .batteries?.first?.stateLabel
+      PulseSnapshot.Battery.sample(state).stateLabel
     }
     #expect(label("AC") == "on power adapter")
     #expect(label("charging") == "charging")

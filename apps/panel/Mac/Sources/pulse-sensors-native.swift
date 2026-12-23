@@ -29,6 +29,7 @@ struct PulseThermometer {
 
   private let client: IOHIDEventSystemClient
   private let sensors: [IOHIDServiceClient]
+  private let gpuSensors: [IOHIDServiceClient]
 
   init?() {
     guard let client = Self.create?(kCFAllocatorDefault)?.takeRetainedValue(),
@@ -39,15 +40,25 @@ struct PulseThermometer {
       return nil
     }
     self.client = client
-    sensors = services.filter {
-      guard let name = IOHIDServiceClientCopyProperty($0, "Product" as CFString) as? String else {
-        return false
+    var cpu = [IOHIDServiceClient]()
+    var gpu = [IOHIDServiceClient]()
+    for service in services {
+      guard let name = IOHIDServiceClientCopyProperty(service, "Product" as CFString) as? String
+      else { continue }
+      if name.hasPrefix("eACC MTR Temp Sensor") || name.hasPrefix("pACC MTR Temp Sensor") {
+        cpu.append(service)
+      } else if name.hasPrefix("GPU MTR Temp Sensor") {
+        gpu.append(service)
       }
-      return name.hasPrefix("eACC MTR Temp Sensor") || name.hasPrefix("pACC MTR Temp Sensor")
     }
+    sensors = cpu
+    gpuSensors = gpu
   }
 
-  func read() -> Double? {
+  func read() -> Double? { average(sensors) }
+  func readGPU() -> Double? { average(gpuSensors) }
+
+  private func average(_ sensors: [IOHIDServiceClient]) -> Double? {
     guard let event = Self.event, let value = Self.value else { return nil }
     let temperature: UInt32 = 15
     let degrees = sensors.compactMap { sensor -> Double? in

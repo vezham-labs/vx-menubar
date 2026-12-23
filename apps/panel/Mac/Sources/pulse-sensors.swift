@@ -5,6 +5,8 @@ import Synchronization
 
 struct PulseSensors: Sendable {
   var cpuTemperature: Double?
+  var gpuTemperature: Double?
+  var battery: PulseNativeBattery?
   var efficiencyGHz: Double?
   var performanceGHz: Double?
   var gpuWatts: Double?
@@ -57,6 +59,7 @@ struct PulseSensorReader: Sendable {
       result.adapterWatts = watts
     }
     result.chargeLimit = PulseChargeLimit.read()
+    result.battery = PulseNativeBattery.sample(value: value)
     let telemetry = value("PowerTelemetryData") as? [String: Any]
     result.updateBattery(
       millivolts: value("Voltage") as? NSNumber,
@@ -71,6 +74,7 @@ struct PulseSensorReader: Sendable {
     func read(_ result: inout PulseSensors) -> PulseCounters {
       clients.withLock { pair in
         result.cpuTemperature = pair.0?.read()
+        result.gpuTemperature = pair.0?.readGPU()
         return pair.1.read()
       }
     }

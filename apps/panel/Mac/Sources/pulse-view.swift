@@ -27,21 +27,12 @@ struct PulseView: View {
     ScrollView {
       GlassEffectContainer(spacing: 4) {
         VStack(spacing: 8) {
-          if pulse.error != nil || pulse.frame == nil {
-            PulseLowLagRecovery(lag: model.lag, linked: !model.link.online.isEmpty)
-          }
-          if let error = pulse.error {
-            VStack(alignment: .leading, spacing: 10) {
-              Label("Pulse", systemImage: "waveform.path.ecg").moduleTitle()
-              Text(error).font(.callout)
-              Button("Try Again", action: pulse.start).buttonStyle(.glass)
-            }.panelCard()
-          } else if let frame = pulse.frame {
+          if let frame = pulse.frame {
             VStack(alignment: .leading, spacing: 2) {
               Button {
                 showDetails.toggle()
               } label: {
-                health(frame.snapshot)
+                health(frame)
               }.buttonStyle(.plain)
                 .accessibilityHint(showDetails ? "Hide sensor details" : "Show sensor details")
               if showDetails {
@@ -61,6 +52,7 @@ struct PulseView: View {
               ProgressView().controlSize(.small)
               Text("Reading this Mac…").font(.callout)
             }.panelCard()
+            PulseLowLagRecovery(lag: model.lag, linked: !model.link.online.isEmpty)
           }
           PulseActions(
             tools: pulse.tools, model: model, activity: pulse.frame?.activity, clean: clean)
@@ -91,16 +83,18 @@ struct PulseView: View {
     }
   }
 
-  private func health(_ snapshot: PulseSnapshot) -> some View {
+  private func health(_ frame: PulseFrame) -> some View {
+    let snapshot = frame.snapshot
+    let assessment = frame.health
     let hardware = snapshot.hardware
     let specs = [
       hardware?.cpuModel?.replacingOccurrences(of: "Apple ", with: ""),
       hardware?.totalRam?.replacingOccurrences(of: ".0 GB", with: " GB"),
       hardware?.osVersion, snapshot.uptime.map { "up " + $0 },
     ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ·  ")
-    let help = [snapshot.healthExplanation, "Click for sensor details."].compactMap { $0 }.joined(
+    let help = [assessment?.explanation, "Click for sensor details."].compactMap { $0 }.joined(
       separator: "\n")
-    let score = snapshot.score
+    let score = assessment?.score
     return VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 6) {
         Image(systemName: "waveform.path.ecg").foregroundStyle(healthColor(score))
@@ -111,7 +105,7 @@ struct PulseView: View {
         if let score {
           Text(String(score)).font(.system(size: 23, weight: .semibold, design: .rounded))
             .monospacedDigit()
-          Text(snapshot.healthLabel).font(.callout).lineLimit(1)
+          Text(assessment?.label ?? "").font(.callout).lineLimit(1)
             .minimumScaleFactor(0.8)
         }
       }

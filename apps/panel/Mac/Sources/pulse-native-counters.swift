@@ -1,0 +1,116 @@
+import Darwin
+import Foundation
+import IOKit
+
+// vx-bot/NOTE: Sample cumulative counters once per frame on the Pulse worker.
+// A first reading or a long gap establishes a baseline, never a lifetime average.
+struct PulseNativeCounters: Sendable {
+  struct Core: Sendable {
+    let busy: UInt64
+    let idle: UInt64
+  }
+
+  struct Drive: Sendable {
+    let read: UInt64
+    let written: UInt64
+  }
+
+  let time: ContinuousClock.Instant
+  let cores: [Core]
+  let drives: [UInt64: Drive]
+
+  static func sample() -> Self {
+    Self(time: .now, cores: processorTicks(), drives: driveBytes())
+  }
+
+  private static func processorTicks() -> [Core] {
+    let host = mach_host_self()
+    defer { mach_port_deallocate(mach_task_self_, host) }
+    var count: natural_t = 0
+    var length: mach_msg_type_number_t = 0
+    var buffer: processor_info_array_t?
+    guard
+      host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &count, &buffer, &length) == KERN_SUCCESS,
+      let buffer
+    else { return [] }
+    defer {
+      vm_deallocate(
+        mach_task_self_, vm_address_t(bitPattern: buffer),
+        vm_size_t(Int(length) * MemoryLayout<integer_t>.stride))
+    }
+    let stride = Int(CPU_STATE_MAX)
+    guard Int(length) >= Int(count) * stride else { return [] }
+    return (0..<Int(count)).map { index in
+      func ticks(_ state: Int32) -> UInt64 {
+        UInt64(UInt32(bitPattern: buffer[index * stride + Int(state)]))
+      }
+      return Core(
+        busy: ticks(CPU_STATE_USER) + ticks(CPU_STATE_SYSTEM) + ticks(CPU_STATE_NICE),
+        idle: ticks(CPU_STATE_IDLE))
+    }
+  }
+
+  private static func driveBytes() -> [UInt64: Drive] {
+    var iterator: io_iterator_t = 0
+    guard
+      IOServiceGetMatchingServices(
+        kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &iterator) == KERN_SUCCESS
+    else { return [:] }
+    defer { IOObjectRelease(iterator) }
+    var drives = [UInt64: Drive]()
+    while case let device = IOIteratorNext(iterator), device != IO_OBJECT_NULL {
+      defer { IOObjectRelease(device) }
+      var id: UInt64 = 0
+      guard IORegistryEntryGetRegistryEntryID(device, &id) == KERN_SUCCESS,
+        let stats = IORegistryEntryCreateCFProperty(
+          device, "Statistics" as CFString, kCFAllocatorDefault, 0
+        )?.takeRetainedValue() as? [String: NSNumber],
+        let read = stats["Bytes (Read)"], let written = stats["Bytes (Write)"]
+      else { continue }
+      drives[id] = Drive(read: read.uint64Value, written: written.uint64Value)
+    }
+    return drives
+  }
+
+  private func interval(since previous: Self?) -> Double? {
+    guard let previous else { return nil }
+    let duration = previous.time.duration(to: time)
+    guard duration > .zero, duration <= .seconds(6) else { return nil }
+    return duration / .seconds(1)
+  }
+
+  func cpuUsage(since previous: Self?) -> (usage: Double, perCore: [Double])? {
+    guard let previous, interval(since: previous) != nil, cores.count == previous.cores.count
+    else { return nil }
+    var percentages = [Double]()
+    var busy = 0.0
+    var total = 0.0
+    for (current, prior) in zip(cores, previous.cores) {
+      guard current.busy >= prior.busy, current.idle >= prior.idle else { return nil }
+      let active = Double(current.busy - prior.busy)
+      let ticks = active + Double(current.idle - prior.idle)
+      busy += active
+      total += ticks
+      percentages.append(ticks > 0 ? 100 * active / ticks : 0)
+    }
+    return total > 0 ? (100 * busy / total, percentages) : nil
+  }
+
+  func diskIO(since previous: Self?) -> PulseSnapshot.IO? {
+    guard let previous, let seconds = interval(since: previous) else { return nil }
+    var read = 0.0
+    var written = 0.0
+    var matched = false
+    // vx-bot/NOTE: Hot-plugged or reset drives need their own fresh baseline.
+    for (id, current) in drives {
+      guard let prior = previous.drives[id], current.read >= prior.read,
+        current.written >= prior.written
+      else { continue }
+      read += Double(current.read - prior.read)
+      written += Double(current.written - prior.written)
+      matched = true
+    }
+    guard matched else { return nil }
+    return .init(readRate: read / seconds / 1_000_000, writeRate: written / seconds / 1_000_000)
+  }
+}

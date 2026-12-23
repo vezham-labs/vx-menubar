@@ -111,7 +111,10 @@ final class PanelModel: ObservableObject {
     options = preferences.read(or: PanelOptions())
     shouldRestore = launch && options.startup == .restore
     cleaner.onActivity = { [weak self] in self?.link.setCleaningScreen($0) }
-    clean.onFinished = { [weak self] in self?.totals.recordClean($0) }
+    clean.onFinished = { [weak self] summary in
+      guard let amount = summary.cleanedSpace else { return }
+      self?.totals.recordClean(bytes: amount.bytes, partial: amount.partial)
+    }
     shortcuts.perform = { [weak self] action in self?.handleShortcut(action) }
     link.recordingShortcut = { [weak self] in self?.shortcuts.recording != nil }
     link.canMirror = { [weak self] in

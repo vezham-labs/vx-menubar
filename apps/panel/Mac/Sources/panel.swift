@@ -154,7 +154,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    let jobs = [model.clean.job, model.pulse.job, model.pulse.draining].compactMap { $0 }
+    let jobs = [model.clean.job, model.pulse.job].compactMap { $0 }
     guard !jobs.isEmpty else { return .terminateNow }
     model.clean.stop()
     model.pulse.stop()

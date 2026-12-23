@@ -82,7 +82,7 @@ struct PulseMenuSampler {
     return charging ? "Full in " + estimate : estimate + " left"
   }
 
-  private static func read<T: BitwiseCopyable>(_ name: String, into value: T) -> T? {
+  static func read<T: BitwiseCopyable>(_ name: String, into value: T) -> T? {
     var value = value
     var bytes = MemoryLayout<T>.size
     guard sysctlbyname(name, &value, &bytes, nil, 0) == 0, bytes == MemoryLayout<T>.size else {

@@ -4,6 +4,38 @@ import Testing
 
 @testable import Panel
 
+extension PulseSnapshot {
+  static func sample(
+    cpu: Double? = 20, pressure: String? = "normal", usedGB: UInt64 = 100,
+    battery: Battery? = nil, temperature: Double? = nil
+  ) -> Self {
+    PulseSnapshot(
+      uptime: nil, hardware: nil,
+      cpu: CPU(
+        usage: cpu, perCore: nil, perCoreEstimated: nil, coreCount: 8,
+        eCoreCount: 4, load1: nil),
+      gpu: nil,
+      memory: Memory(
+        total: 8192, used: 4096, usedPercent: 50, pressure: pressure,
+        swapUsed: 1024, swapTotal: 2048),
+      disks: [Disk(mount: "/", total: 245_000_000_000, used: usedGB * 1_000_000_000)],
+      diskIo: IO(readRate: 5.3, writeRate: 1.2),
+      thermal: Thermal(cpuTemp: temperature, gpuTemp: nil, batteryTemp: 31, batteryPower: -3.5),
+      batteries: battery.map { [$0] })
+  }
+}
+
+extension PulseSnapshot.Battery {
+  static func sample(
+    _ status: String, _ time: String? = nil, charge: Int = 80,
+    cycles: Int? = nil, capacity: Int? = nil
+  ) -> Self {
+    .init(
+      percent: Double(charge), status: status, timeLeft: time,
+      cycleCount: cycles, capacity: capacity, health: nil)
+  }
+}
+
 @MainActor
 struct PulseModelTests {
   private static func frame(
@@ -21,52 +53,8 @@ struct PulseModelTests {
     #expect(PulseFormat.storage(245_107_195_904) == "245 GB")
   }
 
-  @Test func decodesWatchFieldsAndSelectsAvailableSensors() throws {
-    let line = #"""
-      {
-        "hardware":{"cpu_model":"Apple M2","total_ram":"16GB"},
-        "health_score":92,
-        "cpu":{"usage":12.5,"e_core_count":4,"per_core":[5,20],"per_core_estimated":true},
-        "gpu":[{"usage":-1},{"usage":0,"core_count":10}],
-        "memory":{"total":17179869184,"used_percent":62.5},
-        "disks":[{"mount":"/Volumes/USB","total":100,"used":40},{"mount":"/","total":80,"used":25}],
-        "disk_io":{"read_rate":1.25},
-        "thermal":{"cpu_temp":0,"gpu_temp":-1,"battery_temp":34.5},
-        "batteries":[{"cycle_count":12}],
-        "unrelated":true
-      }
-      """#
-    let snapshot = try #require(PulseSnapshot.decode(line))
-    #expect(snapshot.hardware?.cpuModel == "Apple M2")
-    #expect(snapshot.score == 92)
-    #expect(snapshot.tileStatus == "92/100")
-    #expect(snapshot.healthExplanation == "Mole CLI")
-    #expect(snapshot.cpu?.eCoreCount == 4)
-    #expect(snapshot.cpu?.perCore == [5, 20])
-    #expect(snapshot.cpu?.perCoreEstimated == true)
-    #expect(snapshot.graphics?.coreCount == 10)
-    #expect(snapshot.memory?.usedPercent == 62.5)
-    #expect(snapshot.startupDisk?.free == 55)
-    #expect(snapshot.diskIo?.readRate == 1.25)
-    #expect(snapshot.temperature?.sensor == "battery")
-    #expect(snapshot.temperature?.degrees == 34.5)
-    #expect(snapshot.batteries?.first?.cycleCount == 12)
-  }
-
-  @Test func ignoresNoiseAndKeepsUsefulPartialReadings() throws {
-    for line in ["not JSON", "{}", #"{"health_score":76}"#, #"{"memory":{"total":0}}"#] {
-      #expect(PulseSnapshot.decode(line) == nil)
-    }
-    #expect(PulseSnapshot.decode(#"{"cpu":{"usage":0}}"#)?.cpu?.usage == 0)
-    let disk = try #require(
-      PulseSnapshot.decode(
-        #"{"health_score":101,"disks":[{"mount":"/","total":20,"used":22}]}"#))
-    #expect(disk.startupDisk?.free == 0)
-    #expect(disk.score == nil && disk.temperature == nil)
-  }
-
-  @Test func historyBoundsSeriesAndResetsOnlyMissingValues() throws {
-    let sample = try #require(PulseSnapshot.decode(#"{"memory":{"total":100,"used_percent":42}}"#))
+  @Test func historyBoundsSeriesAndResetsOnlyMissingValues() {
+    let sample = PulseSnapshot.sample()
     var history = PulseHistory()
     for value in 0...PulseHistory.limit {
       let rate = Double(value)
@@ -84,8 +72,8 @@ struct PulseModelTests {
     #expect(history.gpu == [0])
   }
 
-  @Test func ranksThreeProcessesWithStableTiesAndUnknownCPU() throws {
-    let sample = try #require(PulseSnapshot.decode(#"{"cpu":{"usage":1}}"#))
+  @Test func ranksThreeProcessesWithStableTiesAndUnknownCPU() {
+    let sample = PulseSnapshot.sample()
     let frame = Self.frame(
       sample,
       processes: [
@@ -99,102 +87,75 @@ struct PulseModelTests {
     #expect(frame.topProcesses(byCPU: false).map(\.id) == [4, 1, 2])
   }
 
-  @Test func missingCLIStartsNoWorker() {
-    let model = PulseModel(
-      locate: { nil },
-      run: { _, _, _ in
-        Issue.record("Unexpected watch")
-        return 1
-      },
-      read: { _ in nil })
-    model.start()
-    #expect(model.error?.contains("Mole") == true)
-    #expect(model.job == nil && model.frame == nil)
-    #expect(model.isPresented)
-    model.stop()
-    #expect(!model.isPresented)
-  }
-
-  @Test func scoreLabelAndExplanationStayWithTheSameCLISample() throws {
-    let line =
-      #"{"cpu":{"usage":25},"health_score":72,"health_score_msg":"Good: Disk Almost Full, High CPU"}"#
-    let snapshot = try #require(PulseSnapshot.decode(line))
-    #expect(snapshot.tileStatus == "72 · good")
-    #expect(snapshot.healthExplanation == "Mole CLI · good · disk almost full, high CPU")
-    let invalid = try #require(
-      PulseSnapshot.decode(
-        #"{"cpu":{"usage":1},"health_score":101,"health_score_msg":"Excellent"}"#))
+  @Test func scoreMatchesTheFactorsOnTheAir() throws {
+    let battery = PulseSnapshot.Battery.sample("ac", cycles: 1619, capacity: 69)
+    let sample = PulseSnapshot.sample(pressure: "warn", usedGB: 237, battery: battery)
+    let result = try #require(PulseHealth(sample))
+    #expect(result.summary == "50 · fair")
     #expect(
-      invalid.healthLabel.isEmpty && invalid.tileStatus == nil && invalid.healthExplanation == nil)
+      result.explanation
+        == "low disk space −20 · memory pressure −10 · battery cycles −10 · battery capacity −10")
+    #expect(result.score == 100 - result.factors.reduce(0) { $0 + $1.points })
+    #expect(PulseHealth(.sample(usedGB: 237, battery: battery))?.score == 60)
+    #expect(PulseHealth(.sample(usedGB: 237))?.score == 80)
   }
 
-  @Test func scoreFollowsTheStreamAndClearsWhenTheWatchFails() async throws {
-    let binary = try #require(MoleInstallation(URL(fileURLWithPath: "/usr/bin/true")))
-    let (lines, input) = AsyncStream<String>.makeStream()
-    let model = PulseModel(
-      locate: { binary },
-      run: { _, _, emit in
-        for await line in lines { emit(line) }
-        return 1
-      },
-      read: { line in
-        guard let sample = PulseSnapshot.decode(line) else { return nil }
-        return await Self.frame(sample)
-      })
-    model.start()
-    defer {
-      input.finish()
-      model.stop()
-    }
-    let job = try #require(model.job)
-    for (value, label) in [(60, "Fair"), (72, "Good"), (0, "Needs Attention")] {
-      input.yield(#"{"cpu":{"usage":1},"health_score":\#(value),"health_score_msg":"\#(label)"}"#)
-      let deadline = ContinuousClock.now + .seconds(2)
-      while model.frame?.snapshot.score != value && ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(5))
-      }
-      #expect(model.frame?.snapshot.score == value)
-      #expect(model.recentHealth() == "\(value) · \(label.lowercased())")
-    }
-    input.finish()
-    await job.value
-    #expect(model.error != nil && model.recentHealth() == nil)
+  @Test func avoidsPenalizingMissingOptionalHardwareAndRejectsInvalidInputs() {
+    #expect(PulseHealth(.sample())?.summary == "100 · excellent")
+    #expect(PulseHealth(.sample(battery: .sample("ac", capacity: 0)))?.score == 100)
+    #expect(PulseHealth(.sample(cpu: nil)) == nil)
+    #expect(PulseHealth(.sample(cpu: .nan)) == nil)
+    #expect(PulseHealth(.sample(cpu: 101)) == nil)
+    #expect(PulseHealth(.sample(pressure: nil)) == nil)
+    #expect(PulseHealth(.sample(usedGB: 246)) == nil)
+    #expect(PulseHealth(.sample(usedGB: 200))?.score == 90)
+    #expect(PulseHealth(.sample(pressure: "critical", temperature: 90))?.score == 70)
   }
 
-  @Test func stoppingCancelsOneWatchAndClearsReadings() async throws {
-    let binary = try #require(MoleInstallation(URL(fileURLWithPath: "/usr/bin/true")))
-    let sample = try #require(
-      PulseSnapshot.decode(
-        #"{"cpu":{"usage":15},"health_score":72,"health_score_msg":"Good: details"}"#))
-    let frame = Self.frame(sample, gpu: 20)
-    let calls = Mutex<[MoleProcess.Operation]>([])
-    let model = PulseModel(
-      locate: { binary },
-      run: { _, operation, emit in
-        calls.withLock { $0.append(operation) }
-        emit("ignore")
-        emit("sample")
-        try await Task.sleep(for: .seconds(4))
-        Issue.record("Watch survived stop")
-        return 1
-      },
-      read: { $0 == "sample" ? frame : nil })
+  @Test func scoreRespondsToLoadWithoutLosingTheOtherDeductions() {
+    let battery = PulseSnapshot.Battery.sample("ac", cycles: 1000, capacity: 79)
+    for (load, score) in [(50, 50), (51, 40), (70, 40), (71, 35), (85, 35), (86, 30), (20, 50)] {
+      let result = PulseHealth(
+        .sample(cpu: Double(load), pressure: "warn", usedGB: 237, battery: battery))
+      #expect(result?.score == score)
+    }
+    #expect(
+      PulseHealth(
+        .sample(cpu: 97, pressure: "critical", usedGB: 241, battery: battery, temperature: 96))?
+        .summary == "0 · needs attention")
+  }
+
+  @Test func singleSamplerStopsAndKeepsOnlyTheShortLabel() async throws {
+    let frame = Self.frame(.sample(usedGB: 237))
+    let calls = Mutex(0)
+    let model = PulseModel {
+      calls.withLock { $0 += 1 }
+      return frame
+    }
     model.start()
     model.start()
     let job = try #require(model.job)
-    let deadline = ContinuousClock.now + .seconds(2)
+    let deadline = ContinuousClock.now + .seconds(3)
     while model.frame == nil && ContinuousClock.now < deadline {
       try await Task.sleep(for: .milliseconds(5))
     }
-    #expect(model.frame?.snapshot.cpu?.usage == 15)
-    #expect(model.history.gpu == [20])
+    #expect(model.isPresented)
+    #expect(model.frame?.health?.score == 80 && calls.withLock { $0 } == 1)
     model.stop()
-    #expect(model.draining != nil && !model.isPresented)
-    #expect(model.recentHealth() == "72 · good")
-    #expect(model.recentHealth(at: .now + .seconds(61)) == nil)
     await job.value
-    #expect(calls.withLock { $0 } == [.status])
-    #expect(job.isCancelled && model.job == nil)
-    #expect(model.frame == nil && model.history.gpu.isEmpty && model.error == nil)
+    #expect(model.job == nil && !model.isPresented && model.frame == nil)
+    #expect(model.history.memory.isEmpty)
+    #expect(model.recentHealth() == "80 · good")
+    #expect(model.recentHealth(at: .now + .seconds(61)) == nil)
+  }
+
+  @Test func lateSampleCannotRepopulateClosedMenu() async throws {
+    let frame = Self.frame(.sample())
+    let model = PulseModel { frame }
+    model.start()
+    let job = try #require(model.job)
+    model.stop()
+    await job.value
+    #expect(model.frame == nil && model.recentHealth() == nil)
   }
 }

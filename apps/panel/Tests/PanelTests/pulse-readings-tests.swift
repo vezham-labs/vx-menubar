@@ -5,10 +5,7 @@ import Testing
 
 struct PulseReadingsTests {
   private func sample() throws -> PulseFrame {
-    let snapshot = try #require(
-      PulseSnapshot.decode(
-        #"{"cpu":{"usage":25},"memory":{"swap_used":1024,"swap_total":2048},"disk_io":{"read_rate":5.3,"write_rate":1.2},"thermal":{"battery_power":-3.5,"battery_temp":31}}"#
-      ))
+    let snapshot = PulseSnapshot.sample()
     return PulseFrame(
       snapshot: snapshot, gpu: nil, speed: nil, connection: nil, thermalState: "normal",
       processes: [], activity: .init(camera: nil, microphone: nil))
@@ -47,8 +44,7 @@ struct PulseReadingsTests {
 
   @Test func timeEstimateRespectsBatteryDirection() throws {
     func label(_ state: String, _ time: String) -> String? {
-      let line = #"{"cpu":{"usage":5},"batteries":[{"status":"\#(state)","time_left":"\#(time)"}]}"#
-      return PulseSnapshot.decode(line)?.batteries?.first?.timeEstimate
+      PulseSnapshot.Battery.sample(state, time).timeEstimate
     }
     #expect(label("charging", "2:12") == "2:12 to full")
     #expect(label("discharging", "0:18") == "0:18 left")

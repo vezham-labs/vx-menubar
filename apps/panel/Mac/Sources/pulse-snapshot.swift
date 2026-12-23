@@ -2,15 +2,13 @@ import Foundation
 import IOKit
 import SystemConfiguration
 
-// vx-bot/NOTE: Decode a subset of the status stream. Never store command
-// lines, addresses, paired devices, or the raw snapshot in the app model.
-struct PulseSnapshot: Decodable, Sendable {
-  struct Hardware: Decodable {
+struct PulseSnapshot: Sendable {
+  struct Hardware: Sendable {
     let cpuModel: String?
     let totalRam: String?
     let osVersion: String?
   }
-  struct CPU: Decodable {
+  struct CPU: Sendable {
     let usage: Double?
     let perCore: [Double]?
     let perCoreEstimated: Bool?
@@ -18,11 +16,11 @@ struct PulseSnapshot: Decodable, Sendable {
     let eCoreCount: Int?
     let load1: Double?
   }
-  struct GPU: Decodable {
+  struct GPU: Sendable {
     let usage: Double?
     let coreCount: Int?
   }
-  struct Memory: Decodable {
+  struct Memory: Sendable {
     let total: UInt64?
     let used: UInt64?
     let usedPercent: Double?
@@ -30,7 +28,7 @@ struct PulseSnapshot: Decodable, Sendable {
     let swapUsed: UInt64?
     let swapTotal: UInt64?
   }
-  struct Disk: Decodable {
+  struct Disk: Sendable {
     let mount: String
     let total: UInt64
     let used: UInt64
@@ -41,17 +39,17 @@ struct PulseSnapshot: Decodable, Sendable {
       return "\(PulseFormat.storage(used)) used · \(percent)%"
     }
   }
-  struct IO: Decodable {
+  struct IO: Sendable {
     let readRate: Double?
     let writeRate: Double?
   }
-  struct Thermal: Decodable {
+  struct Thermal: Sendable {
     let cpuTemp: Double?
     let gpuTemp: Double?
     let batteryTemp: Double?
     let batteryPower: Double?
   }
-  struct Battery: Decodable {
+  struct Battery: Sendable {
     let percent: Double?
     let status: String?
     let timeLeft: String?
@@ -94,8 +92,6 @@ struct PulseSnapshot: Decodable, Sendable {
 
   let uptime: String?
   let hardware: Hardware?
-  let healthScore: Int?
-  let healthScoreMsg: String?
   let cpu: CPU?
   let gpu: [GPU]?
   let memory: Memory?
@@ -106,28 +102,6 @@ struct PulseSnapshot: Decodable, Sendable {
 
   var startupDisk: Disk? { disks?.first { $0.mount == "/" && $0.total > 0 } }
   var graphics: GPU? { gpu?.first { ($0.usage ?? -1) >= 0 } ?? gpu?.first }
-  var score: Int? { healthScore.flatMap { (0...100).contains($0) ? $0 : nil } }
-  var healthLabel: String {
-    guard score != nil, let message = healthScoreMsg else { return "" }
-    return message.prefix { $0 != ":" }.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-  }
-
-  var healthExplanation: String? {
-    guard score != nil else { return nil }
-    let pieces = healthScoreMsg?.split(
-      separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-    let reason = pieces?.dropFirst().first?.split(whereSeparator: \.isWhitespace)
-      .map { $0 == $0.uppercased() ? String($0) : $0.lowercased() }
-      .joined(separator: " ")
-    return ["Mole CLI", healthLabel, reason].compactMap { $0 }.filter { !$0.isEmpty }.joined(
-      separator: " · ")
-  }
-
-  var tileStatus: String? {
-    guard let score else { return nil }
-    return healthLabel.isEmpty ? "\(score)/100" : "\(score) · \(healthLabel)"
-  }
-
   var temperature: (sensor: String, degrees: Double)? {
     for (label, value) in [
       ("CPU", thermal?.cpuTemp), ("GPU", thermal?.gpuTemp), ("battery", thermal?.batteryTemp),
@@ -137,18 +111,11 @@ struct PulseSnapshot: Decodable, Sendable {
     return nil
   }
 
-  static func decode(_ line: String) -> Self? {
-    let decoder = JSONDecoder()
-    decoder.keyDecodingStrategy = .convertFromSnakeCase
-    guard let data = try? decoder.decode(Self.self, from: Data(line.utf8)),
-      data.cpu?.usage != nil || (data.memory?.total ?? 0) > 0 || data.startupDisk != nil
-    else { return nil }
-    return data
-  }
 }
 
 struct PulseFrame: Sendable {
   let snapshot: PulseSnapshot
+  var health: PulseHealth? { PulseHealth(snapshot) }
   let gpu: Double?
   let speed: NetworkSpeed?
   let connection: String?
@@ -227,8 +194,11 @@ actor PulseSampler {
   private var processes = PulseProcesses()
   private var sensors = PulseSensorReader()
 
-  func read(_ line: String) -> PulseFrame? {
-    guard let snapshot = PulseSnapshot.decode(line) else { return nil }
+  private lazy var native = PulseNativeSampler()
+
+  func read() -> PulseFrame {
+    let readings = sensors.sample()
+    let snapshot = native.sample(sensors: readings)
     let thermal: String
     switch ProcessInfo.processInfo.thermalState {
     case .nominal: thermal = "normal"
@@ -239,9 +209,9 @@ actor PulseSampler {
     }
     let usage = snapshot.graphics?.usage.flatMap { (0...100).contains($0) ? $0 : nil }
     return PulseFrame(
-      snapshot: snapshot, gpu: Self.gpuUsage() ?? usage, speed: network.sample(),
+      snapshot: snapshot, gpu: usage, speed: network.sample(),
       connection: Self.connection(), thermalState: thermal, processes: processes.sample(),
-      activity: PulseActivity.read(), sensors: sensors.sample(),
+      activity: PulseActivity.read(), sensors: readings,
       lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
   }
 

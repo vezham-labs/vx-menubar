@@ -41,7 +41,7 @@ struct PanelView: View {
             localView = .clean
           }
         } else if localView == .clean {
-          CleanView(clean: model.clean)
+          CleanView(clean: model.clean, totals: model.totals)
         } else {
           QuickControls(link: link, showLink: $model.showLink)
           if !connectedMacs.isEmpty {
