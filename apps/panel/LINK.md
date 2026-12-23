@@ -137,6 +137,23 @@ We sent a 100-point move to the local Link receiver, then moved 50 points back a
 
 Before the change, two of four Air turns and three of four Dell turns returned to the starting page. We repeated the original Dell recording because its title samples were unreadable and one gesture missed the spread route. The updated receiver kept the requested spread on all eight partial retreats. On 22 → 24 in the consecutive run, Preview still showed 25 for two sampled frames on the Air and four on the Dell. The strict frame check failed on both displays. The largest sample gap was 166.7 ms. Shorter defects may have escaped capture.
 
+##### Follow-up on the committed receiver
+
+We repeated the 16 consecutive turns and four partial retreats against `0cbaf8e`. We added four cases where a new stationary contact began during the turn before the first contact sent a lift. Each display used its own reference titles.
+
+| Display      | Samples | Final selection and colors | Turns showing the adjacent number | White frames | Frames showing 25 on the ordinary 22 → 24 turn |
+| ------------ | ------: | -------------------------: | --------------------------------: | -----------: | ---------------------------------------------: |
+| Air Retina   |     790 |                      24/24 |                             20/24 |            1 |                                              3 |
+| Dell SE2726D |     719 |                      24/24 |                             17/24 |           16 |                                              5 |
+
+On the Air, a partial retreat from 10 to 12 briefly left the right side white. Two Dell recordings had unreadable toolbar titles during the first five turns. We retained their page checks separately. One had nine white samples on a partial retreat from 22 to 24. The other had 16 across five turns, including two ordinary turns. Increasing the reference delay and reversing the order left the same first five titles unreadable and 16 white samples. The strict check still fails. Reaching the correct final page does not guarantee that every intermediate frame was correct.
+
+For the Dell row we moved the five turns starting on pages 10 to 18 after the other eleven ordinary turns. The window title dimmed when Preview lost focus. We retained the title crops and collected an independent set of focused references for pages 10 through 27. For each page we took the smaller mean absolute error across its two appearances, then compared the two best distinct page numbers. Each appearance used only pixels whose intensity varied by more than 35 across its references. We still required error below 1 and a lead above 1. This identified 603 focused and 116 dimmed samples without changing any previously recognized number. No samples were discarded. The largest gap between samples was 50 ms on the Air and 111.1 ms on the Dell.
+
+All 32 ordinary swipes in the matched runs finished on the intended selection without white samples. Each display showed a white right page for one sample on a partial retreat from 10 to 12. The remaining 15 white samples came from two Dell turns with an interrupted contact, including one sample before the spread changed. The recordings establish a remaining rendering problem but do not isolate its cause.
+
+In a separate Air experiment, requesting the same thumbnail twice changed the page on only two of 16 turns. Another test revealed the far page first. The sidebar still reported the old selection when the new pair was visible, so the test stopped before modifying the selection. Panel leaves the sidebar alone.
+
 ##### Sequential counter checks on 24 December 2026
 
 On the Air, repeating 22 → 24 and 25 → 23 after Preview had painted both spreads concealed a rendering problem. Showing the desired page through its content group left no white frames in that short test. Over consecutive spreads it left at least one white sample on all 16 Air turns and on 8 of 16 Dell turns. Directly showing the intended page twice also left white frames on all 16 Air turns. Inspecting the partner’s content geometry before showing the intended page left white frames on 7 of 16 Dell turns. Using the deepest available Show action on the partner after revealing the far page left the wrong final selection on all seven Dell turns ending on pages with selectable text. None of these alternatives is enabled.
