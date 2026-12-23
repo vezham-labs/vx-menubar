@@ -2,6 +2,22 @@
 
 Pulse uses native macOS readings and Panel’s own score. Mole Desktop is a visual reference. Pulse never launches Mole or reads its stored data. These readings stay on this Mac.
 
+## Air dashboard follow-up
+
+Pulse and Mole Desktop were checked on the same M1 Air with the menus opened in turn and both process views sampled together. The health formula, CPU windows and native Liquid Glass controls stay in place. The two apps can have different update times. Clean and its local history remain independent of Mole Desktop.
+
+| Area                       | Behavior and evidence on this Air                                                                                                                                                                                                                                                                                                                    |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Battery level              | The fill uses the displayed percentage. On the Air, 13% with the adapter attached and charging paused was red. At 14% while charging the fill was green. Tests include 15%, the 20% boundary and Low Power Mode.                                                                                                                                     |
+| Battery condition          | macOS reported service recommended, 69% maximum capacity and 1,620 cycles. No service diagnosis is inferred from the percentage.                                                                                                                                                                                                                     |
+| Power flow                 | The charging sample showed a 24 W adapter supplying 21.8 W, 10.9 W to the system and 10.9 W to the battery. Pack voltage times current was 11.9 W. Those two measurements have independent sampling windows. An unplugged sample measured 13.18 W from the battery.                                                                                  |
+| Chip and storage           | The Air reported four efficiency, four performance and seven GPU cores. The Neural Engine reported 0 W idle. DRAM power varied by sample. The model identifier, active frequencies, power, SMART and small transfers were visible. The fanless Air has no Super cores.                                                                               |
+| Alerts                     | Check Now returned a live CPU reading without requesting permission or sending a notification. A separate opt-in alert checks CPU ticks every two seconds. Deterministic tests cover 30 seconds of sustained 85% load, recovery, invalid readings and gaps. The dashboard advisory uses existing full frames.                                        |
+| Processes                  | The WindowServer inspector was read-only. Rex Server included 74 login helpers and 149 processes. Pulse and Mole showed 531 MB after sampling. After the final build, Terminal measured 51.6 MB in the native sampler and 52 MB in Mole. All 500 sampled PIDs were unique.                                                                           |
+| Sustained process activity | A task using at least 100% CPU for five minutes or at least 35% of measured process energy for 30 seconds gets additional feedback. Histories are local to each open menu and track groups separately from PIDs. Tests cover gaps, stale reports and identity changes. Energy share is a percentage of the energy measured across sampled processes. |
+
+The two launchd services observed in the earlier comparison use an exact system path, matching ownership, creation times and two kernel coalition IDs. One unambiguous running app must match. Otherwise the helper stays separate from that app. This display attribution does not grant control over helpers. The read-only request uses Apple's [XNU process interface](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info_private.h) and [coalition definitions](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/coalition.h). It is outside the public SDK contract, as are the optional chip energy probes.
+
 ## Pulse and Mole Desktop
 
 Compare the compact and expanded views on the same Mac. The table covers the 15 areas of the menu comparison. Entries describe the evidence available for each behavior.
@@ -24,7 +40,7 @@ Compare the compact and expanded views on the same Mac. The table covers the 15 
 | CPU             | Blue efficiency cores and green performance cores, active average clocks and temperature                        | Live M1 readings and residency tests                                                                                         |
 | Visual feedback | Plain status text, lowercase captions, memory fill, high CPU emphasis and dashes on overlapping upload segments | Live cards and synthetic overlap tests                                                                                       |
 
-Alerts remain opt-in for camera, microphone, Bluetooth accessories, disk space and Awake status. Low Lag operates independently of the Network details. Option-click always opens Panel controls. The Air has no fan.
+Alerts remain opt-in for camera, microphone, Bluetooth accessories, disk space, sustained CPU use and Awake status. Low Lag operates independently of the Network details. Option-click always opens Panel controls. The Air has no fan.
 
 ## Follow-up comparison on the M1 Air
 
@@ -63,7 +79,7 @@ The sixteen follow-up items below use macOS services, SwiftUI and AppKit. These 
 ## Sources and boundaries
 
 - Opening Pulse starts a local sampler. The first CPU and disk rate measurements need two samples. After warm-up it samples the full dashboard every 1.2 seconds. It reads CPU counters before other sensors and schedules each refresh from the previous deadline to limit drift. The score is blank if CPU activity, memory pressure or startup storage cannot be measured. Missing optional hardware contributes no deductions. Closing Pulse cancels sampling and retains only the short health label for up to a minute.
-- While Pulse is open, it also checks per-core CPU ticks every 300 ms. Only changes to the health assessment trigger an early redraw. These checks leave the disk baseline, process list and chart history untouched.
+- While Pulse is open, it also checks per-core CPU ticks every 300 ms. Changes to the health assessment and login sessions can trigger an early redraw. These checks leave the disk baseline and chart history untouched.
 - With a complete set of counters, Pulse compares five overlapping 1.2-second CPU measurements, ending 300 ms apart. If they span less than 35 percentage points it takes the median of the latest three. The total and bars come from that same measurement. This filters a single noisy crossing and can delay a genuine transition by one probe.
 - For wider swings, warm-up or missed probes, the adaptive calculation starts with about 1.8 seconds of ticks. Pulse compares 1.2-second and 2.4-second averages when both intervals are available. If the shorter average is at least 15 percentage points higher and the regular average is at most 50%, Pulse uses the shorter interval to catch a burst. If it is at least 15 points lower, Pulse uses the longer interval to smooth recovery. The CPU value, bars and score use the same interval. This can soften a brief peak or keep a reading elevated for part of a second after the burst ends.
 - Pulse starts at 100. It deducts 20 points when at most 10% of the startup disk and less than 30 GB are free, otherwise 10 for at most 20% and less than 50 GB. Elevated and critical memory pressure cost 10 and 20. Measured CPU usage costs 10 points above 50% and below 85%, or 20 at 85% and above. Pulse applies those cutoffs before rounding. A tile showing 85% can represent 84.9% or 85.1%. Click the Pulse heading to see more precision. CPU temperatures above 85°C or 95°C cost 10 or 20. Maximum battery capacity below 80% and a cycle count of at least 1,000 each cost 10.
@@ -138,7 +154,7 @@ The two menus ranked ChatGPT, Dia, WindowServer, Vezham Ark and Rex Server in th
 
 The sampler returned 429 distinct PIDs across 429 individual rows. All 74 protected login tasks remained read-only. Regression tests cover duplicate counting, recycled PIDs, mismatched owners, unrelated executables and nested helpers.
 
-The live controls opened all three history views, grouped and individual process lists, a Top drain inspection with refresh, battery details and the verified SMART status. No cleanup, network switch, forced thermal condition, permission change or battery policy change was needed. The last full Nx pass ran 370 Panel tests, 23 Display Kit tests and 35 Link Kit tests.
+The live controls opened all three history views, grouped and individual process lists, a Top drain inspection with refresh, battery details and the verified SMART status. No cleanup, network switch, forced thermal condition, permission change or battery policy change was needed. The last full Nx pass ran 394 Panel tests, 23 Display Kit tests and 35 Link Kit tests.
 
 ### Earlier health checks
 
