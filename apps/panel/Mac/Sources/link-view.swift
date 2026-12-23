@@ -221,6 +221,7 @@ private struct SavedMac: View {
     }.panelCard()
 
     if !confirming && peer.enabled {
+      HeadlessControl(access: link.headless, peer: peer).panelCard()
       InputSharing(link: link, peer: peer)
     }
   }

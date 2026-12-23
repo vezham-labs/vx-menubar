@@ -1,4 +1,5 @@
 import Foundation
+import LinkKit
 import Testing
 
 @testable import Panel
@@ -57,4 +58,39 @@ private let accepted =
       != HeadlessMac(
         id: id, host: mac.host, user: mac.user, fingerprint: "changed", automatic: true
       ).binding)
+}
+
+@Test @MainActor func headlessConnectionRequiresAnEnabledUnpausedPeer() throws {
+  let suite = "panel.link.headless.tests." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let peer = TrustedPeer(id: UUID(), name: "Test Mac", receiving: false, enabled: true)
+  let mac = HeadlessMac(
+    id: peer.id, host: "lab.local", user: "lab", fingerprint: examplePin, automatic: false)
+  defaults.set(try JSONEncoder().encode([peer.id: mac]), forKey: "panel.link.headless")
+  let access = HeadlessAccess(defaults: defaults)
+  access.connect(peer.id)
+  #expect(access.busy.isEmpty)
+  access.update(peers: [peer], online: [], active: true)
+  access.connect(peer.id)
+  #expect(access.busy == [peer.id])
+  access.update(peers: [peer], online: [], active: false)
+  #expect(access.busy.isEmpty)
+  access.connect(peer.id)
+  #expect(access.busy.isEmpty)
+  var disabled = peer
+  disabled.enabled = false
+  access.update(peers: [disabled], online: [], active: true)
+  access.connect(peer.id)
+  #expect(access.busy.isEmpty)
+  access.setAutomatic(peer.id, true)
+  #expect(HeadlessAccess(defaults: defaults).saved[peer.id]?.automatic == true)
+}
+
+@Test func headlessLoginRejectsControlCharactersBeforeStorage() {
+  let mac = HeadlessMac(
+    id: UUID(), host: "lab.local", user: "lab", fingerprint: examplePin, automatic: true)
+  for input in ["", "\n", "line\rbreak", "bad\0value", String(repeating: "x", count: 1024)] {
+    #expect(throws: HeadlessError.self) { try LoginVault.save(Data(input.utf8), for: mac) }
+  }
 }

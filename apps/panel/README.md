@@ -156,9 +156,22 @@ Bring Preview to the front on the receiving Mac. Place the pointer over the PDF 
 
 Use **Pause** for one Mac or **Pause All** for every connection. While controlling another Mac, press **Control–Option–Command–Delete** to return immediately and pause all connections on the controller. **Resume All** restores the previously enabled Macs. **Forget Mac** removes the local key and input permissions.
 
-A disconnect, sleep or lock ends a handoff. Enabled peers reconnect when both Macs are available again. **Retry** starts a new connection attempt. **Open Panel at login** starts Panel after sign-in. Link cannot control FileVault unlock or the macOS login screen.
+A disconnect, sleep or lock ends a handoff. Enabled peers reconnect when both Macs are available again. **Retry** starts a new connection attempt. **Open Panel at login** starts Panel after sign-in. Keyboard and pointer handoff resumes after login. For earlier access, use the optional Screen Sharing setup below.
 
 See [Mac-to-Mac release checks](LINK.md) for verification steps.
+
+### Headless login and Screen Sharing
+
+Use **Panel Settings → Link** or the saved Mac’s **Screen Sharing → Set Up** action on the controlling Mac. This option works over the local network even while Panel on the remote Mac is waiting for login.
+
+1. On the remote Apple silicon Mac with macOS 26 or newer, enable **Remote Login** and **Screen Sharing** for your account. Keep FileVault enabled. Make sure the network is available during startup.
+2. On the controlling Mac, connect once in Terminal using the remote short account name and Bonjour hostname, such as `ssh user@mac-mini.local`. Check the ED25519 fingerprint against the remote Mac before trusting it. Panel requires a matching OpenSSH known-host entry.
+3. Enter that hostname, account name and remote login password in Panel. **Connect after restart** opts this Mac into watching for FileVault when Link loses the connection. Choose **Open Screen Sharing** for a manual connection.
+4. When FileVault is waiting, approve the request using Touch ID or the controlling Mac’s password. Panel checks the SSH key again, sends the password only to the verified FileVault prompt and waits for Apple Screen Sharing. The native app handles its own login. Save its login there if offered. macOS can still require separate authentication.
+
+Panel keeps the encrypted password and a wrapped Secure Enclave key in a separate local Keychain item. The controlling Mac needs a Secure Enclave. Panel never puts the password in an SSH argument, a connection URL or a preference. **Edit → Remove Login** removes the stored credential. Forgetting the Mac removes it too. Update the saved login after changing the remote password.
+
+Automatic checks are limited to a short window after Link disconnects, starts or resumes. If the Mac stays offline longer, use **Open Screen Sharing**. Pausing Link or locking the controlling Mac cancels the check. A changed or missing host key stops the connection. Verify the Mac independently before setting it up again. This feature cannot turn on a powered-off Mac.
 
 ### Send a file, image or text
 

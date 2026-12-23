@@ -55,6 +55,7 @@ final class LinkModel: ObservableObject {
   var mirror: () -> Void = {}
   var media: (Int, Bool, Bool) -> Bool = { _, _, _ in false }
   var recordingShortcut: () -> Bool = { false }
+  let headless: HeadlessAccess
   private let secureInput: () -> Bool
   private let inputRoutes: InputRoutes
   private let defaults: UserDefaults
@@ -90,6 +91,7 @@ final class LinkModel: ObservableObject {
     secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() }
   ) {
     self.defaults = defaults
+    headless = HeadlessAccess(defaults: defaults)
     self.secureInput = secureInput
     inputRoutes = InputRoutes(defaults: defaults)
     pausedAll = defaults.bool(forKey: "panel.link.pausedAll")
@@ -189,6 +191,7 @@ final class LinkModel: ObservableObject {
 
   func shutdown() {
     started = false
+    headless.update(peers: [], online: [], active: false)
     timer?.cancel()
     pairing?.cancel()
     discovery.stop()
@@ -437,6 +440,7 @@ final class LinkModel: ObservableObject {
     directWiFi.remove(peer.id)
     defaults.removeObject(forKey: Self.directKey(peer.id))
     do {
+      try headless.remove(peer.id)
       try store.forget(peer.id)
     } catch { notice = error.localizedDescription }
     reload()
@@ -455,6 +459,8 @@ final class LinkModel: ObservableObject {
   }
 
   private func updateState() {
+    headless.update(
+      peers: peers, online: online, active: started && suspensions.isEmpty && !pausedAll)
     if controllingID != relay.controlling?.id { controllingID = relay.controlling?.id }
     if receivingID != relay.receiving { receivingID = relay.receiving }
     let next: State
