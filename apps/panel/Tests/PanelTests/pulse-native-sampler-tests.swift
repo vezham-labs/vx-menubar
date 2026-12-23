@@ -23,6 +23,56 @@ struct PulseNativeSamplerTests {
     #expect(first.diskIO(since: nil) == nil)
   }
 
+  @Test func rollingCPUFollowsBurstsAndRecoveryWithoutJumpingTwoBands() {
+    let start = ContinuousClock.now
+    var sampler = PulseNativeSampler()
+    var busy: UInt64 = 0
+    var idle: UInt64 = 0
+    var step = 0
+    func advance(_ load: UInt64) -> PulseSnapshot.CPU {
+      busy += load
+      idle += 100 - load
+      step += 1
+      let counters = Counters(
+        time: start + .milliseconds(step * 300),
+        cores: [.init(busy: busy, idle: idle)], drives: [:])
+      return sampler.sampleCPU(counters)
+    }
+    #expect(advance(20).usage == nil)
+    for _ in 1...6 { _ = advance(20) }
+    for expected in [33, 46, 59, 72, 85, 98] {
+      let cpu = advance(98)
+      #expect(cpu.displayedUsage == expected)
+      #expect(cpu.perCore == [Double(expected)])
+    }
+    for expected in [85, 72, 59, 46, 33, 20] {
+      let cpu = advance(20)
+      #expect(cpu.displayedUsage == expected)
+    }
+  }
+
+  @Test func rollingWindowWeightsRealTicksAndDropsStaleOrResetCores() {
+    let start = ContinuousClock.now
+    var window = PulseCPUWindow()
+    func sample(_ ms: Int, _ busy: UInt64, _ idle: UInt64, extraCore: Bool = false) -> Double? {
+      var cores = [Counters.Core(busy: busy, idle: idle)]
+      if extraCore { cores.append(.init(busy: 0, idle: 0)) }
+      return window.append(Counters(time: start + .milliseconds(ms), cores: cores, drives: [:]))?
+        .usage
+    }
+    #expect(sample(0, 0, 0) == nil)
+    #expect(sample(300, 0, 100) == 0)
+    #expect(sample(1200, 300, 100) == 75)
+    #expect(sample(1809, 300, 300) == 50)
+    #expect(sample(2100, 300, 400) == 50)
+    #expect(sample(2400, 250, 500) == nil)
+    #expect(sample(2700, 270, 580) == 20)
+    #expect(sample(3000, 300, 650, extraCore: true) == nil)
+    #expect(sample(3300, 320, 730) == nil)
+    #expect(sample(10_000, 500, 900) == nil)
+    #expect(sample(10_300, 560, 940) == 60)
+  }
+
   @Test func diskRatesIgnoreHotPlugAndUseActualElapsedSeconds() throws {
     let next = Counters(
       time: first.time + .seconds(2), cores: [],

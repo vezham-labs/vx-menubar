@@ -33,15 +33,38 @@ final class PulseModel: ObservableObject {
         let sample: PulseFrame
         if let read { sample = await read() } else { sample = await sampler.read() }
         guard let self, !Task.isCancelled else { return }
-        self.health = sample.health.map { ($0.summary, .now) }
         self.history.append(sample)
-        self.frame = sample
+        self.publish(sample)
         let next = cadence.next(started: start, finished: .now)
         do {
+          if read == nil {
+            for tick in cadence.cpuProbes(after: start, before: next) {
+              guard tick > .now else { continue }
+              try await Task.sleep(until: tick, clock: .continuous)
+              guard ContinuousClock.now + .milliseconds(50) < next else { break }
+              let cpu = await sampler.readCPU()
+              try Task.checkCancellation()
+              self.refreshCPU(cpu)
+            }
+          }
           try await Task.sleep(until: next, clock: .continuous)
         } catch { return }
       }
     }
+  }
+
+  private func publish(_ sample: PulseFrame) {
+    health = sample.health.map { ($0.summary, .now) }
+    frame = sample
+  }
+
+  // A probe only needs to redraw when the health assessment changes. Publish
+  // the measured CPU, per-core bars and assessment as one consistent frame.
+  func refreshCPU(_ cpu: PulseSnapshot.CPU) {
+    guard var sample = frame else { return }
+    let previous = sample.health
+    sample.snapshot.cpu = cpu
+    if sample.health != previous { publish(sample) }
   }
 
   func stop() {
@@ -57,11 +80,18 @@ final class PulseModel: ObservableObject {
 struct PulseCadence {
   private var deadline: ContinuousClock.Instant?
 
+  func cpuProbes(after start: ContinuousClock.Instant, before next: ContinuousClock.Instant)
+    -> [ContinuousClock.Instant]
+  {
+    guard next - start >= .seconds(1) else { return [] }
+    return (1...3).reversed().map { next - PulseCPUWindow.stride * $0 }
+  }
+
   mutating func next(
     started: ContinuousClock.Instant, finished: ContinuousClock.Instant
   ) -> ContinuousClock.Instant {
     let target =
-      deadline.map { max($0 + .milliseconds(1200), started + .seconds(1)) }
+      deadline.map { max($0 + PulseCPUWindow.stride * 4, started + .seconds(1)) }
       ?? (started + .milliseconds(350))
     let next = max(target, finished + .milliseconds(50))
     deadline = next

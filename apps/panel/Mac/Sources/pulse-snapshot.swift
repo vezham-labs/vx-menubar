@@ -98,7 +98,7 @@ struct PulseSnapshot: Sendable {
 
   let uptime: String?
   let hardware: Hardware?
-  let cpu: CPU?
+  var cpu: CPU?
   let gpu: [GPU]?
   let memory: Memory?
   let disks: [Disk]?
@@ -120,7 +120,7 @@ struct PulseSnapshot: Sendable {
 }
 
 struct PulseFrame: Sendable {
-  let snapshot: PulseSnapshot
+  var snapshot: PulseSnapshot
   var health: PulseHealth? { PulseHealth(snapshot) }
   let gpu: Double?
   let speed: NetworkSpeed?
@@ -202,9 +202,13 @@ actor PulseSampler {
 
   private lazy var native = PulseNativeSampler()
 
+  func readCPU() -> PulseSnapshot.CPU {
+    native.sampleCPU(.sample(includeDrives: false))
+  }
+
   func read() -> PulseFrame {
     // Read CPU ticks before variable-cost sensor queries shift the sampling window.
-    let counters = PulseNativeCounters.sample()
+    let counters = PulseNativeCounters.sample(includeDrives: true)
     let readings = sensors.sample()
     let snapshot = native.sample(counters: counters, sensors: readings)
     let thermal: String

@@ -3,19 +3,24 @@ import Foundation
 import IOKit
 
 struct PulseNativeSampler: Sendable {
-  private var previous: PulseNativeCounters?
+  private var previousDiskSample: PulseNativeCounters?
+  private var cpuWindow = PulseCPUWindow()
 
-  mutating func sample(counters: PulseNativeCounters, sensors: PulseSensors) -> PulseSnapshot {
-    defer { previous = counters }
-    let usage = counters.cpuUsage(since: previous)
-    let battery = sensors.battery
+  mutating func sampleCPU(_ counters: PulseNativeCounters) -> PulseSnapshot.CPU {
+    let usage = cpuWindow.append(counters)
     var load = 0.0
     let available = getloadavg(&load, 1) == 1
-    let cpu = PulseSnapshot.CPU(
+    return PulseSnapshot.CPU(
       usage: usage?.usage, perCore: usage?.perCore, perCoreEstimated: false,
       coreCount: counters.cores.isEmpty
         ? ProcessInfo.processInfo.processorCount : counters.cores.count,
       eCoreCount: Self.efficiencyCores, load1: available ? load : nil)
+  }
+
+  mutating func sample(counters: PulseNativeCounters, sensors: PulseSensors) -> PulseSnapshot {
+    defer { previousDiskSample = counters }
+    let cpu = sampleCPU(counters)
+    let battery = sensors.battery
     let gpu = PulseSnapshot.GPU(usage: PulseSampler.gpuUsage(), coreCount: Self.gpuCores)
     let thermal = PulseSnapshot.Thermal(
       cpuTemp: sensors.cpuTemperature, gpuTemp: sensors.gpuTemperature,
@@ -25,7 +30,7 @@ struct PulseNativeSampler: Sendable {
     return PulseSnapshot(
       uptime: Self.uptime(), hardware: Self.hardware, cpu: cpu, gpu: [gpu],
       memory: Self.memory(sensors.memory), disks: Self.startupDisk().map { [$0] },
-      diskIo: counters.diskIO(since: previous), thermal: thermal,
+      diskIo: counters.diskIO(since: previousDiskSample), thermal: thermal,
       batteries: battery.map { [$0.info] })
   }
 

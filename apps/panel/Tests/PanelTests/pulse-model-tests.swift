@@ -141,7 +141,13 @@ struct PulseModelTests {
       cadence.next(started: start + .milliseconds(began), finished: start + .milliseconds(ended))
         - start
     }
-    #expect(advance(0, 120) == .milliseconds(350))
+    let warmup = advance(0, 120)
+    #expect(warmup == .milliseconds(350))
+    #expect(cadence.cpuProbes(after: start, before: start + warmup).isEmpty)
+    let ticks = cadence.cpuProbes(
+      after: start + warmup, before: start + warmup + .milliseconds(1200))
+    #expect(
+      ticks.map { $0 - start } == [.milliseconds(650), .milliseconds(950), .milliseconds(1250)])
     #expect(advance(371, 460) == .milliseconds(1550))
     #expect(advance(1570, 1720) == .milliseconds(2750))
     #expect(advance(2750, 4110) == .milliseconds(4160))
@@ -164,8 +170,20 @@ struct PulseModelTests {
     }
     #expect(model.isPresented)
     #expect(model.frame?.health?.score == 80 && calls.withLock { $0 } == 1)
+    let initialHistory = model.history.memory
+    model.refreshCPU(try #require(PulseSnapshot.sample(cpu: 92).cpu))
+    #expect(model.frame?.snapshot.cpu?.displayedUsage == 92)
+    #expect(model.frame?.health?.score == 60)
+    #expect(model.frame?.health?.explanation == "low disk space −20 · CPU load −20")
+    #expect(model.recentHealth() == "60 · fair")
+    model.refreshCPU(try #require(PulseSnapshot.sample(cpu: 90).cpu))
+    #expect(model.frame?.snapshot.cpu?.displayedUsage == 92)
+    model.refreshCPU(try #require(PulseSnapshot.sample(cpu: 20).cpu))
+    #expect(model.frame?.health?.score == 80)
+    #expect(model.history.memory == initialHistory)
     model.stop()
     await job.value
+    model.refreshCPU(try #require(PulseSnapshot.sample(cpu: 92).cpu))
     #expect(model.job == nil && !model.isPresented && model.frame == nil)
     #expect(model.history.memory.isEmpty)
     #expect(model.recentHealth() == "80 · good")

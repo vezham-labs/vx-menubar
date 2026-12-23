@@ -2,8 +2,8 @@ import Darwin
 import Foundation
 import IOKit
 
-// vx-bot/NOTE: Sample cumulative counters once per frame on the Pulse worker.
-// A first reading or a long gap establishes a baseline, never a lifetime average.
+// vx-bot/NOTE: Only full dashboard samples read the drives. CPU probes between
+// them must leave the disk baseline and elapsed time alone.
 struct PulseNativeCounters: Sendable {
   struct Core: Sendable {
     let busy: UInt64
@@ -19,8 +19,8 @@ struct PulseNativeCounters: Sendable {
   let cores: [Core]
   let drives: [UInt64: Drive]
 
-  static func sample() -> Self {
-    Self(time: .now, cores: processorTicks(), drives: driveBytes())
+  static func sample(includeDrives: Bool) -> Self {
+    Self(time: .now, cores: processorTicks(), drives: includeDrives ? driveBytes() : [:])
   }
 
   private static func processorTicks() -> [Core] {
@@ -79,14 +79,17 @@ struct PulseNativeCounters: Sendable {
     return duration / .seconds(1)
   }
 
+  func continuesCPU(from previous: Self) -> Bool {
+    interval(since: previous) != nil && cores.count == previous.cores.count
+      && zip(cores, previous.cores).allSatisfy { $0.busy >= $1.busy && $0.idle >= $1.idle }
+  }
+
   func cpuUsage(since previous: Self?) -> (usage: Double, perCore: [Double])? {
-    guard let previous, interval(since: previous) != nil, cores.count == previous.cores.count
-    else { return nil }
+    guard let previous, continuesCPU(from: previous) else { return nil }
     var percentages = [Double]()
     var busy = 0.0
     var total = 0.0
     for (current, prior) in zip(cores, previous.cores) {
-      guard current.busy >= prior.busy, current.idle >= prior.idle else { return nil }
       let active = Double(current.busy - prior.busy)
       let ticks = active + Double(current.idle - prior.idle)
       busy += active
@@ -112,5 +115,23 @@ struct PulseNativeCounters: Sendable {
     }
     guard matched else { return nil }
     return .init(readRate: read / seconds / 1_000_000, writeRate: written / seconds / 1_000_000)
+  }
+}
+
+// Use cumulative ticks over six 300 ms intervals. Allow half a tick of scheduler
+// jitter at the boundary. A missed probe changes the spacing, not the weighting.
+struct PulseCPUWindow {
+  static let stride = Duration.milliseconds(300)
+  private var samples = [PulseNativeCounters]()
+
+  mutating func append(_ current: PulseNativeCounters) -> (usage: Double, perCore: [Double])? {
+    if let last = samples.last, !current.continuesCPU(from: last) {
+      samples.removeAll(keepingCapacity: true)
+    }
+    let cutoff = current.time - Self.stride * 6 - Self.stride / 2
+    samples.removeAll { $0.time < cutoff }
+    let usage = current.cpuUsage(since: samples.first)
+    samples.append(current)
+    return usage
   }
 }
