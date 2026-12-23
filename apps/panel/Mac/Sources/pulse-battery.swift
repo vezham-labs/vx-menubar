@@ -35,6 +35,24 @@ struct PulseBattery: View {
   private var color: Color {
     Self.fill(level: level, charging: charging, lowPower: frame.lowPower)
   }
+  private var help: String {
+    var lines = [expanded ? "Hide battery details" : "Show battery health, temperature and power"]
+    if let condition = battery.health { lines.append("Condition · " + condition) }
+    if let value = frame.snapshot.thermal?.batteryTemp, (1...100).contains(value) {
+      lines.append(String(format: "Battery temperature %.1f°C", value))
+    }
+    if let watts = frame.sensors.systemWatts {
+      lines.append(String(format: "System power %.1f W", watts))
+    }
+    if let volts = frame.sensors.batteryVolts {
+      lines.append(String(format: "Battery voltage %.2f V", volts))
+    }
+    if let amps = frame.sensors.batteryAmps {
+      lines.append(String(format: "Battery current %.3f A", amps))
+    }
+    return lines.joined(separator: "\n")
+  }
+
   private var summary: String {
     let time = battery.estimate(to: frame.sensors.chargeLimit) ?? battery.timeEstimate
     let power = frame.batteryWatts.flatMap { $0 >= 0.05 ? String(format: "%.1f W", $0) : nil }
@@ -90,7 +108,7 @@ struct PulseBattery: View {
       .buttonStyle(.plain)
       .accessibilityElement(children: .combine)
       .accessibilityHint(expanded ? "Hide battery details" : "Show battery details")
-      .help(expanded ? "Hide battery details" : "Show battery health, temperature and power")
+      .help(help)
       if expanded { details }
     }
     .panelGlass(in: PanelView.cardShape, interactive: false)
@@ -125,6 +143,7 @@ struct PulseBattery: View {
       }
       if let adapter = frame.sensors.adapterWatts {
         row("adapter rating", value: "\(adapter) W")
+          .help("Maximum wattage reported by the connected adapter.")
       }
       let flow = frame.sensors.battery?.flow
       if let watts = flow?.adapterWatts {
@@ -135,6 +154,7 @@ struct PulseBattery: View {
       }
       if let watts = flow?.batteryWatts, abs(watts) >= 0.05 {
         row(watts < 0 ? "from battery" : "to battery", value: String(format: "%.1f W", abs(watts)))
+          .help("Battery contribution reported by the Mac’s power controller.")
       }
       if let volts = frame.sensors.batteryVolts {
         row("battery voltage", value: String(format: "%.2f V", volts))
@@ -146,6 +166,8 @@ struct PulseBattery: View {
         let amps = frame.sensors.batteryAmps ?? 0
         let title = amps < 0 ? "discharge power" : amps > 0 ? "charging power" : "battery power"
         row(title, value: String(format: "%.1f W", watts))
+          .help(
+            "Battery pack voltage × current. The power controller samples energy flow separately.")
         if history.power.count > 1, history.power.contains(where: { $0 >= 0.05 }) {
           PulseTrend(series: history.power, color: color, autoscale: true)
             .frame(height: 20).help("Recent battery power")

@@ -81,7 +81,11 @@ struct PulseProcessGroups {
       return matches.count == 1 ? matches.first : nil
     }
 
+    let systemClients = PulseResourceGroup.clients(
+      readings: readings, appPaths: appPaths, user: user)
+
     func appOwner(_ pid: Int32) -> Int32? {
+      if let owner = systemClients[pid] { return owner }
       var root: Int32?
       var ancestor = pid
       for _ in 0..<32 {
