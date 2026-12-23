@@ -1,7 +1,11 @@
 import Foundation
 
 enum PulseAlert: String, CaseIterable, Sendable {
-  case camera, microphone, battery, disk
+  case camera, microphone, battery, disk, awake
+
+  static var readings: [Self] { allCases.filter { $0 != .awake } }
+
+  var group: Self { self == .microphone ? .camera : self }
 
   var title: String {
     switch self {
@@ -9,14 +13,16 @@ enum PulseAlert: String, CaseIterable, Sendable {
     case .microphone: "Microphone in use"
     case .battery: "Low Bluetooth accessory battery"
     case .disk: "Low startup disk space"
+    case .awake: "Awake status changes"
     }
   }
 
-  var interval: Duration {
+  var interval: Duration? {
     switch self {
     case .camera, .microphone: .seconds(2)
     case .battery: .seconds(120)
     case .disk: .seconds(300)
+    case .awake: nil
     }
   }
 }
@@ -31,6 +37,23 @@ struct PulseNotice: Sendable, Equatable {
   let kind: PulseAlert
   var appID: String?
   var detail: String?
+  var both = false
+
+  // vx-bot/NOTE: Never attribute one device to the other device’s owner.
+  // Mute stays scoped to a known bundle, including in a combined notification.
+  static func grouped(_ starts: [Self]) -> [Self] {
+    let cameras = Set(starts.filter { $0.kind == .camera }.map(\.appID))
+    let microphones = Set(starts.filter { $0.kind == .microphone }.map(\.appID))
+    let shared = cameras.intersection(microphones)
+    return starts.compactMap { notice in
+      guard shared.contains(notice.appID) else { return notice }
+      switch notice.kind {
+      case .camera: return PulseNotice(kind: .camera, appID: notice.appID, both: true)
+      case .microphone: return nil
+      default: return notice
+      }
+    }
+  }
 }
 
 struct PulseAlertGate {

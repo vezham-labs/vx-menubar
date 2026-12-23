@@ -39,6 +39,7 @@ struct PulseAlertCheck: Equatable {
     case .microphone: "Microphone"
     case .battery: "Bluetooth"
     case .disk: "Startup disk"
+    case .awake: "Awake"
     }
   }
 }
@@ -77,7 +78,7 @@ struct PulseAlertCheckView: View {
       results = []
       let source = PulseAlertReader()
       var checks: [PulseAlertCheck] = []
-      for kind in PulseAlert.allCases {
+      for kind in PulseAlert.readings {
         guard !Task.isCancelled else { return }
         let reading = await source.read(kind)
         checks.append(PulseAlertCheck(kind, reading, muted: muted))

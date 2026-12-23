@@ -9,6 +9,7 @@ actor PulseAlertReader {
 
   func read(_ kind: PulseAlert) -> PulseReading? {
     switch kind {
+    case .awake: return nil
     case .camera:
       let devices = cameras.devices.filter(\.isConnected)
       guard !devices.isEmpty else { return nil }

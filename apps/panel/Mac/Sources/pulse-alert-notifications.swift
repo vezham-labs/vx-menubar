@@ -34,9 +34,10 @@ extension PulseAlerts: UNUserNotificationCenterDelegate {
 
   static func notify(_ notice: PulseNotice) async {
     let content = UNMutableNotificationContent()
-    content.title = notice.kind.title
+    content.title = notice.both ? "Camera and microphone in use" : notice.kind.title
     if let id = notice.appID {
-      content.body = appName(id) + " started using your " + notice.kind.rawValue + "."
+      let devices = notice.both ? "camera and microphone" : notice.kind.rawValue
+      content.body = appName(id) + " started using your " + devices + "."
       content.categoryIdentifier = category
       content.userInfo = ["app": id]
     } else if let detail = notice.detail {

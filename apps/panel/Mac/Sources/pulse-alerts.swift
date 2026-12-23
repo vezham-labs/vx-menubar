@@ -18,6 +18,7 @@ final class PulseAlerts: NSObject, ObservableObject {
   private let send: Send
   private var running = false
   private var permission: Task<Void, Never>?
+  private var gates = [PulseAlert: PulseAlertGate]()
   private var monitors: [PulseAlert: Task<Void, Never>] = [:]
 
   override convenience init() {
@@ -48,6 +49,7 @@ final class PulseAlerts: NSObject, ObservableObject {
     checking = false
     for task in monitors.values { task.cancel() }
     monitors.removeAll()
+    gates.removeAll()
   }
 
   func set(_ kind: PulseAlert, enabled value: Bool) {
@@ -55,8 +57,11 @@ final class PulseAlerts: NSObject, ObservableObject {
     if value {
       checkAccess(enabling: kind)
     } else {
-      monitors.removeValue(forKey: kind)?.cancel()
       enabled.remove(kind)
+      gates[kind] = nil
+      if !enabled.contains(where: { $0.group == kind.group }) {
+        monitors.removeValue(forKey: kind.group)?.cancel()
+      }
       save()
     }
   }
@@ -87,32 +92,64 @@ final class PulseAlerts: NSObject, ObservableObject {
       guard allowed else {
         for task in monitors.values { task.cancel() }
         monitors.removeAll()
+        gates.removeAll()
         return
       }
       if let kind {
         enabled.insert(kind)
         save()
       }
-      for kind in enabled where monitors[kind] == nil {
-        monitors[kind] = monitor(kind)
+      for group in Set(enabled.map(\.group)) where monitors[group] == nil {
+        if let interval = group.interval { monitors[group] = monitor(group, interval: interval) }
       }
     }
   }
 
-  private func monitor(_ kind: PulseAlert) -> Task<Void, Never> {
+  func awakeChanged(_ body: String) {
+    guard running, !blocked, enabled.contains(.awake) else { return }
+    Task { [weak self] in
+      guard let self, running, !blocked, enabled.contains(.awake) else { return }
+      await send(PulseNotice(kind: .awake, detail: body))
+    }
+  }
+
+  private func monitor(_ group: PulseAlert, interval: Duration) -> Task<Void, Never> {
     Task { [weak self, sample] in
-      var gate = PulseAlertGate()
       let source = PulseAlertReader()
+      let kinds = PulseAlert.readings.filter { $0.group == group }
       while !Task.isCancelled {
-        let reading: PulseReading?
-        if let sample { reading = await sample(kind) } else { reading = await source.read(kind) }
-        guard !Task.isCancelled, let muted = self?.muted else { return }
-        for notice in gate.changes(kind, reading: reading, muted: muted) {
+        var readings = [PulseAlert: PulseReading]()
+        for kind in kinds where self?.enabled.contains(kind) == true {
           guard !Task.isCancelled else { return }
-          await self?.send(notice)
+          if let sample {
+            readings[kind] = await sample(kind)
+          } else {
+            readings[kind] = await source.read(kind)
+          }
         }
-        try? await Task.sleep(for: kind.interval, tolerance: kind.interval / 10)
+        guard !Task.isCancelled, let pending = self?.notices(kinds, readings: readings) else {
+          return
+        }
+        for notice in pending {
+          guard !Task.isCancelled else { return }
+          guard self?.enabled.contains(notice.kind) == true else { continue }
+          if let id = notice.appID, self?.muted.contains(id) == true { continue }
+          var current = notice
+          if self?.enabled.contains(.microphone) != true { current.both = false }
+          await self?.send(current)
+        }
+        try? await Task.sleep(for: interval, tolerance: interval / 10)
       }
     }
+  }
+
+  private func notices(_ kinds: [PulseAlert], readings: [PulseAlert: PulseReading]) -> [PulseNotice]
+  {
+    var notices = [PulseNotice]()
+    for kind in kinds where enabled.contains(kind) {
+      notices += gates[kind, default: PulseAlertGate()].changes(
+        kind, reading: readings[kind], muted: muted)
+    }
+    return PulseNotice.grouped(notices)
   }
 }

@@ -22,9 +22,9 @@ final class EventTap {
     return mask
   }
 
-  func install(includeInput: Bool) -> Bool {
+  func install(includeInput: Bool, additional: CGEventMask = 0) -> Bool {
     remove()
-    let mask = Self.eventMask(includeInput: includeInput)
+    let mask = Self.eventMask(includeInput: includeInput) | additional
     guard
       let tap = CGEvent.tapCreate(
         tap: .cgSessionEventTap, place: .headInsertEventTap,

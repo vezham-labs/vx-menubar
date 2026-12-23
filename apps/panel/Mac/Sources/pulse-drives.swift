@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PulseDrives: View {
   @AppStorage("pulse.ignoredVolumes") private var exclusions = Data()
+  @AppStorage("pulse.diskImagesOnly") private var imagesOnly = false
   @State private var volumes = [PulseVolume]()
   @State private var refresh = 0
   @State private var working = false
@@ -13,13 +14,18 @@ struct PulseDrives: View {
   }
 
   var body: some View {
-    let devices = PulseDrive.available(volumes, ignoring: ignored)
+    let devices = PulseDrive.available(volumes, ignoring: ignored, imagesOnly: imagesOnly)
     let images = devices.filter(\.image)
     Menu {
-      if volumes.isEmpty { Text("No ejectable drives") }
+      Toggle("Show Only Disk Images", isOn: $imagesOnly)
+        .help("Hide external disks and exclude them from Eject All")
+      Divider()
+      if devices.isEmpty { Text(imagesOnly ? "No ejectable disk images" : "No ejectable drives") }
       if !devices.isEmpty {
         Button("Eject All…") { pending = devices }
-        Button("Disk Images Only…") { pending = images }.disabled(images.isEmpty)
+        if !imagesOnly {
+          Button("Eject Disk Images…") { pending = images }.disabled(images.isEmpty)
+        }
         Divider()
         ForEach(devices) { drive in
           Button("Eject " + drive.name) { eject([drive]) }
@@ -87,7 +93,7 @@ struct PulseDrives: View {
   }
 
   private func eject(_ targets: [PulseDrive]) {
-    let valid = PulseDrive.available(volumes, ignoring: ignored)
+    let valid = PulseDrive.available(volumes, ignoring: ignored, imagesOnly: imagesOnly)
     guard !working, !targets.isEmpty, targets.allSatisfy(valid.contains) else { return }
     working = true
     Task {

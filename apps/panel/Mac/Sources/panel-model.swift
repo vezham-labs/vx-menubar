@@ -43,7 +43,7 @@ final class PanelModel: ObservableObject {
   }
 
   func toggleAwake() {
-    if pulse.tools.enabled {
+    if pulse.tools.sessionActive {
       pulse.tools.shutdown()
     } else {
       pulse.tools.begin(pulseOptions.mode, duration: pulseOptions.duration)
@@ -110,6 +110,7 @@ final class PanelModel: ObservableObject {
     preferences = Preferences(defaults: defaults, key: "panel.options")
     options = preferences.read(or: PanelOptions())
     shouldRestore = launch && options.startup == .restore
+    pulse.tools.onNotice = { [weak self] body in self?.alerts.awakeChanged(body) }
     cleaner.onActivity = { [weak self] in self?.link.setCleaningScreen($0) }
     clean.onFinished = { [weak self] summary in
       guard let amount = summary.cleanedSpace else { return }

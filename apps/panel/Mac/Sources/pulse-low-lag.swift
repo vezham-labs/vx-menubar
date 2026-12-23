@@ -9,6 +9,9 @@ final class PulseLowLag: ObservableObject {
   @Published var message: String?
   var needsRecoveryControl: Bool { phase != .off || message != nil }
 
+  typealias Watch = (@escaping @MainActor () -> Void) throws -> AnyObject
+  private let watch: Watch?
+  private var networkWatch: AnyObject?
   private let wifi: () -> Bool
   private let awdl: () -> Bool?
   private let open: (Bool) throws -> any PulseLagSession
@@ -23,6 +26,7 @@ final class PulseLowLag: ObservableObject {
   convenience init() {
     self.init(
       wifi: { PulseLagWatchdog.radioOn }, awdl: { PulseLagWatchdog.interfaceUp },
+      watch: { try PulseWiFiWatch(changed: $0) },
       open: { try PulseLagWatchdog(restoreOnly: $0) })
     observer = NSWorkspace.shared.notificationCenter.publisher(
       for: NSWorkspace.willSleepNotification
@@ -33,8 +37,9 @@ final class PulseLowLag: ObservableObject {
   init(
     wifi: @escaping () -> Bool, awdl: @escaping () -> Bool?,
     clock: @escaping () -> ContinuousClock.Instant = { .now },
-    open: @escaping (Bool) throws -> any PulseLagSession
+    watch: Watch? = nil, open: @escaping (Bool) throws -> any PulseLagSession
   ) {
+    self.watch = watch
     self.wifi = wifi
     self.awdl = awdl
     self.clock = clock
@@ -67,9 +72,22 @@ final class PulseLowLag: ObservableObject {
       phase = .off
       return
     }
+    if !retry {
+      do {
+        networkWatch = try watch? { [weak self] in
+          guard let self, self.phase == .active || self.phase == .requesting else { return }
+          self.stop()
+          self.message = "Wi-Fi changed. Low Lag is stopping and restoring peer-to-peer Wi-Fi."
+        }
+      } catch {
+        message = "Couldn’t monitor Wi-Fi changes. Low Lag stayed off."
+        return
+      }
+    }
     do {
       session = try open(retry)
     } catch {
+      networkWatch = nil
       message = "Couldn’t start the administrator request."
       return
     }
@@ -89,6 +107,7 @@ final class PulseLowLag: ObservableObject {
     guard let session else { return }
     if let result = session.result {
       session.release()
+      networkWatch = nil
       self.session = nil
       monitor?.cancel()
       monitor = nil
@@ -121,11 +140,13 @@ final class PulseLowLag: ObservableObject {
 
   func stop() {
     guard phase == .requesting || phase == .active else { return }
+    networkWatch = nil
     session?.release()
     phase = .stopping
   }
 
   func shutdown() {
+    networkWatch = nil
     session?.release()
     monitor?.cancel()
     monitor = nil

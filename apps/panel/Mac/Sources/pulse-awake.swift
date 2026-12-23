@@ -6,6 +6,41 @@ struct PulseDeskState: Equatable {
   let externalDisplay: Bool
   let thermal: ProcessInfo.ThermalState
 
+  var battery: Int?
+
+  enum Pause: String {
+    case battery = "Battery is at 10% or below. Connect power to resume."
+    case power = "Connect power to resume closed-display mode."
+    case display = "Reconnect the external display to resume."
+    case heat = "Awake will resume when your Mac cools down."
+  }
+
+  func pause(for mode: AwakeMode, awaitingPower: Bool) -> Pause? {
+    if !powered && (awaitingPower || battery.map { $0 <= 10 } == true) { return .battery }
+    guard thermal == .nominal || thermal == .fair else { return .heat }
+    guard mode == .desk else { return nil }
+    if !powered { return .power }
+    if !externalDisplay { return .display }
+    return nil
+  }
+
+  private static func batteryLevel(_ info: CFTypeRef) -> Int? {
+    guard let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
+    else { return nil }
+    for source in list {
+      guard
+        let keys = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue()
+          as? [String: Any], keys[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+        keys[kIOPSIsPresentKey] as? Bool != false,
+        let current = keys[kIOPSCurrentCapacityKey] as? Double,
+        let maximum = keys[kIOPSMaxCapacityKey] as? Double, maximum > 0,
+        (0...maximum).contains(current)
+      else { continue }
+      return Int((100 * current / maximum).rounded())
+    }
+    return nil
+  }
+
   @MainActor static func current() -> Self {
     let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
     let source = info.flatMap {
@@ -21,7 +56,7 @@ struct PulseDeskState: Equatable {
     }
     return Self(
       powered: source == kIOPSACPowerValue, externalDisplay: external,
-      thermal: ProcessInfo.processInfo.thermalState)
+      thermal: ProcessInfo.processInfo.thermalState, battery: info.flatMap(batteryLevel))
   }
 
   var issue: String? {
@@ -42,7 +77,9 @@ struct PulseAwakeButton: View {
   var body: some View {
     Button(action: toggle) {
       Label {
-        if let deadline = tools.deadline {
+        if tools.paused != nil {
+          Text("Paused")
+        } else if let deadline = tools.deadline {
           TimelineView(.periodic(from: .now, by: 1)) { context in
             Text(Self.remaining(deadline.timeIntervalSince(context.date))).monospacedDigit()
           }
@@ -50,16 +87,19 @@ struct PulseAwakeButton: View {
           Text(tools.enabled ? (tools.activeClients.isEmpty ? "On" : "AI") : "Awake")
         }
       } icon: {
-        Image(systemName: tools.enabled ? "cup.and.saucer.fill" : "cup.and.saucer")
+        Image(
+          systemName: tools.paused != nil
+            ? "pause.circle" : (tools.enabled ? "cup.and.saucer.fill" : "cup.and.saucer"))
       }
     }
     .foregroundStyle(tools.enabled ? Color.accentColor : .primary)
     .accessibilityLabel("Awake")
-    .accessibilityValue(tools.enabled ? help : "Off")
+    .accessibilityValue(tools.sessionActive ? help : "Off")
     .help(help)
   }
 
   private var help: String {
+    if let reason = tools.paused { return reason.rawValue + " Click to cancel Awake." }
     if !tools.enabled { return options.mode.rawValue + " · " + options.duration.title }
     if !tools.activeClients.isEmpty {
       return "AI activity · " + tools.activeClients.joined(separator: ", ")

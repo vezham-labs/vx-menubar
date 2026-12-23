@@ -84,10 +84,13 @@ struct PulseDrive: Identifiable, Equatable, Sendable {
 
   // vx-bot/NOTE: Eject acts on the whole device. Ignore every sibling if one
   // volume was excluded, and recheck the exact mounts before each operation.
-  static func available(_ volumes: [PulseVolume], ignoring ignored: Set<String>) -> [Self] {
+  static func available(
+    _ volumes: [PulseVolume], ignoring ignored: Set<String>, imagesOnly: Bool = false
+  ) -> [Self] {
     Dictionary(grouping: volumes, by: \.device).compactMap { device, group in
       guard group.allSatisfy({ !ignored.contains($0.exclusion) }) else { return nil }
-      return Self(id: device, volumes: group)
+      let drive = Self(id: device, volumes: group)
+      return imagesOnly && !drive.image ? nil : drive
     }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
   }
 

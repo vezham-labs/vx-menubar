@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import OSLog
 import SwiftUI
 
@@ -42,13 +43,21 @@ final class PulseScreen: ObservableObject {
     lastApplication = NSWorkspace.shared.frontmostApplication
     remaining = duration.rawValue
     media.filter = { [weak self] type, event in
-      guard self?.active == true, type.rawValue == NSEvent.EventType.systemDefined.rawValue,
+      guard self?.active == true else { return false }
+      if type == .keyDown || type == .keyUp || type == .flagsChanged {
+        return Self.blocksFunctionKey(
+          Int(event.getIntegerValueField(.keyboardEventKeycode)), modifiers: event.flags)
+      }
+      guard type.rawValue == NSEvent.EventType.systemDefined.rawValue,
         let system = NSEvent(cgEvent: event), system.subtype.rawValue == 8
       else { return false }
       return Self.blocks(system.data1 >> 16)
     }
     media.interrupted = { [weak self] in self?.stop(.media) }
-    mediaBlocked = AXIsProcessTrusted() && media.install(includeInput: false)
+    let keys: CGEventMask =
+      1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue
+      | 1 << CGEventType.flagsChanged.rawValue
+    mediaBlocked = AXIsProcessTrusted() && media.install(includeInput: false, additional: keys)
     for screen in NSScreen.screens {
       let window = CleaningWindow(
         contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -97,9 +106,25 @@ final class PulseScreen: ObservableObject {
     }
   }
 
-  // vx-bot/NOTE: Suppress only volume, mute, brightness and keyboard backlight.
+  // vx-bot/NOTE: macOS can dispatch Dictation through F5 or a double press of
+  // Fn/Globe. Preserve modified shortcuts, including the user's exit gesture.
+  nonisolated static func blocksFunctionKey(_ key: Int, modifiers: CGEventFlags) -> Bool {
+    guard modifiers.intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift]).isEmpty
+    else { return false }
+    switch key {
+    case kVK_Function, kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7,
+      kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15,
+      kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20:
+      return true
+    default: return false
+    }
+  }
+
+  // vx-bot/NOTE: Suppress volume, mute, brightness, contrast and keyboard backlight.
   // Sleep, power, accessibility and session controls must remain available.
-  nonisolated static func blocks(_ key: Int) -> Bool { [0, 1, 2, 3, 7, 21, 22, 23].contains(key) }
+  nonisolated static func blocks(_ key: Int) -> Bool {
+    [0, 1, 2, 3, 7, 11, 12, 21, 22, 23].contains(key)
+  }
 
   // vx-bot/NOTE: AppKit can notify without changing the display layout.
   // Fail closed if the system cannot identify a covered display.
@@ -186,7 +211,9 @@ private struct CleaningNotice: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { cleaner.stop(.hold) }
       Text("Or press Esc to finish immediately").font(.callout)
-      if !cleaner.mediaBlocked { Text("Brightness and volume keys remain active.").font(.caption) }
+      if !cleaner.mediaBlocked {
+        Text("Some function and media keys remain active.").font(.caption)
+      }
     }.foregroundStyle(.white.opacity(0.55)).frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }
