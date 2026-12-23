@@ -5,6 +5,7 @@ struct PulseTiles: View {
   let history: PulseHistory
   let lag: PulseLowLag
   let linked: Bool
+  let networkColors: NetworkColors
 
   private var snapshot: PulseSnapshot { frame.snapshot }
 
@@ -98,7 +99,9 @@ struct PulseTiles: View {
       reading: frame.speed?.downloadText ?? "—",
       caption: frame.speed.map { "↑ " + $0.uploadText } ?? "Measuring…", captionWidth: 73
     ) {
-      PulseTrend(series: history.download, color: .cyan, secondary: history.upload)
+      PulseTrend(
+        series: history.download, color: networkColors.download.color,
+        secondary: history.upload, secondaryColor: networkColors.upload.color)
     }
     .overlay(alignment: .bottomTrailing) {
       PulseLowLagButton(lag: lag, linked: linked)
@@ -169,13 +172,19 @@ struct PulseTrend: View {
   let series: [Double]
   let color: Color
   var secondary = [Double]()
+  var secondaryColor: Color = .red
   var autoscale = false
+  @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
 
   var body: some View {
     Canvas { context, size in
       let maximum =
         secondary.isEmpty && !autoscale ? 100 : max(series.max() ?? 0, secondary.max() ?? 0, 1)
-      for (values, tint) in [(secondary, Color.mint), (series, color)] where !values.isEmpty {
+      let uploadDash: [CGFloat] = differentiate || color == secondaryColor ? [4, 3] : []
+      for (values, tint, dash) in [
+        (secondary, secondaryColor, uploadDash), (series, color, [CGFloat]()),
+      ]
+      where !values.isEmpty {
         var path = Path()
         let step = (size.width - 4) / CGFloat(max(values.count - 1, 1))
         for (i, value) in values.enumerated() {
@@ -186,7 +195,7 @@ struct PulseTrend: View {
         }
         context.stroke(
           path, with: .color(tint),
-          style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+          style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round, dash: dash))
         if let last = path.currentPoint {
           context.fill(
             Path(ellipseIn: CGRect(x: last.x - 2, y: last.y - 2, width: 4, height: 4)),

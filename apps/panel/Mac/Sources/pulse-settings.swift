@@ -69,7 +69,6 @@ struct PulseSettings: View {
         Text(
           "Choose up to four different readings. A dash means a sensor is unavailable. Accessory battery shows the lowest reported Bluetooth level."
         ).supporting()
-        Toggle("Show network speed", isOn: $model.showNetworkSpeed)
         Toggle("Show Panel icon beside readings", isOn: $model.pulseOptions.showIcon)
         Toggle("Animate icon with CPU usage", isOn: $model.pulseOptions.animateIcon)
           .disabled(
@@ -85,6 +84,7 @@ struct PulseSettings: View {
           "Option-click always opens Panel controls. Open Panel from Finder for Preferences. Set global shortcuts in Keyboard."
         ).supporting()
       }
+      NetworkSpeedSettings(model: model)
       PulseAlertSettings(alerts: model.alerts)
       Section("Awake") {
         Picker("Mode", selection: $model.pulseOptions.mode) {

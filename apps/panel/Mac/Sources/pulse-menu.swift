@@ -71,7 +71,7 @@ struct PulseMenuSample: Sendable {
 extension NetworkSpeedDisplay {
   static func readings(
     _ sample: PulseMenuSample?, metrics: [PulseMetric], speed: NetworkSpeed?, withSpeed: Bool,
-    trailingIcon: Bool = false
+    trailingIcon: Bool = false, colors: NetworkColors = NetworkColors()
   ) -> NSAttributedString {
     let selected = PulseMetric.selected(metrics)
     guard withSpeed || !selected.isEmpty else { return NSAttributedString(string: "") }
@@ -109,11 +109,22 @@ extension NetworkSpeedDisplay {
       style.minimumLineHeight = 10
       style.maximumLineHeight = 10
     }
-    return NSAttributedString(
+    let title = NSMutableAttributedString(
       string: rows.joined(separator: "\n"),
       attributes: [
         .font: NSFont.monospacedDigitSystemFont(ofSize: multi ? 9.5 : 12, weight: .medium),
         .paragraphStyle: style, .baselineOffset: multi ? -4.25 : 0.0,
       ])
+    if withSpeed, colors.useInMenuBar, let speed {
+      // vx-bot/NOTE: Each row begins with one tab. Use the row offsets even when
+      // both rates have the same text, and keep the other menu readings untinted.
+      title.addAttribute(
+        .foregroundColor, value: colors.download.native,
+        range: NSRange(location: 1, length: speed.downloadText.utf16.count))
+      title.addAttribute(
+        .foregroundColor, value: colors.upload.native,
+        range: NSRange(location: rows[0].utf16.count + 2, length: speed.uploadText.utf16.count))
+    }
+    return title
   }
 }

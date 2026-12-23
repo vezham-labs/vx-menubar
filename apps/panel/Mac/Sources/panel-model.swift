@@ -62,6 +62,10 @@ final class PanelModel: ObservableObject {
   let shortcuts: ShortcutModel
   var openPreferences: () -> Void = {}
   private let defaults: UserDefaults
+  private let colorPreferences: Preferences<NetworkColors>
+  @Published var networkColors: NetworkColors {
+    didSet { colorPreferences.write(networkColors) }
+  }
   private static let speedKey = "panel.showNetworkSpeed"
   @Published var showNetworkSpeed: Bool {
     didSet { defaults.set(showNetworkSpeed, forKey: Self.speedKey) }
@@ -92,6 +96,8 @@ final class PanelModel: ObservableObject {
     totals = PulseTotals(defaults: defaults)
     pulsePreferences = Preferences(defaults: defaults, key: "pulse.options")
     pulseOptions = pulsePreferences.read(or: PulseOptions())
+    colorPreferences = Preferences(defaults: defaults, key: "panel.networkColors")
+    networkColors = colorPreferences.read(or: NetworkColors())
     showNetworkSpeed = defaults.object(forKey: Self.speedKey) as? Bool ?? true
     link = LinkModel(defaults: defaults)
     shortcuts = ShortcutModel(defaults: defaults)

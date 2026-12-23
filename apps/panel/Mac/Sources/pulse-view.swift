@@ -50,7 +50,7 @@ struct PulseView: View {
             }.panelGlass(in: PanelView.cardShape, interactive: false)
             PulseTiles(
               frame: frame, history: pulse.history, lag: model.lag,
-              linked: !model.link.online.isEmpty
+              linked: !model.link.online.isEmpty, networkColors: model.networkColors
             )
             if let battery = frame.snapshot.batteries?.first, let percent = battery.percent {
               batteryCard(battery, percent, frame)

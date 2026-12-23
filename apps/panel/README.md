@@ -93,7 +93,11 @@ Custom shortcuts and optional F14/F15 brightness keys work independently of the 
 
 ### Network speed
 
-Panel shows download on the top line and upload on the bottom line, followed by any selected readings and the Panel or Link icon. Hover for the order. VoiceOver names both directions. Turn this off in **Preferences → Menu → Show network speed in the menu bar**. Hiding the icon also stops sampling.
+Panel shows download on the top line and upload on the bottom line, followed by any selected readings and the Panel or Link icon. Hover for the order. VoiceOver names both directions. The menu bar uses monochrome text by default.
+
+Under **Preferences → Menu → Network speed** or **Preferences → Pulse → Network speed**, choose separate **Download** and **Upload** colors. The Network graph in Pulse uses these colors even when menu bar speeds are hidden. Its numbers stay neutral. The upload line is dashed when both colors match or Differentiate Without Color is on.
+
+Turn on **Use colors in the menu bar** to apply the same colors to the two rates. **Reset Colors** restores green for download and red for upload and leaves the menu bar switches unchanged.
 
 The numbers show bytes per second on this Mac’s primary network interface, including local transfers. Panel samples macOS counters about once a second without sending test traffic. A dash means Panel is waiting for a measurement, for example after a connection change or wake. These rates measure current activity and can be zero on a fast connection.
 

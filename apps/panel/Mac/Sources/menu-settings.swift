@@ -10,11 +10,6 @@ struct MenuSettings: View {
         Picker("Menu bar icon", selection: $model.options.menuIcon) {
           ForEach(MenuIcon.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
         }
-        Toggle("Show network speed in the menu bar", isOn: $model.showNetworkSpeed)
-        Text(
-          "Download is on top and upload is below. Both include local transfers on this Mac’s primary connection."
-        )
-        .supporting()
         Picker("Settings button", selection: $model.options.footer) {
           ForEach(MenuFooter.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
         }
@@ -32,6 +27,7 @@ struct MenuSettings: View {
         Toggle("Show system sound", isOn: $model.options.showSystemAudio)
         Text("Choose which controls appear for each monitor in Displays.").supporting()
       }
+      NetworkSpeedSettings(model: model)
       Section("Sliders") {
         Toggle("Show percentages", isOn: $model.options.sliders.percentage)
         Toggle("Show tick marks", isOn: $model.options.sliders.ticks)
