@@ -58,8 +58,12 @@ struct PulseReadingsTests {
     #expect(PulseFrame.workload(nil) == nil)
     #expect(PulseFrame.workload(-1) == nil)
     #expect(PulseFrame.workload(0) == "idle")
-    #expect(PulseFrame.workload(15) == "light")
-    #expect(PulseFrame.workload(40) == "heavy")
-    #expect(PulseFrame.workload(100) == "intensive")
+    #expect(PulseFrame.workload(29.99) == "idle")
+    #expect(PulseFrame.workload(30) == "normal")
+    #expect(PulseFrame.workload(59.99) == "normal")
+    #expect(PulseFrame.workload(60) == "busy")
+    #expect(PulseFrame.workload(80) == "heavy")
+    #expect(PulseFrame.workload(100) == "heavy")
+    #expect(PulseFrame.workload(.nan) == nil)
   }
 }

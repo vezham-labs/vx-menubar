@@ -23,7 +23,7 @@ struct PulseBatteryCapacityTests {
 
   @Test func cachedValueRefreshesOnlyOnceAndFailuresBackOff() {
     let start = ContinuousClock.now
-    var cache = PulseBatteryCapacity.Cache()
+    var cache = PulseSystemReport<Int>.Cache(interval: .seconds(3600))
     let first = cache.begin(at: start)
     let duplicate = cache.begin(at: start + .seconds(2))
     #expect(first && !duplicate)

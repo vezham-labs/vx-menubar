@@ -27,11 +27,14 @@ struct PulseNativeSampler: Sendable {
       batteryTemp: battery?.temperature,
       batteryPower: sensors.batteryVolts.flatMap { volts in sensors.batteryAmps.map { volts * $0 } }
     )
+    let minutes = PulseMenuSampler.read("kern.boottime", into: timeval())
+      .map { (time(nil) - $0.tv_sec) / 60 }
     return PulseSnapshot(
-      uptime: Self.uptime(), hardware: Self.hardware, cpu: cpu, gpu: [gpu],
+      uptime: minutes.flatMap(Self.uptime), hardware: Self.hardware, cpu: cpu, gpu: [gpu],
       memory: Self.memory(sensors.memory), disks: Self.startupDisk().map { [$0] },
       diskIo: counters.diskIO(since: previousDiskSample), thermal: thermal,
-      batteries: battery.map { [$0.info] })
+      batteries: battery.map { [$0.info] }, uptimeMinutes: minutes,
+      driveHealth: PulseDriveHealth.report.current())
   }
 
   private static func string(_ name: String) -> String? {
@@ -76,9 +79,7 @@ struct PulseNativeSampler: Sendable {
       .takeRetainedValue() as? Int
   }()
 
-  private static func uptime() -> String? {
-    guard let boot = PulseMenuSampler.read("kern.boottime", into: timeval()) else { return nil }
-    let minutes = (time(nil) - boot.tv_sec) / 60
+  private static func uptime(_ minutes: Int) -> String? {
     guard minutes >= 0 else { return nil }
     let days = minutes >= 1440 ? "\(minutes / 1440)d " : ""
     return "\(days)\(minutes / 60 % 24)h \(minutes % 60)m"

@@ -109,6 +109,10 @@ struct PulseView: View {
             .minimumScaleFactor(0.8)
         }
       }
+      if snapshot.driveHealth == .failing {
+        Label("Drive failure risk · back up this Mac", systemImage: "exclamationmark.triangle.fill")
+          .font(.caption).foregroundStyle(.red)
+      }
       Text(specs.isEmpty ? "This Mac" : specs).font(.caption).foregroundStyle(.secondary)
         .lineLimit(1).minimumScaleFactor(0.8)
     }

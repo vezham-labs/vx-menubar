@@ -106,6 +106,9 @@ struct PulseSnapshot: Sendable {
   let thermal: Thermal?
   let batteries: [Battery]?
 
+  var uptimeMinutes: Int?
+  var driveHealth: PulseDriveHealth?
+
   var startupDisk: Disk? { disks?.first { $0.mount == "/" && $0.total > 0 } }
   var graphics: GPU? { gpu?.first { ($0.usage ?? -1) >= 0 } ?? gpu?.first }
   var temperature: (sensor: String, degrees: Double)? {
@@ -147,10 +150,10 @@ struct PulseFrame: Sendable {
   static func workload(_ usage: Double?) -> String? {
     guard let usage, (0...100).contains(usage) else { return nil }
     switch usage {
-    case ..<15: return "idle"
-    case ..<40: return "light"
-    case ..<75: return "heavy"
-    default: return "intensive"
+    case ..<30: return "idle"
+    case ..<60: return "normal"
+    case ..<80: return "busy"
+    default: return "heavy"
     }
   }
 
@@ -166,6 +169,7 @@ struct PulseHistory {
   private(set) var download = [Double]()
   private(set) var upload = [Double]()
 
+  private(set) var diskLoad = PulseDiskLoad()
   private(set) var power = [Double]()
   private var temperatures = [(ContinuousClock.Instant, Double)]()
   private var sensor: String?
@@ -178,6 +182,7 @@ struct PulseHistory {
       temperatures.append((time, temp.degrees))
     }
     temperatures.removeAll { $0.0.duration(to: time) >= .seconds(300) }
+    diskLoad.append(frame.snapshot.diskIo, at: time)
     Self.add(frame.batteryWatts, to: &power)
     Self.add(frame.snapshot.memory?.usedPercent, to: &memory)
     Self.add(frame.gpu, to: &gpu)

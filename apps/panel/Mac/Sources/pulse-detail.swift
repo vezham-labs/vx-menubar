@@ -32,6 +32,7 @@ struct PulseDetails: View {
           PulseFormat.memory(used)
             + (memory?.swapTotal.map { " of " + PulseFormat.memory($0) } ?? ""))
       }
+      row("startup drive SMART", frame.snapshot.driveHealth?.rawValue ?? "unavailable")
       row("disk read", rate(frame.snapshot.diskIo?.readRate))
       row("disk write", rate(frame.snapshot.diskIo?.writeRate))
       if let temp = frame.temperature, let peak = history.peak {
@@ -47,6 +48,17 @@ struct PulseDetails: View {
       Text(assessment.explanation)
         .font(.caption).fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14)
+    }
+    let notes = PulseSnapshot.advisories(
+      drive: frame.snapshot.driveHealth, heavy: history.diskLoad.heavy,
+      uptimeMinutes: frame.snapshot.uptimeMinutes)
+    if !notes.isEmpty {
+      VStack(alignment: .leading, spacing: 3) {
+        Text("Additional checks · no score change").fontWeight(.medium)
+        ForEach(notes, id: \.self) { note in
+          Label(note, systemImage: "exclamationmark.triangle")
+        }
+      }.font(.caption).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 14)
     }
     Text("Peak includes readings while Pulse is open.")
       .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

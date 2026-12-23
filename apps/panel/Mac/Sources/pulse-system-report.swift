@@ -1,0 +1,89 @@
+import Darwin
+import Foundation
+import Synchronization
+
+// vx-bot/NOTE: Both reports can take longer than a sample. Publish the last reading
+// while one bounded, read-only request runs off the sampling path.
+final class PulseSystemReport<Value: Sendable>: Sendable {
+  enum Source: Sendable { case power, startupDisk }
+  private let source: Source
+  private let cache: Mutex<Cache>
+  private let parse: @Sendable (Data) -> Value?
+
+  init(_ source: Source, interval: Duration, parse: @escaping @Sendable (Data) -> Value?) {
+    self.source = source
+    self.parse = parse
+    cache = Mutex(Cache(interval: interval))
+  }
+
+  struct Cache {
+    let interval: Duration
+    private(set) var value: Value?
+    private var nextRefresh: ContinuousClock.Instant?
+    private var refreshing = false
+
+    mutating func begin(at now: ContinuousClock.Instant) -> Bool {
+      guard !refreshing, nextRefresh.map({ now >= $0 }) ?? true else { return false }
+      refreshing = true
+      return true
+    }
+
+    mutating func finish(_ result: Value?, at now: ContinuousClock.Instant) {
+      value = result
+      nextRefresh = now + (result == nil ? .seconds(300) : interval)
+      refreshing = false
+    }
+  }
+
+  func current() -> Value? {
+    cache.withLock { state in
+      if state.begin(at: .now) {
+        Task.detached(priority: .utility) { [self] in
+          let result = try? await read()
+          cache.withLock { $0.finish(result, at: .now) }
+        }
+      }
+      return state.value
+    }
+  }
+
+  private func read() async throws -> Value? {
+    let process = Process()
+    switch source {
+    case .power:
+      process.executableURL = URL(filePath: "/usr/sbin/system_profiler")
+      process.arguments = ["SPPowerDataType", "-json", "-timeout", "3"]
+    case .startupDisk:
+      process.executableURL = URL(filePath: "/usr/sbin/diskutil")
+      process.arguments = ["info", "-plist", "/"]
+    }
+    process.standardInput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    let reader = pipe.fileHandleForReading
+    defer { try? reader.close() }
+    guard fcntl(reader.fileDescriptor, F_SETFL, O_NONBLOCK) == 0 else { return nil }
+    try process.run()
+    defer { if process.isRunning { process.terminate() } }
+
+    let deadline = ContinuousClock.now + .seconds(5)
+    var data = Data()
+    var bytes = [UInt8](repeating: 0, count: 8192)
+    while .now < deadline {
+      try Task.checkCancellation()
+      let count = Darwin.read(reader.fileDescriptor, &bytes, bytes.count)
+      if count > 0 {
+        guard data.count + count <= 262_144 else { return nil }
+        data.append(contentsOf: bytes.prefix(count))
+      } else {
+        if count == 0, !process.isRunning {
+          return process.terminationStatus == 0 ? parse(data) : nil
+        }
+        if count < 0, errno != EAGAIN, errno != EINTR { return nil }
+        try await Task.sleep(for: .milliseconds(40))
+      }
+    }
+    return nil
+  }
+}
