@@ -9,7 +9,8 @@ enum PulseFormat {
   static func memory(_ bytes: UInt64) -> String {
     let gb = Double(bytes) / 1_073_741_824
     if gb < 1 { return String(format: "%.0f MB", gb * 1024) }
-    return String(format: "%.1f GB", gb)
+    let number = String(format: "%.2f", gb)
+    return (number.hasSuffix("0") ? String(number.dropLast()) : number) + " GB"
   }
 
   static func storage(_ bytes: UInt64) -> String {
@@ -26,24 +27,14 @@ struct PulseView: View {
   let availableHeight: CGFloat
   let clean: () -> Void
   @State private var height: CGFloat = 200
-  @State private var showDetails = false
 
   var body: some View {
     ScrollView {
       GlassEffectContainer(spacing: 4) {
         VStack(spacing: 8) {
           if let frame = pulse.frame {
-            VStack(alignment: .leading, spacing: 2) {
-              Button {
-                showDetails.toggle()
-              } label: {
-                health(frame)
-              }.buttonStyle(.plain)
-                .accessibilityHint(showDetails ? "Hide sensor details" : "Show sensor details")
-              if showDetails {
-                PulseDetails(frame: frame, history: pulse.history).padding(.bottom, 10)
-              }
-            }.panelGlass(in: PanelView.cardShape, interactive: false)
+            PulseSummary(
+              frame: frame, history: pulse.history, openDashboard: model.openPulseDashboard)
             PulseTiles(
               frame: frame, history: pulse.history, lag: model.lag,
               linked: !model.link.online.isEmpty, networkColors: model.networkColors
@@ -78,60 +69,6 @@ struct PulseView: View {
     .scrollBounceBehavior(.basedOnSize)
     .onAppear { pulse.start() }
     .onDisappear { pulse.stop() }
-  }
-
-  private func healthColor(_ score: Int?) -> Color {
-    guard let score else { return .secondary }
-    switch score {
-    case ..<45: return .red
-    case ..<65: return .orange
-    default: return .mint
-    }
-  }
-
-  private func health(_ frame: PulseFrame) -> some View {
-    let snapshot = frame.snapshot
-    let assessment = frame.health
-    let hardware = snapshot.hardware
-    let specs = [
-      hardware?.cpuModel?.replacingOccurrences(of: "Apple ", with: ""),
-      hardware?.totalRam?.replacingOccurrences(of: ".0 GB", with: " GB"),
-      hardware?.osVersion, snapshot.uptime.map { "up " + $0 },
-    ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ·  ")
-    let help = [assessment?.explanation, "Click for sensor details."].compactMap { $0 }.joined(
-      separator: "\n")
-    let score = assessment?.score
-    return VStack(alignment: .leading, spacing: 4) {
-      HStack(spacing: 6) {
-        Image(systemName: "waveform.path.ecg").foregroundStyle(healthColor(score))
-        Text("Pulse").font(.headline)
-        Image(systemName: showDetails ? "chevron.up" : "chevron.down").font(.caption2)
-          .foregroundStyle(.secondary)
-        Spacer()
-        if let score {
-          Text(String(score)).font(.system(size: 23, weight: .semibold, design: .rounded))
-            .monospacedDigit()
-          Text(assessment?.label ?? "").font(.callout).lineLimit(1)
-            .minimumScaleFactor(0.8)
-        }
-      }
-      if snapshot.driveHealth == .failing {
-        Label("Drive failure risk · back up this Mac", systemImage: "exclamationmark.triangle.fill")
-          .font(.caption).foregroundStyle(.red)
-      }
-      if pulse.history.cpuLoad.active {
-        Label("High CPU use · check Top Processes", systemImage: "cpu")
-          .font(.caption).foregroundStyle(.orange)
-          .help(PulseCPUAdvisory.message)
-      }
-      Text(specs.isEmpty ? "This Mac" : specs).font(.caption).foregroundStyle(.secondary)
-        .lineLimit(1).minimumScaleFactor(0.8)
-    }
-    .help(help).accessibilityElement(
-      children: .combine
-    )
-    .padding(.horizontal, 14).padding(.vertical, 10)
-    .contentShape(Rectangle())
   }
 
 }

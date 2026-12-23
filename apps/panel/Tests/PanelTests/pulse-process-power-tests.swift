@@ -28,8 +28,8 @@ struct PulseProcessPowerTests {
 
   @Test func readOnlySystemPowerIsSeparateFromMeasuredEnergy() throws {
     let sample = try report("431 88 956M+ 59.6 59.8")
-    let row = try #require(
-      sample.rows(excluding: [:]) { _ in sample.entries.first?.identity }.first)
+    let rows = sample.rows(excluding: [:]) { _ in sample.entries.first?.identity }
+    let row = try #require(rows.first)
     #expect(row.cpu == 59.6)
     #expect(row.powerScore == 59.8)
     #expect(row.scoreText == "59.8")

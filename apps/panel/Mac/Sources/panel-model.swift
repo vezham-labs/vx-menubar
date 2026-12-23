@@ -32,6 +32,7 @@ final class PanelModel: ObservableObject {
   let alerts = PulseAlerts()
   let lag = PulseLowLag()
   var togglePulse: () -> Void = {}
+  var openPulseDashboard: () -> Void = {}
   var closeMenu: () -> Void = {}
   private let layoutPreferences: Preferences<PulseLayout>
   @Published var pulseLayout: PulseLayout {

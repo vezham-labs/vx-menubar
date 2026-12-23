@@ -49,6 +49,8 @@ struct PulseModelTests {
 
   @Test func memoryAndDiskUseTheirRespectiveUnits() {
     #expect(PulseFormat.memory(8_589_934_592) == "8.0 GB")
+    #expect(PulseFormat.memory(6_678_674_145) == "6.22 GB")
+    #expect(PulseFormat.memory(5_905_580_032) == "5.5 GB")
     #expect(PulseFormat.memory(512 * 1024 * 1024) == "512 MB")
     #expect(PulseFormat.storage(245_107_195_904) == "245 GB")
   }
@@ -269,6 +271,31 @@ struct PulseModelTests {
     #expect(model.history.memory.isEmpty)
     #expect(model.recentHealth() == "80 · good")
     #expect(model.recentHealth(at: .now + .seconds(61)) == nil)
+  }
+
+  @Test func menuAndDashboardShareOneSamplerUntilBothClose() async throws {
+    let frame = Self.frame(.sample())
+    let model = PulseModel { frame }
+    model.start(.menu)
+    let first = try #require(model.job)
+    model.start(.dashboard)
+    model.start(.dashboard)
+    model.stop(.menu)
+    model.stop(.menu)
+    #expect(!model.isPresented && model.job == first && !first.isCancelled)
+    model.start(.menu)
+    model.stop(.dashboard)
+    #expect(model.isPresented && model.job == first)
+    model.stop(.menu)
+    #expect(first.isCancelled && model.job == nil)
+    await first.value
+    model.start(.dashboard)
+    let next = try #require(model.job)
+    #expect(!model.isPresented && next != first)
+    model.start(.menu)
+    model.shutdown()
+    await next.value
+    #expect(!model.isPresented && next.isCancelled && model.frame == nil)
   }
 
   @Test func lateSampleCannotRepopulateClosedMenu() async throws {

@@ -6,7 +6,9 @@ final class PulseModel: ObservableObject {
   @Published private(set) var frame: PulseFrame?
   private(set) var history = PulseHistory()
   private(set) var job: Task<Void, Never>?
-  var isPresented: Bool { job != nil }
+  enum Surface { case menu, dashboard }
+  private var surfaces = Set<Surface>()
+  var isPresented: Bool { surfaces.contains(.menu) }
   private var health: (label: String, recorded: ContinuousClock.Instant)?
   let tools = PulseTools()
 
@@ -21,7 +23,8 @@ final class PulseModel: ObservableObject {
     self.read = read
   }
 
-  func start() {
+  func start(_ surface: Surface = .menu) {
+    surfaces.insert(surface)
     guard job == nil else { return }
     health = nil
     job = Task { [weak self, read] in
@@ -68,7 +71,14 @@ final class PulseModel: ObservableObject {
     if sessions != nil || sample.health != previous { publish(sample) }
   }
 
-  func stop() {
+  func stop(_ surface: Surface = .menu) {
+    surfaces.remove(surface)
+    guard surfaces.isEmpty else { return }
+    shutdown()
+  }
+
+  func shutdown() {
+    surfaces.removeAll()
     job?.cancel()
     job = nil
     frame = nil

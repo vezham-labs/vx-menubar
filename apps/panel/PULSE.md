@@ -2,6 +2,10 @@
 
 Pulse uses native macOS readings and Panel’s own score. Mole Desktop is a visual reference. Pulse never launches Mole or reads its stored data. These readings stay on this Mac.
 
+## Priority · Mole dashboard parity on the Air
+
+The target is the compact menu and the standalone Status experience. Keep Pulse native, keep Liquid Glass and preserve health scoring. Use the same sampler for both views. Compare the primary health reason, storage estimate and activity, memory precision, CPU meters, process power and Awake behavior on the Air. Keep real observations separate from simulated conditions.
+
 ## Air dashboard follow-up
 
 Pulse and Mole Desktop were checked on the same M1 Air with the menus opened in turn and both process views sampled together. The health formula, CPU windows and native Liquid Glass controls stay in place. The two apps can have different update times. Clean and its local history remain independent of Mole Desktop.

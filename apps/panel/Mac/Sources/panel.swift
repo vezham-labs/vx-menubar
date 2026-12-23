@@ -12,6 +12,7 @@ struct PanelApp: App {
         CommandGroup(after: .toolbar) {
           Button("Show Panel") { controller.showPanel() }
           Button("Show Pulse") { controller.showPulse() }
+          Button("Open Pulse Dashboard") { controller.showDashboard() }
         }
       }
   }
@@ -24,6 +25,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   private var item: NSStatusItem?
   private var networkSpeed: NetworkSpeedDisplay?
   private let pulseSymbol = PulseSymbol()
+  private let dashboard = PulseDashboardController()
   private var motionSettings: AnyCancellable?
   private var lastCPU: Double?
   private var state: AnyCancellable?
@@ -41,6 +43,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     model.link.restoreMediaKeys()
     model.shortcuts.activate()
     model.togglePulse = { [weak self] in self?.showPulse() }
+    model.openPulseDashboard = { [weak self] in self?.showDashboard() }
     model.closeMenu = { [weak self] in self?.window?.close() }
     model.openPreferences = { [weak self] in self?.showPreferences() }
     model.link.presentTransfer = { [weak self] in
@@ -165,7 +168,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     let jobs = [model.clean.job, model.pulse.job].compactMap { $0 }
     guard !jobs.isEmpty else { return .terminateNow }
     model.clean.stop()
-    model.pulse.stop()
+    model.pulse.shutdown()
     Task {
       for job in jobs { await job.value }
       sender.reply(toApplicationShouldTerminate: true)
@@ -189,6 +192,11 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     item?.isVisible = true
     model.showLink = false
     presentControls()
+  }
+
+  func showDashboard() {
+    dashboard.show(model)
+    window?.close()
   }
 
   func showPulse() {
