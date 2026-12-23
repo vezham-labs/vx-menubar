@@ -10,7 +10,7 @@ struct PulseBatteryCapacityTests {
       PulseBatteryCapacity.parse(
         Data(
           #"{"SPPowerDataType":[{},{"sppower_battery_health_info":{"sppower_battery_health_maximum_capacity":"\#(value)"}}]}"#
-            .utf8))
+            .utf8))?.capacity
     }
     #expect(parse("69%") == 69)
     #expect(parse("100%") == 100)

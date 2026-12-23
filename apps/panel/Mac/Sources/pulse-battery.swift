@@ -26,9 +26,14 @@ struct PulseBattery: View {
 
   private var charging: Bool { battery.status?.lowercased() == "charging" }
   private var level: Double { min(100, max(0, percent)) }
+  static func fill(level: Double, charging: Bool, lowPower: Bool) -> Color {
+    if charging { return .green }
+    if level.rounded(.toNearestOrEven) <= 20 { return .red }
+    return lowPower ? .yellow : .green
+  }
+
   private var color: Color {
-    if !charging && level <= 10 { return .red }
-    return frame.lowPower ? .yellow : .green
+    Self.fill(level: level, charging: charging, lowPower: frame.lowPower)
   }
   private var summary: String {
     let time = battery.estimate(to: frame.sensors.chargeLimit) ?? battery.timeEstimate
@@ -106,6 +111,9 @@ struct PulseBattery: View {
           battery.capacityIsEstimate ? "estimated maximum capacity" : "maximum capacity",
           value: "\(health)%")
       }
+      if let condition = battery.health {
+        row("condition", value: condition)
+      }
       if let cycles = battery.cycleCount, cycles >= 0 {
         row("cycles", value: cycles.formatted())
       }
@@ -116,10 +124,28 @@ struct PulseBattery: View {
         row("system charge limit", value: "\(limit)%")
       }
       if let adapter = frame.sensors.adapterWatts {
-        row("power adapter", value: "\(adapter) W")
+        row("adapter rating", value: "\(adapter) W")
+      }
+      let flow = frame.sensors.battery?.flow
+      if let watts = flow?.adapterWatts {
+        row("adapter input", value: String(format: "%.1f W", watts))
+      }
+      if let watts = frame.sensors.systemWatts {
+        row("system power", value: String(format: "%.1f W", watts))
+      }
+      if let watts = flow?.batteryWatts, abs(watts) >= 0.05 {
+        row(watts < 0 ? "from battery" : "to battery", value: String(format: "%.1f W", abs(watts)))
+      }
+      if let volts = frame.sensors.batteryVolts {
+        row("battery voltage", value: String(format: "%.2f V", volts))
+      }
+      if let amps = frame.sensors.batteryAmps {
+        row("battery current", value: String(format: "%.3f A", amps))
       }
       if let watts = frame.batteryWatts {
-        row("battery power", value: String(format: "%.1f W", watts))
+        let amps = frame.sensors.batteryAmps ?? 0
+        let title = amps < 0 ? "discharge power" : amps > 0 ? "charging power" : "battery power"
+        row(title, value: String(format: "%.1f W", watts))
         if history.power.count > 1, history.power.contains(where: { $0 >= 0.05 }) {
           PulseTrend(series: history.power, color: color, autoscale: true)
             .frame(height: 20).help("Recent battery power")

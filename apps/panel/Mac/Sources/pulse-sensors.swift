@@ -10,6 +10,8 @@ struct PulseSensors: Sendable {
   var efficiencyGHz: Double?
   var performanceGHz: Double?
   var gpuWatts: Double?
+  var aneWatts: Double?
+  var dramWatts: Double?
   var gpuGHz: Double?
   var memory: PulseMemoryUsage?
   var batteryVolts: Double?
@@ -78,8 +80,8 @@ struct PulseSensorReader: Sendable {
       result.adapterWatts = watts
     }
     result.chargeLimit = PulseChargeLimit.read()
-    result.battery = PulseNativeBattery.sample(value: value)
     let telemetry = value("PowerTelemetryData") as? [String: Any]
+    result.battery = PulseNativeBattery.sample(value: value, telemetry: telemetry)
     result.updateBattery(
       millivolts: value("Voltage") as? NSNumber,
       milliamps: (value("InstantAmperage") ?? value("Amperage")) as? NSNumber,
@@ -106,6 +108,8 @@ struct PulseCounters: Sendable {
   var efficiency = [Double: Double]()
   var performance = [Double: Double]()
   var gpuJoules: Double?
+  var aneJoules: Double?
+  var dramJoules: Double?
   var graphics = [Double: Double]()
 
   func apply(since old: Self, to result: inout PulseSensors) {
@@ -114,9 +118,15 @@ struct PulseCounters: Sendable {
     result.efficiencyGHz = Self.average(efficiency, since: old.efficiency)
     result.performanceGHz = Self.average(performance, since: old.performance)
     result.gpuGHz = Self.average(graphics, since: old.graphics)
-    if let gpuJoules, let baseline = old.gpuJoules, gpuJoules >= baseline {
-      result.gpuWatts = (gpuJoules - baseline) / (elapsed / .seconds(1))
+    func watts(_ current: Double?, _ previous: Double?) -> Double? {
+      guard let current, let previous, current.isFinite, previous >= 0, current >= previous else {
+        return nil
+      }
+      return (current - previous) / (elapsed / .seconds(1))
     }
+    result.gpuWatts = watts(gpuJoules, old.gpuJoules)
+    result.aneWatts = watts(aneJoules, old.aneJoules)
+    result.dramWatts = watts(dramJoules, old.dramJoules)
   }
 
   // vx-bot/NOTE: Weight each active clock by residency across all cores in that tier.

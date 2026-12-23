@@ -5,8 +5,9 @@ import IOKit.ps
 struct PulseNativeBattery: Sendable {
   let info: PulseSnapshot.Battery
   let temperature: Double?
+  let flow: PulseBatteryFlow
 
-  static func sample(value: (String) -> Any?) -> Self? {
+  static func sample(value: (String) -> Any?, telemetry: [String: Any]?) -> Self? {
     guard let details = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
       let sources = IOPSCopyPowerSourcesList(details)?.takeRetainedValue() as? [CFTypeRef]
     else { return nil }
@@ -19,10 +20,12 @@ struct PulseNativeBattery: Sendable {
       let data = value("BatteryData") as? [String: Any]
       let temperature = centidegrees(
         direct: value("Temperature") as? Double, battery: data, pack: packData())
+      let report = PulseBatteryCapacity.current()
       return Self(
         keys: keys, data: data,
         cycles: value("CycleCount") as? Int, centidegrees: temperature,
-        reportedCapacity: PulseBatteryCapacity.current())
+        reportedCapacity: report?.capacity, reportedCondition: report?.condition,
+        telemetry: telemetry)
     }
     return nil
   }
@@ -50,7 +53,7 @@ struct PulseNativeBattery: Sendable {
 
   init?(
     keys: [String: Any], data: [String: Any]?, cycles: Int?, centidegrees: Double?,
-    reportedCapacity: Int? = nil
+    reportedCapacity: Int? = nil, reportedCondition: String? = nil, telemetry: [String: Any]? = nil
   ) {
     guard let current = keys[kIOPSCurrentCapacityKey] as? Double,
       let maximum = keys[kIOPSMaxCapacityKey] as? Double, maximum > 0,
@@ -88,10 +91,15 @@ struct PulseNativeBattery: Sendable {
     {
       capacity = Int(min(100, 100 * nominal / design).rounded())
     }
+    flow = PulseBatteryFlow(
+      telemetry: telemetry, onAC: keys[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue)
+    let condition =
+      PulseBatteryCapacity.condition(keys[kIOPSBatteryHealthConditionKey] as? String)
+      ?? reportedCondition ?? PulseBatteryCapacity.condition(keys[kIOPSBatteryHealthKey] as? String)
     info = .init(
       percent: current * 100 / maximum, status: status,
       timeLeft: estimate, cycleCount: cycles.flatMap { $0 >= 0 ? $0 : nil },
-      capacity: capacity, health: keys[kIOPSBatteryHealthKey] as? String,
+      capacity: capacity, health: condition,
       capacityIsEstimate: reportedCapacity == nil && capacity != nil)
     temperature = centidegrees.flatMap { (100...10000).contains($0) ? $0 / 100 : nil }
   }

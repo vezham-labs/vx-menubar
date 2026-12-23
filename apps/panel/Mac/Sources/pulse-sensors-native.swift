@@ -127,6 +127,7 @@ struct PulseEnergyReport {
 
   private let cpu = Subscription("CPU Stats", "CPU Core Performance States")
   private let gpu = Subscription("Energy Model")
+  private let chip = Subscription("PMP", "Energy Counters")
   private let gpuStates = Subscription("GPU Stats", "GPU Performance States")
   private let graphics: [Double]
   private let efficiency: [Double]
@@ -191,14 +192,22 @@ struct PulseEnergyReport {
       result.graphics = Self.graphicsResidency(clocks: graphics, states: states)
       break
     }
-    for item in gpu?.read() ?? [] {
-      guard name(item)?.takeUnretainedValue() as String? == "GPU Energy",
-        let unit = Self.unit?(item)?.takeUnretainedValue() as String?,
-        let energy = Self.energy?(item, 0)
-      else { continue }
-      result.gpuJoules = Self.joules(energy, unit: unit)
-      break
+    // vx-bot/NOTE: Use the aggregate counters only. Per-frequency channels overlap these totals.
+    func reading(_ label: String, in channels: [CFDictionary]) -> Double? {
+      var match: CFDictionary?
+      for item in channels where name(item)?.takeUnretainedValue() as String? == label {
+        guard match == nil else { return nil }
+        match = item
+      }
+      guard let match, let unit = Self.unit?(match)?.takeUnretainedValue() as String?,
+        let energy = Self.energy?(match, 0)
+      else { return nil }
+      return Self.joules(energy, unit: unit)
     }
+    result.gpuJoules = reading("GPU Energy", in: gpu?.read() ?? [])
+    let counters = chip?.read() ?? []
+    result.aneJoules = reading("ANE", in: counters)
+    result.dramJoules = reading("DRAM", in: counters)
     return result
   }
 
@@ -214,7 +223,7 @@ struct PulseEnergyReport {
     guard energy >= 0 else { return nil }
     switch unit {
     case "nJ": return Double(energy) / 1e9
-    case "uJ": return Double(energy) / 1e6
+    case "uJ", "µJ", "μJ": return Double(energy) / 1e6
     case "mJ": return Double(energy) / 1e3
     case "J": return Double(energy)
     default: return nil

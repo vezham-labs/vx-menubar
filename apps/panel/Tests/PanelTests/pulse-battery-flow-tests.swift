@@ -1,0 +1,103 @@
+import Foundation
+import IOKit.ps
+import Testing
+
+@testable import Panel
+
+struct PulseBatteryFlowTests {
+  @Test func controllerAndPackCanReportDifferentPowerLevels() {
+    let flow = PulseBatteryFlow(
+      telemetry: [
+        "BatteryPower": NSNumber(value: UInt64(bitPattern: -9700)),
+        "SystemPowerIn": 18000,
+        "SystemVoltageIn": 12000,
+        "SystemCurrentIn": 2000,
+      ], onAC: false)
+    #expect(flow.batteryWatts == -9.7)
+    #expect(flow.adapterWatts == nil)
+  }
+
+  @Test func chargingSeparatesActualInputFromBatteryFlow() {
+    let flow = PulseBatteryFlow(
+      telemetry: [
+        "BatteryPower": 13654,
+        "SystemPowerIn": 19967,
+        "SystemVoltageIn": 12000,
+        "SystemCurrentIn": 2000,
+      ], onAC: true)
+    #expect(flow.batteryWatts == 13.654)
+    #expect(flow.adapterWatts == 19.967)
+  }
+
+  @Test func adapterCanPowerTheMacWithoutChargingTheBattery() {
+    let flow = PulseBatteryFlow(
+      telemetry: [
+        "BatteryPower": 0,
+        "SystemPowerIn": 0,
+        "SystemVoltageIn": 12000,
+        "SystemCurrentIn": 2000,
+      ], onAC: true)
+    #expect(flow.batteryWatts == 0)
+    #expect(flow.adapterWatts == 24)
+    let supplement = PulseBatteryFlow(telemetry: ["BatteryPower": -2456], onAC: true)
+    #expect(supplement.batteryWatts == -2.456)
+    #expect(supplement.adapterWatts == nil)
+  }
+
+  @Test func unknownMeasurementsRemainAbsent() {
+    for input: [String: Any]? in [
+      nil, [:], ["SystemLoad": 5000, "Watts": 24],
+      ["BatteryPower": true, "SystemPowerIn": false],
+      ["BatteryPower": "1200", "SystemPowerIn": 0, "SystemVoltageIn": 5000],
+      ["BatteryPower": 1.5, "SystemPowerIn": -1],
+      ["BatteryPower": Int64.min, "SystemPowerIn": 1_000_001],
+      [
+        "BatteryPower": UInt64(bitPattern: -1_000_001), "SystemVoltageIn": 90000,
+        "SystemCurrentIn": 90000,
+      ],
+    ] {
+      let flow = PulseBatteryFlow(telemetry: input, onAC: true)
+      #expect(flow.batteryWatts == nil)
+      #expect(flow.adapterWatts == nil)
+    }
+  }
+
+  @Test func conditionIsReportedIndependentlyOfMaximumCapacity() throws {
+    let reading = try #require(
+      PulseBatteryCapacity.parse(
+        Data(
+          #"{"SPPowerDataType":[{"sppower_battery_health_info":{"sppower_battery_health":"Check Battery","sppower_battery_health_maximum_capacity":"69%"}}]}"#
+            .utf8)))
+    #expect(reading.condition == "service recommended")
+    #expect(reading.capacity == 69)
+    let partial = try #require(
+      PulseBatteryCapacity.parse(
+        Data(
+          #"{"SPPowerDataType":[{"sppower_battery_health_info":{"sppower_battery_health":"Good"}}]}"#
+            .utf8)))
+    #expect(partial.condition == "normal")
+    #expect(partial.capacity == nil)
+    #expect(PulseBatteryCapacity.condition("other") == nil)
+    #expect(PulseBatteryCapacity.condition(kIOPSFairValue) == "fair")
+    #expect(PulseBatteryCapacity.condition(kIOPSPoorValue) == "poor")
+  }
+
+  @Test func specificIOPSWarningOverridesOlderReportAndWearAloneCannotTriggerOne() throws {
+    let keys: [String: Any] = [
+      kIOPSCurrentCapacityKey: 17.0, kIOPSMaxCapacityKey: 100.0,
+      kIOPSPowerSourceStateKey: kIOPSACPowerValue,
+    ]
+    let noReport = try #require(
+      PulseNativeBattery(
+        keys: keys, data: nil, cycles: 1620, centidegrees: nil, reportedCapacity: 69))
+    #expect(noReport.info.health == nil)
+    var warning = keys
+    warning[kIOPSBatteryHealthConditionKey] = kIOPSPermanentFailureValue
+    let current = try #require(
+      PulseNativeBattery(
+        keys: warning, data: nil, cycles: nil, centidegrees: nil, reportedCondition: "normal",
+        telemetry: ["SystemPowerIn": 14500]))
+    #expect(current.info.health == "permanent battery failure")
+    #expect(current.flow.adapterWatts == 14.5)
+  }
+}

@@ -14,7 +14,7 @@ struct PulseNativeSampler: Sendable {
       usage: usage?.usage, perCore: usage?.perCore, perCoreEstimated: false,
       coreCount: counters.cores.isEmpty
         ? ProcessInfo.processInfo.processorCount : counters.cores.count,
-      eCoreCount: Self.efficiencyCores, load1: available ? load : nil)
+      eCoreCount: Self.coreCounts["Efficiency"], load1: available ? load : nil)
   }
 
   mutating func sample(counters: PulseNativeCounters, sensors: PulseSensors) -> PulseSnapshot {
@@ -52,22 +52,24 @@ struct PulseNativeSampler: Sendable {
     return .init(
       cpuModel: string("machdep.cpu.brand_string"),
       totalRam: PulseFormat.memory(system.physicalMemory),
-      osVersion: "macOS \(os.majorVersion).\(os.minorVersion)" + patch)
+      osVersion: "macOS \(os.majorVersion).\(os.minorVersion)" + patch,
+      modelIdentifier: string("hw.model"))
   }()
 
-  private static let efficiencyCores: Int? = {
+  static let coreCounts: [String: Int] = {
     guard let levels = PulseMenuSampler.read("hw.nperflevels", into: Int32()),
       (1...16).contains(levels)
-    else { return nil }
+    else { return [:] }
+    var counts: [String: Int] = [:]
     for level in 0..<levels {
       let key = "hw.perflevel\(level)"
-      if string(key + ".name") == "Efficiency",
+      if let tier = string(key + ".name"), !tier.isEmpty,
         let count = PulseMenuSampler.read(key + ".physicalcpu", into: Int32()), count > 0
       {
-        return Int(count)
+        counts[tier, default: 0] += Int(count)
       }
     }
-    return nil
+    return counts
   }()
 
   private static let gpuCores: Int? = {
