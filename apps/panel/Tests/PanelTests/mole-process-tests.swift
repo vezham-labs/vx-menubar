@@ -10,6 +10,7 @@ import Testing
     let script = try stub(
       """
       if test -t 0 || read -r answer; then exit 99; fi
+      if test -n "$MOLE_TEST_NO_AUTH"; then exit 98; fi
       printf '%s\\r\\n' "$*"
       printf '%s\\n' "$TERM $NO_COLOR" >&2
       printf 'finished'
@@ -26,6 +27,42 @@ import Testing
       let lines = messages.withLock { $0 }
       #expect(lines == [command, "dumb 1", "finished"])
     }
+  }
+
+  @Test func statusStreamsOnlySnapshotsWithAlertsAndFinderQueriesDisabled() async throws {
+    let script = try stub(
+      #"""
+      [[ $# -eq 5 && "$*" == "status --watch --interval 2s --proc-cpu-alerts=false" ]] || exit 98
+      [[ "$MOLE_TEST_NO_AUTH" == 1 ]] || exit 99
+      printf '{"sample":1}\r\n'
+      printf '{"sample":3}\n' >&2
+      printf '{"sample":2}'
+      """#)
+    defer { try? FileManager.default.removeItem(at: script) }
+    let messages = Mutex<[String]>([])
+    let status = try await MoleProcess.run(executable: script, operation: .status) { line in
+      messages.withLock { $0.append(line) }
+    }
+    let lines = messages.withLock { $0 }
+    #expect(status == 0)
+    #expect(lines == [#"{"sample":1}"#, #"{"sample":2}"#])
+  }
+
+  @Test func skipsOversizedSnapshotsAndResumesAtTheNextLine() async throws {
+    let script = try stub(
+      #"""
+      printf '"%1048574s"\n' ''
+      printf '"%1048575s"\n' ''
+      printf '{"ready":true}\n'
+      """#)
+    defer { try? FileManager.default.removeItem(at: script) }
+    let sizes = Mutex<[Int]>([])
+    let status = try await MoleProcess.run(executable: script, operation: .status) { line in
+      sizes.withLock { $0.append(line.utf8.count) }
+    }
+    let lengths = sizes.withLock { $0 }
+    #expect(status == 0)
+    #expect(lengths == [1 << 20, 14])
   }
 
   @Test func longReportsKeepMultibyteCharactersIntact() async throws {
@@ -52,7 +89,10 @@ import Testing
     }
   }
 
-  @Test func cancellingStopsIsolatedHelpersEvenIfTheyIgnoreTermination() async throws {
+  @Test(arguments: [MoleProcess.Operation.preview, .status])
+  func cancellingStopsIsolatedHelpersEvenIfTheyIgnoreTermination(_ operation: MoleProcess.Operation)
+    async throws
+  {
     let script = try stub(
       """
       trap '' TERM
@@ -64,7 +104,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: script) }
     let pids = Mutex<[pid_t]>([])
     let task = Task {
-      try await MoleProcess.run(executable: script, operation: .preview) { line in
+      try await MoleProcess.run(executable: script, operation: operation) { line in
         pids.withLock { $0 = line.split(separator: " ").compactMap { pid_t($0) } }
       }
     }
