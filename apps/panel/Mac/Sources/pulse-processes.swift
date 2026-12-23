@@ -22,7 +22,7 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   var category: Category = .process
   var bundleID: String?
   var members: [PulseProcess] = []
-  var memoryOnly = false
+  var isSystemSnapshot = false
   var helpers: Int { max(0, members.count - 1) }
   var isExecutableGroup: Bool { !members.isEmpty && category != .app }
   var individualRows: [PulseProcess] { members.isEmpty ? [self] : members }
@@ -200,7 +200,7 @@ struct PulseProcesses: Sendable {
       current, apps: apps, now: mach_absolute_time(), bundles: bundles,
       accessories: accessories, appPaths: appPaths)
     guard let system = PulseProcessSystem.report.current() else { return sampled }
-    return sampled + system.rows(excluding: current)
+    return sampled + system.liveRows(excluding: current)
   }
 
   mutating func sample(

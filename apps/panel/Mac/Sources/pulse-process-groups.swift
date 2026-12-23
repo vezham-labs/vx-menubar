@@ -20,6 +20,33 @@ struct PulseProcessGroups {
       packages[Executable(uid: uid, path: path), default: []].append(pid)
     }
 
+    // vx-bot/NOTE: WebKit services can be children of launchd. For these
+    // specific system executables, Workspace prefixes the service title with
+    // its client. Keep the service independent unless the client is unique.
+    func webKitClient(_ pid: Int32, service: PulseProcesses.Reading) -> Int32? {
+      guard service.parent == 1, accessories.contains(pid), let uid = service.ownerID,
+        let bundle = bundles[pid], let title = apps[pid], let path = service.executable,
+        path.hasPrefix("/System/"), path.contains("/WebKit.framework/"),
+        path.hasSuffix("/XPCServices/\(bundle).xpc/Contents/MacOS/\(bundle)")
+      else { return nil }
+      let suffix: String
+      switch bundle {
+      case "com.apple.WebKit.Networking": suffix = " Networking"
+      case "com.apple.WebKit.WebContent": suffix = " Web Content"
+      case "com.apple.WebKit.GPU": suffix = " Graphics and Media"
+      default: return nil
+      }
+      guard title.hasSuffix(suffix), title.count > suffix.count else { return nil }
+      let client = String(title.dropLast(suffix.count))
+      let matches = appPaths.keys.filter { owner in
+        guard apps[owner] == client, let record = readings[owner], record.ownerID == uid,
+          record.start <= service.start, appPaths[owner]?.hasSuffix(".app") == true
+        else { return false }
+        return !accessories.contains(owner)
+      }
+      return matches.count == 1 ? matches.first : nil
+    }
+
     func appOwner(_ pid: Int32) -> Int32? {
       var root: Int32?
       var ancestor = pid
@@ -31,6 +58,7 @@ struct PulseProcessGroups {
           {
             return ancestor
           }
+          if let client = webKitClient(ancestor, service: child) { return client }
           if root == nil { root = ancestor }
           if !accessories.contains(ancestor) { break }
         }

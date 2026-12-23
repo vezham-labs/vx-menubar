@@ -37,8 +37,47 @@ struct PulseProcessSystem: Sendable {
     let bytes: UInt64
   }
 
+  struct CPU: Sendable {
+    let percentages: [Int32: (Identity, Double)]
+    let sampled: ContinuousClock.Instant
+
+    static func decode(_ data: Data, entries: [Entry]) -> Self? {
+      var values: [Int32: (Identity, Double)] = [:]
+      let maximum = Double(ProcessInfo.processInfo.processorCount) * 100
+      for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline) {
+        let fields = line.split(whereSeparator: \.isWhitespace)
+        guard fields.count == 3, let pid = Int32(fields[0]), let uid = uid_t(fields[1]),
+          let entry = entries.first(where: { $0.pid == pid && $0.identity.uid == uid }),
+          let percentage = Double(fields[2]), percentage.isFinite,
+          (0...maximum).contains(percentage)
+        else { continue }
+        values[pid] = (entry.identity, percentage)
+      }
+      return values.isEmpty ? nil : Self(percentages: values, sampled: .now)
+    }
+
+    func percentage(for entry: Entry, at now: ContinuousClock.Instant) -> Double? {
+      guard now >= sampled, now - sampled <= .seconds(5),
+        let (identity, value) = percentages[entry.pid], entry.identity == identity
+      else { return nil }
+      return value
+    }
+  }
+
   let entries: [Entry]
   let sampled: ContinuousClock.Instant
+  private let cpuReport: PulseSystemReport<CPU>?
+
+  private init(entries: [Entry], sampled: ContinuousClock.Instant) {
+    self.entries = entries
+    self.sampled = sampled
+    self.cpuReport =
+      entries.isEmpty
+      ? nil
+      : PulseSystemReport(.systemCPU(entries), interval: .seconds(2)) {
+        CPU.decode($0, entries: entries)
+      }
+  }
 
   static func parse(_ data: Data, started: Date) -> Self? {
     decode(data, started: started, identify: Identity.read)
@@ -86,8 +125,15 @@ struct PulseProcessSystem: Sendable {
     return UInt64(value * multiplier)
   }
 
+  func liveRows(excluding current: [Int32: PulseProcesses.Reading]) -> [PulseProcess] {
+    guard ContinuousClock.now - sampled <= .seconds(65),
+      entries.contains(where: { current[$0.pid] == nil })
+    else { return [] }
+    return rows(excluding: current, cpu: cpuReport?.current())
+  }
+
   func rows(
-    excluding current: [Int32: PulseProcesses.Reading],
+    excluding current: [Int32: PulseProcesses.Reading], cpu: CPU? = nil,
     now: ContinuousClock.Instant = .now, identify: (Int32) -> Identity? = Identity.read
   ) -> [PulseProcess] {
     // vx-bot/NOTE: Revalidate identity on every frame. Allow a bounded refresh
@@ -96,8 +142,9 @@ struct PulseProcessSystem: Sendable {
     return entries.compactMap { entry in
       guard current[entry.pid] == nil, identify(entry.pid) == entry.identity else { return nil }
       return PulseProcess(
-        id: entry.pid, name: entry.identity.name, bytes: entry.bytes, cpu: nil,
-        start: entry.identity.started, category: .system, memoryOnly: true)
+        id: entry.pid, name: entry.identity.name, bytes: entry.bytes,
+        cpu: cpu?.percentage(for: entry, at: now),
+        start: entry.identity.started, category: .system, isSystemSnapshot: true)
     }
   }
 }

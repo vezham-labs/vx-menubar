@@ -37,7 +37,7 @@ struct PulseProcessSystemTests {
     #expect(rows.map(\.bytes) == [844 * 1_048_576, 1_342_177_280, 49_152])
     #expect(
       rows.allSatisfy {
-        $0.memoryOnly && $0.category == .system && $0.cpu == nil && $0.power == nil
+        $0.isSystemSnapshot && $0.category == .system && $0.cpu == nil && $0.power == nil
       })
     #expect(rows.allSatisfy { PulseProcessControl.inspect($0) == nil })
     #expect(PulseProcess.topDrain(in: rows) == nil)
@@ -60,6 +60,29 @@ struct PulseProcessSystemTests {
       Data("PID UID MEM\n431 88 844M".utf8), started: Date(timeIntervalSince1970: 1)
     ) { _ in task }
     #expect(replaced?.entries.isEmpty == true)
+  }
+
+  @Test func reportedCPURequiresTheSameLiveSystemTaskAndARecentSample() throws {
+    let sample = try decode("431 88 844M\n432 88 5M")
+    let report = try #require(
+      Sample.CPU.decode(Data("431 88 34.7\n432 88 0.0\n99 88 12.0".utf8), entries: sample.entries))
+    let rows = sample.rows(excluding: [:], cpu: report) { _ in task }
+    #expect(rows.compactMap(\.cpu) == [34.7, 0.0])
+    #expect(
+      rows.allSatisfy {
+        $0.power == nil && $0.isSystemSnapshot && PulseProcessControl.inspect($0) == nil
+      })
+    #expect(report.percentages[99] == nil)
+    let stale = sample.rows(excluding: [:], cpu: report, now: report.sampled + .seconds(6)) { _ in
+      task
+    }
+    #expect(stale.allSatisfy { $0.cpu == nil })
+    let reused = Sample.Entry(
+      pid: 431, identity: .init(uid: 88, name: task.name, started: 8), bytes: 12)
+    #expect(report.percentage(for: reused, at: report.sampled) == nil)
+    for line in ["431 89 6.2", "431 88 -1", "431 88 NaN", "431 88 999999.0", "431 88 0.2 extra"] {
+      #expect(Sample.CPU.decode(Data(line.utf8), entries: sample.entries) == nil)
+    }
   }
 
   @Test func reportsDoNotOverlapAndRetryOnlyAfterTheDeadline() {

@@ -5,7 +5,18 @@ import Synchronization
 // vx-bot/NOTE: System reports can take longer than a sample. Publish the last reading
 // while one bounded, read-only request runs off the sampling path.
 final class PulseSystemReport<Value: Sendable>: Sendable {
-  enum Source: Sendable { case power, startupDisk, topSystem }
+  enum Source: Sendable {
+    case power, startupDisk, topSystem
+    case systemCPU([PulseProcessSystem.Entry])
+
+    var retryAfter: Duration {
+      switch self {
+      case .power, .startupDisk: .seconds(300)
+      case .topSystem: .seconds(30)
+      case .systemCPU: .seconds(2)
+      }
+    }
+  }
   private let source: Source
   private let cache: Mutex<Cache>
   private let parse: @Sendable (Data, Date) -> Value?
@@ -52,7 +63,7 @@ final class PulseSystemReport<Value: Sendable>: Sendable {
           let result = try? await read()
           cache.withLock {
             $0.finish(
-              result, at: .now, retryAfter: source == .topSystem ? .seconds(30) : .seconds(300))
+              result, at: .now, retryAfter: source.retryAfter)
           }
         }
       }
@@ -69,6 +80,18 @@ final class PulseSystemReport<Value: Sendable>: Sendable {
     case .topSystem:
       process.executableURL = URL(filePath: "/usr/bin/top")
       process.arguments = ["-F", "-R", "-l", "1", "-n", "32", "-o", "mem", "-stats", "pid,uid,mem"]
+      process.environment = ["LC_ALL": "C"]
+      process.qualityOfService = .background
+    case .systemCPU(let entries):
+      let targets = entries.compactMap { entry -> String? in
+        guard entry.pid > 1, entry.identity.uid < 500,
+          PulseProcessSystem.Identity.read(entry.pid) == entry.identity
+        else { return nil }
+        return String(entry.pid)
+      }
+      guard !targets.isEmpty else { return nil }
+      process.executableURL = URL(filePath: "/bin/ps")
+      process.arguments = ["-p", targets.joined(separator: ","), "-o", "pid=,uid=,pcpu="]
       process.environment = ["LC_ALL": "C"]
       process.qualityOfService = .background
     case .startupDisk:

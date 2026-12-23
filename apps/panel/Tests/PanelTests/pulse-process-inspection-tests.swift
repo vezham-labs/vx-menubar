@@ -49,6 +49,34 @@ struct PulseProcessInspectionTests {
     #expect(ambiguous.count == 3)
   }
 
+  @Test func registeredWebKitServicesStayWithOneVerifiedClient() {
+    let bundle = "com.apple.WebKit.WebContent"
+    let system =
+      "/System/Library/Frameworks/WebKit.framework/XPCServices/\(bundle).xpc/Contents/MacOS/\(bundle)"
+    let app = "/Applications/Example.app"
+    let main = tool(app + "/Contents/MacOS/Example")
+    let helpers: [Int32: PulseProcesses.Reading] = [
+      10: main, 11: tool(system), 12: tool(system, uid: 888), 13: tool("/tmp/" + bundle),
+      14: tool(system, start: 4),
+    ]
+    let apps: [Int32: String] = [
+      10: "Example", 11: "Example Web Content", 12: "Example Web Content",
+      13: "Example Web Content", 14: "Example Web Content", 15: "Example",
+    ]
+    let bundles: [Int32: String] = [11: bundle, 12: bundle, 13: bundle, 14: bundle]
+    let ids: Set<Int32> = [11, 12, 13, 14]
+    var sampler = PulseProcesses()
+    let rows = sampler.sample(
+      helpers,
+      apps: apps, now: 100, bundles: bundles, accessories: ids, appPaths: [10: app])
+    #expect(rows.count == 4)
+    #expect(rows.first { $0.id == 10 }?.members.map(\.id) == [10, 11])
+    let ambiguous = sampler.sample(
+      [10: main, 11: tool(system), 15: main], apps: apps, now: 200,
+      bundles: bundles, accessories: ids, appPaths: [10: app, 15: app])
+    #expect(ambiguous.count == 3)
+  }
+
   @Test func topDrainIgnoresIdleSamplesAndPreservesIndividualPowerShares() {
     var sampler = PulseProcesses()
     let tool = tool("/usr/bin/worker")

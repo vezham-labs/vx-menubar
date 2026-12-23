@@ -197,7 +197,7 @@ struct PulseProcessList: View {
 
   @ViewBuilder
   private func row(_ process: PulseProcess) -> some View {
-    if process.memoryOnly {
+    if process.isSystemSnapshot {
       HStack(spacing: 4) {
         readings(process)
         if !expanded {
@@ -205,10 +205,11 @@ struct PulseProcessList: View {
         }
       }
       .help(
-        "Protected system process · memory snapshot refreshed once a minute. CPU and power are unavailable."
+        "Protected system process · macOS CPU average checked every two seconds, memory once a minute. Power is unavailable."
       )
       .accessibilityElement(children: .combine)
-      .accessibilityHint("Read-only memory snapshot refreshed once a minute")
+      .accessibilityHint(
+        "Read-only system snapshot. CPU checked every two seconds and memory once a minute.")
     } else {
       HStack(spacing: 4) {
         Button {
@@ -248,10 +249,12 @@ struct PulseProcessList: View {
             width: width(.pid), alignment: .trailing)
       }
       Text(PulseFormat.memory(process.bytes)).frame(width: width(.memory), alignment: .trailing)
-      Text(process.memoryOnly ? "n/a" : process.cpu.map { String(format: "%.1f", $0) } ?? "—")
-        .foregroundStyle(process.highCPU ? Color.orange : .primary)
-        .fontWeight(process.highCPU ? .semibold : .regular)
-        .frame(width: width(.cpu), alignment: .trailing)
+      Text(
+        process.cpu.map { String(format: "%.1f", $0) } ?? (process.isSystemSnapshot ? "n/a" : "—")
+      )
+      .foregroundStyle(process.highCPU ? Color.orange : .primary)
+      .fontWeight(process.highCPU ? .semibold : .regular)
+      .frame(width: width(.cpu), alignment: .trailing)
       if expanded { Text(power(process)).frame(width: width(.power), alignment: .trailing) }
     }
     .font(.system(size: expanded ? 11 : 12))
