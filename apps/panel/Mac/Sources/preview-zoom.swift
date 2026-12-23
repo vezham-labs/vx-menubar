@@ -238,7 +238,23 @@ actor PreviewPage {
     var marker: AXUIElement { target(shown)?.page ?? origin[selectedOffset] }
   }
 
+  private struct SpreadOrigin {
+    let document: AXUIElement
+    let viewport: CGRect
+    let pages: [AXUIElement]
+    let index: Int
+    let count: Int
+    let first: String
+    let second: String?
+  }
+
+  private var initialPair: SpreadOrigin?
   private var spread: Spread?
+
+  nonisolated static func samePages(_ expected: [AXUIElement], _ actual: [AXUIElement]) -> Bool {
+    !expected.isEmpty && expected.count == actual.count
+      && zip(expected, actual).allSatisfy { CFEqual($0, $1) }
+  }
 
   private func visiblePages(_ document: AXUIElement) -> [AXUIElement] {
     var pages: CFArray?
@@ -273,22 +289,34 @@ actor PreviewPage {
 
   // vx-bot/NOTE: Either member of a pair can be current. Preview exposes
   // localized page labels and includes the current one after the filename.
-  nonisolated static func selectedOffset(title: String, first: String, second: String) -> Int {
+  // A missing or stale counter is distinct from a positive left-page match.
+  nonisolated static func selectedOffset(title: String, first: String, second: String) -> Int? {
     // Preview can publish the spread before its title. A page label in the
     // file name is not evidence for either side of the newly visible pair.
     let separator = title.range(of: " – ", options: .backwards)
     let counter = title[(separator?.upperBound ?? title.startIndex)...]
+    if separator == nil && title.lowercased().hasSuffix(".pdf") { return nil }
     func match(_ label: String) -> Range<String.Index>? {
       guard let range = counter.range(of: label, options: .backwards) else { return nil }
+      // A stale counter can share a numeric or Roman-numeral prefix
+      // with a member of the visible pair.
       if label.last?.isNumber == true, counter[range.upperBound...].first?.isNumber == true {
+        return nil
+      }
+      if label.last?.isLetter == true, counter[range.upperBound...].first?.isLetter == true {
+        return nil
+      }
+      if label.first?.isNumber == true, counter[..<range.lowerBound].last?.isNumber == true {
         return nil
       }
       return range
     }
-    guard !first.isEmpty, !second.isEmpty, first != second, let right = match(second)
-    else { return 0 }
-    guard let left = match(first) else { return 1 }
-    return right.upperBound > left.upperBound ? 1 : 0
+    guard !first.isEmpty, !second.isEmpty, first != second else { return nil }
+    switch (match(first), match(second)) {
+    case (.some, nil): return 0
+    case (nil, .some): return 1
+    default: return nil
+    }
   }
 
   // Read each visible page’s geometry and localized label in one Accessibility call.
@@ -341,18 +369,15 @@ actor PreviewPage {
     let index = first.index
     let left: CGRect
     let right: CGRect
-    var offset = 0
+    let secondLabel: String?
     if visible.count == 2 {
       guard index + 1 < count, let second = spreadPage(visible[1]), second.index == index + 1
       else { return nil }
       left = first.frame
       right = second.frame
-      if let owner = element(document, kAXWindowAttribute),
-        let title = value(owner, kAXTitleAttribute) as? String
-      {
-        offset = Self.selectedOffset(title: title, first: first.label, second: second.label)
-      }
+      secondLabel = second.label
     } else {
+      secondLabel = nil
       // Verify a neighboring pair before treating a lone page as a cover.
       let pair = index == 0 ? 1 : index - 2
       guard index == 0 || index == count - 1, pair >= 0, pair + 1 < count,
@@ -368,9 +393,31 @@ actor PreviewPage {
     // The layout is a spread. If Preview changed either page during the
     // reads, skip this gesture instead of sending a discrete swipe on lift.
     let handles = pageHandles(document, index, visible.count)
-    guard handles.count == visible.count, zip(handles, visible).allSatisfy({ CFEqual($0, $1) })
+    guard Self.samePages(visible, handles)
     else { return .spread { _ in false } }
-    let targets = Self.spreadTargets(visible: index..<(index + visible.count), count: count)
+    let source = SpreadOrigin(
+      document: document, viewport: viewport, pages: visible, index: index, count: count,
+      first: first.label, second: secondLabel)
+    initialPair = secondLabel == nil ? nil : source
+    if let offset = selection(in: source) {
+      spread = prepareSpread(source, offset: offset)
+    }
+    return .spread { direction in await self.showSpread(direction) }
+  }
+
+  private func selection(in source: SpreadOrigin) -> Int? {
+    guard let second = source.second else { return 0 }
+    guard let owner = element(source.document, kAXWindowAttribute),
+      let title = value(owner, kAXTitleAttribute) as? String
+    else { return nil }
+    return Self.selectedOffset(title: title, first: source.first, second: second)
+  }
+
+  private func prepareSpread(_ source: SpreadOrigin, offset: Int) -> Spread {
+    let document = source.document
+    let index = source.index
+    let count = source.count
+    let targets = Self.spreadTargets(visible: index..<(index + source.pages.count), count: count)
     func target(_ far: Int?, toward direction: PreviewSwipe.Direction) -> SpreadTarget? {
       guard let far else { return nil }
       let desired = Self.counterIndex(from: index + offset, toward: direction, count: count)
@@ -391,13 +438,23 @@ actor PreviewPage {
     let next = target(targets.next, toward: .next)
     // Stay on the verified spread path. An incomplete side can sit out
     // this gesture without falling back to a discrete swipe on release.
-    spread = Spread(
-      document: document, viewport: viewport, origin: visible, selectedOffset: offset,
+    return Spread(
+      document: document, viewport: source.viewport, origin: source.pages, selectedOffset: offset,
       previous: previous, next: next)
-    return .spread { direction in await self.showSpread(direction) }
   }
 
   private func showSpread(_ direction: PreviewSwipe.Direction?) -> Bool {
+    // Preview can settle on the other member of the same pair while the
+    // fingers move. Confirm once at the threshold, then freeze the selection
+    // so a reversal always restores the committed starting page.
+    if let source = initialPair {
+      initialPair = nil
+      guard !Task.isCancelled, let offset = selection(in: source) else { return false }
+      if spread?.selectedOffset != offset {
+        guard pageCount(source.document) == source.count, !Task.isCancelled else { return false }
+        spread = prepareSpread(source, offset: offset)
+      }
+    }
     guard !Task.isCancelled, let spread else { return false }
     // The pointer may now be over a margin if the new spread is narrower.
     let document = spread.document
@@ -409,9 +466,14 @@ actor PreviewPage {
     else { return false }
     AXUIElementSetMessagingTimeout(scroll, 0.06)
     guard frame(scroll) == spread.viewport, let bounds = frame(document),
-      bounds.width <= spread.viewport.width + 1, bounds.height <= spread.viewport.height + 1,
-      visiblePages(document).contains(where: { CFEqual($0, spread.marker) })
+      bounds.width <= spread.viewport.width + 1, bounds.height <= spread.viewport.height + 1
     else { return false }
+    let current = visiblePages(document)
+    if spread.shown == nil {
+      guard Self.samePages(spread.origin, current) else { return false }
+    } else {
+      guard current.contains(where: { CFEqual($0, spread.marker) }) else { return false }
+    }
     let requested = spread.target(direction)
     let side = requested == nil ? nil : direction
     guard side != spread.shown else { return true }

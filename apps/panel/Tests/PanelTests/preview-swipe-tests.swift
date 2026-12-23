@@ -205,17 +205,48 @@ import Testing
     #expect(offset("Page 26.pdf – Page 27 of 267", "Page 26", "Page 27") == 1)
     #expect(offset("Dokument.pdf – Seite 7 von 68", "Seite 6", "Seite 7") == 1)
     #expect(offset("Source.pdf – Page iii", "Page ii", "Page iii") == 1)
-    #expect(offset("Source.pdf", "", "") == 0)
-    #expect(offset("Source.pdf", "Page 8", "Page 9") == 0)
+    #expect(offset("Source.pdf", "", "") == nil)
+    #expect(offset("Source.pdf", "Page 8", "Page 9") == nil)
   }
 
   @Test func pageNumberInFileNameCannotSelectAPageWhilePreviewIsUpdating() {
     let offset = PreviewPage.selectedOffset
-    #expect(offset("Book.pdf – Page 30 of 68", "Page 2", "Page 3") == 0)
+    #expect(offset("Book.pdf – Page 30 of 68", "Page 2", "Page 3") == nil)
     #expect(offset("Book.pdf – Page 3 of 68", "Page 2", "Page 3") == 1)
-    #expect(offset("Page 21.pdf – Page 18 of 28", "Page 20", "Page 21") == 0)
+    #expect(offset("Page 21.pdf – Page 18 of 28", "Page 20", "Page 21") == nil)
     #expect(offset("Page 21.pdf – Page 21 of 28", "Page 20", "Page 21") == 1)
-    #expect(offset("Seite 7 – Seite 7.pdf – Seite 4 von 68", "Seite 6", "Seite 7") == 0)
+    #expect(offset("Seite 7 – Seite 7.pdf – Seite 4 von 68", "Seite 6", "Seite 7") == nil)
+  }
+
+  @Test func staleCounterNeverChoosesASideBeforeTheNewSelectionArrives() throws {
+    let offset = PreviewPage.selectedOffset
+    #expect(offset("Page 25.pdf", "Page 24", "Page 25") == nil)
+    #expect(offset("Scan.pdf – Page 22 of 28", "Page 24", "Page 25") == nil)
+    #expect(offset("Book.pdf – Page iii", "Page i", "Page ii") == nil)
+    #expect(offset("Book.pdf – 22 of 28", "2", "3") == nil)
+    #expect(offset("Book.pdf – Page 24 and Page 25", "Page 24", "Page 25") == nil)
+    #expect(offset("Book.pdf – Page 24", "Page 24", "Page 24") == nil)
+    for selected in [24, 25] {
+      let side = try #require(offset("Scan.pdf – Page \(selected) of 28", "Page 24", "Page 25"))
+      let index = (24 - 1) + side
+      #expect(index + 1 == selected)
+      #expect(PreviewPage.counterIndex(from: index, toward: .next, count: 28) + 1 == selected + 2)
+      #expect(
+        PreviewPage.counterIndex(from: index, toward: .previous, count: 28) + 1 == selected - 2)
+    }
+  }
+
+  @Test func recheckingATitleRequiresBothOriginalPagesInOrder() {
+    let left = AXUIElementCreateApplication(getpid())
+    let right = AXUIElementCreateSystemWide()
+    let other = AXUIElementCreateApplication(1)
+    let pages = [left, right]
+    #expect(PreviewPage.samePages(pages, pages))
+    #expect(!PreviewPage.samePages(pages, [right, left]))
+    #expect(!PreviewPage.samePages(pages, [left, other]))
+    #expect(!PreviewPage.samePages(pages, [left]))
+    #expect(!PreviewPage.samePages(pages, [left, left]))
+    #expect(!PreviewPage.samePages([], []))
   }
 
   @Test func spreadRequiresTheRequestedPageAtEachIndex() {
