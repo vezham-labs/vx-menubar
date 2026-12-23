@@ -9,6 +9,10 @@ enum AwakeMode: String, CaseIterable, Codable {
   case system = "Keep tasks awake"
   case display = "Keep screen and tasks awake"
   case desk = "External display with lid closed"
+  case deskTasks = "Tasks only with lid closed"
+
+  var requiresDesk: Bool { self == .desk || self == .deskTasks }
+  var keepsDisplayAwake: Bool { self == .display || self == .desk }
 }
 enum AwakeDuration: Int, CaseIterable, Codable {
   case untilOff = 0
@@ -18,11 +22,15 @@ enum AwakeDuration: Int, CaseIterable, Codable {
   case hour = 60
   case two = 120
   case four = 240
+  case eight = 480
+  case twelve = 720
   var title: String {
     switch self {
     case .untilOff: "Until turned off"
     case .ai: "While AI tools are active"
-    default: "\(rawValue) min"
+    case .quarter, .half: "\(rawValue) min"
+    case .hour: "1 hour"
+    default: "\(rawValue / 60) hours"
     }
   }
 }
@@ -112,9 +120,15 @@ struct PulseSettings: View {
           ).supporting()
         }
         Toggle("Show a coffee cup while active", isOn: $model.pulseOptions.showCup)
-        if model.pulseOptions.mode == .desk {
+        if model.pulseOptions.mode.requiresDesk {
+          PulseDeskReadiness()
           Text(
-            "Connect power, an external display, keyboard and mouse. macOS controls lid sleep. Awake pauses if power or the display disconnects or the Mac overheats. It resumes when all three conditions recover."
+            model.pulseOptions.mode.keepsDisplayAwake
+              ? "Awake keeps the external display and tasks awake."
+              : "Awake keeps tasks running and lets the external display sleep."
+          ).supporting()
+          Text(
+            "Connect power, an external display, keyboard and mouse. macOS controls lid sleep. Awake pauses if power or the display disconnects or your Mac gets too hot. Open the lid after overheating to resume once cool."
           ).supporting()
         } else {
           Text(

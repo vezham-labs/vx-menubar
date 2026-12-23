@@ -101,6 +101,10 @@ enum Mirroring {
     }) ?? false
   }
 
+  static var hasExternalDisplay: Bool {
+    (try? snapshot().contains { $0.physical && CGDisplayIsBuiltin($0.id) == 0 }) ?? false
+  }
+
   static var canToggle: Bool {
     (try? plan(snapshot(), main: CGMainDisplayID())) != nil
   }

@@ -1,4 +1,6 @@
+import IOKit
 import IOKit.ps
+import IOKit.pwr_mgt
 import SwiftUI
 
 struct PulseDeskState: Equatable {
@@ -7,18 +9,24 @@ struct PulseDeskState: Equatable {
   let thermal: ProcessInfo.ThermalState
 
   var battery: Int?
+  var lidClosed: Bool?
 
   enum Pause: String {
     case battery = "Battery is at 10% or below. Connect power to resume."
     case power = "Connect power to resume closed-display mode."
     case display = "Reconnect the external display to resume."
     case heat = "Awake will resume when your Mac cools down."
+    case closedHeat = "Open the lid and let your Mac cool down to resume."
   }
 
-  func pause(for mode: AwakeMode, awaitingPower: Bool) -> Pause? {
+  func pause(for mode: AwakeMode, awaitingPower: Bool, awaitingOpen: Bool = false) -> Pause? {
+    let hot = thermal != .nominal && thermal != .fair
+    if mode.requiresDesk && ((lidClosed == true && hot) || (awaitingOpen && lidClosed != false)) {
+      return .closedHeat
+    }
     if !powered && (awaitingPower || battery.map { $0 <= 10 } == true) { return .battery }
-    guard thermal == .nominal || thermal == .fair else { return .heat }
-    guard mode == .desk else { return nil }
+    if hot { return .heat }
+    guard mode.requiresDesk else { return nil }
     if !powered { return .power }
     if !externalDisplay { return .display }
     return nil
@@ -46,17 +54,26 @@ struct PulseDeskState: Equatable {
     let source = info.flatMap {
       IOPSGetProvidingPowerSourceType($0)?.takeUnretainedValue() as String?
     }
-    let external = NSScreen.screens.contains { screen in
-      guard
-        let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-      else {
-        return false
-      }
-      return CGDisplayIsBuiltin(number.uint32Value) == 0
-    }
     return Self(
-      powered: source == kIOPSACPowerValue, externalDisplay: external,
-      thermal: ProcessInfo.processInfo.thermalState, battery: info.flatMap(batteryLevel))
+      powered: source == kIOPSACPowerValue, externalDisplay: Mirroring.hasExternalDisplay,
+      thermal: ProcessInfo.processInfo.thermalState, battery: info.flatMap(batteryLevel),
+      lidClosed: readLid())
+  }
+
+  private static func readLid() -> Bool? {
+    let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+    guard root != IO_OBJECT_NULL else { return nil }
+    defer { IOObjectRelease(root) }
+    return IORegistryEntryCreateCFProperty(
+      root, kAppleClamshellStateKey as CFString, kCFAllocatorDefault, 0
+    )?.takeRetainedValue() as? Bool
+  }
+
+  var readiness: String {
+    if let issue { return issue }
+    let connected = "Power and external display connected"
+    guard let lidClosed else { return connected }
+    return connected + (lidClosed ? " · lid closed" : " · lid open")
   }
 
   var issue: String? {

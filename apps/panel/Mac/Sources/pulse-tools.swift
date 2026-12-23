@@ -55,6 +55,7 @@ final class PulseTools: ObservableObject {
 
   private var timer: Task<Void, Never>?
   private var monitor: Task<Void, Never>?
+  private var deskMonitor: PulseDeskMonitor?
   @Published private(set) var deadline: Date?
   @Published private(set) var activeClients = [String]()
   @Published private(set) var watchingAI = false
@@ -66,7 +67,7 @@ final class PulseTools: ObservableObject {
     shutdown()
     guard !enabled else { return }
     let state = desk()
-    if mode == .desk, let issue = state.issue {
+    if mode.requiresDesk, let issue = state.issue {
       error = issue
       return
     }
@@ -77,9 +78,11 @@ final class PulseTools: ObservableObject {
       pause(reason)
     } else {
       guard acquire(mode) else { return }
-      let action = mode == .system ? "Keeping tasks awake" : "Keeping the screen and tasks awake"
+      let action =
+        mode.keepsDisplayAwake ? "Keeping the screen and tasks awake" : "Keeping tasks awake"
       onNotice(action + " · " + duration.title)
     }
+    deskMonitor = PulseDeskMonitor { [weak self] in self?.checkDesk() }
     let reader = watchingAI ? PulseAIReader() : nil
     monitor = Task { [weak self] in
       while !Task.isCancelled {
@@ -95,7 +98,7 @@ final class PulseTools: ObservableObject {
   }
 
   private func acquire(_ mode: AwakeMode) -> Bool {
-    toggle(mode == .system ? .mac : .display)
+    toggle(mode.keepsDisplayAwake ? .display : .mac)
     guard enabled else {
       let failure = error
       shutdown()
@@ -115,7 +118,9 @@ final class PulseTools: ObservableObject {
   @discardableResult
   func checkDesk() -> Bool {
     guard let mode else { return false }
-    if let reason = desk().pause(for: mode, awaitingPower: paused == .battery) {
+    if let reason = desk().pause(
+      for: mode, awaitingPower: paused == .battery, awaitingOpen: paused == .closedHeat
+    ) {
       pause(reason)
       return false
     }
@@ -186,6 +191,7 @@ final class PulseTools: ObservableObject {
     let quiet = expired && watchingAI
     monitor?.cancel()
     monitor = nil
+    deskMonitor = nil
     mode = nil
     paused = nil
     remaining = nil
