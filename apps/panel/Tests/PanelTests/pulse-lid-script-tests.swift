@@ -110,6 +110,28 @@ struct PulseLidScriptTests {
     #expect(try run(scenario) == ["declined"])
   }
 
+  // This launches just the unprivileged gate. No approval or sleep change.
+  @Test func expiredHeartbeatCannotBeRevivedByALateWriter() async throws {
+    let pipe = Pipe()
+    let writer = pipe.fileHandleForWriting
+    let gate = Process()
+    try PulseLidHeartbeat.configure(gate, writer: writer)
+    gate.standardInput = pipe
+    gate.standardOutput = FileHandle.nullDevice
+    gate.standardError = FileHandle.nullDevice
+    try gate.run()
+    defer { try? writer.close() }
+    try await Task.sleep(for: .seconds(4))
+    try #require(PulseLidHeartbeat.send(writer))
+    try await Task.sleep(for: .seconds(7))
+    #expect(gate.isRunning)
+    for _ in 0..<35 where gate.isRunning {
+      try await Task.sleep(for: .milliseconds(200))
+    }
+    try #require(!gate.isRunning)
+    #expect(!PulseLidHeartbeat.send(writer))
+  }
+
   @Test func restoresOnUnplugAndLeaseLoss() throws {
     #expect(try run("unplug") == ["enable", "unplugged", "reset", "restored"])
     #expect(try run("lease") == ["enable", "lease-ended", "reset", "restored"])

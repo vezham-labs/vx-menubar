@@ -13,7 +13,12 @@ enum PulseAdminResult {
 }
 
 @MainActor
-final class PulseWatchdog: PulseAdminSession {
+protocol PulseLidSession: PulseAdminSession {
+  func renew() -> Bool
+}
+
+@MainActor
+final class PulseWatchdog: PulseLidSession {
   private let gate = Process()
   private let input = Pipe()
   private let request = Process()
@@ -47,7 +52,11 @@ final class PulseWatchdog: PulseAdminSession {
     // Closing it or losing Panel ends the unprivileged gate, even during approval.
     guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC) == 0
     else { throw POSIXError(.EBADF) }
-    gate.executableURL = URL(fileURLWithPath: "/bin/cat")
+    if purpose == .closedLid && !restoreOnly {
+      try PulseLidHeartbeat.configure(gate, writer: input.fileHandleForWriting)
+    } else {
+      gate.executableURL = URL(fileURLWithPath: "/bin/cat")
+    }
     gate.standardInput = input
     gate.standardOutput = FileHandle.nullDevice
     gate.standardError = FileHandle.nullDevice
@@ -86,6 +95,10 @@ final class PulseWatchdog: PulseAdminSession {
       release()
       throw error
     }
+  }
+
+  func renew() -> Bool {
+    gate.isRunning && PulseLidHeartbeat.send(input.fileHandleForWriting)
   }
 
   func release() {

@@ -5,7 +5,14 @@ import Testing
 
 @MainActor
 struct PulseLidOverrideTests {
-  @MainActor private final class Session: PulseAdminSession {
+  @MainActor private final class Session: PulseLidSession {
+    var healthy = true
+    var beats = 0
+    func renew() -> Bool {
+      beats += 1
+      return healthy && !released
+    }
+
     var result: PulseAdminResult?
     var released = false
     func release() { released = true }
@@ -71,6 +78,7 @@ struct PulseLidOverrideTests {
       }
       model.check()
       #expect(fixture.session.released && model.phase == .stopping)
+      #expect(fixture.session.beats == 2)
       fixture.flag = false
       fixture.session.result = .restored
       model.check()
@@ -119,6 +127,28 @@ struct PulseLidOverrideTests {
     fixture.flag = false
     model.confirm(restoreOnly: true)
     #expect(model.phase == .off && fixture.requests == [false, true])
+  }
+
+  @Test func anExpiredSafetyCheckCancelsApprovalOrRestoresAnActiveSession() {
+    for active in [false, true] {
+      let fixture = Fixture()
+      let model = fixture.model()
+      model.confirm(restoreOnly: false)
+      model.check()
+      #expect(fixture.session.beats == 1)
+      fixture.flag = active
+      model.check()
+      #expect(fixture.session.beats == 2)
+      fixture.session.healthy = false
+      model.check()
+      #expect(fixture.session.released && model.phase == .stopping)
+      model.check()
+      #expect(fixture.session.beats == 3)
+      fixture.flag = false
+      fixture.session.result = .restored
+      model.check()
+      #expect(model.phase == .off)
+    }
   }
 
   @Test func cancellationDuringAuthorizationReleasesTheLease() {

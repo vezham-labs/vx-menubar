@@ -15,8 +15,8 @@ final class PulseLidOverride: ObservableObject {
   private let state: () -> PulseDeskState
   private let disabled: () -> Bool?
   private let clock: () -> ContinuousClock.Instant
-  private let open: (Bool) throws -> any PulseAdminSession
-  private var session: (any PulseAdminSession)?
+  private let open: (Bool) throws -> any PulseLidSession
+  private var session: (any PulseLidSession)?
   private var monitor: PulseDeskMonitor?
   private var timer: Task<Void, Never>?
   private var expiration = ContinuousClock.now
@@ -27,7 +27,7 @@ final class PulseLidOverride: ObservableObject {
     state: @escaping @MainActor () -> PulseDeskState = PulseDeskState.current,
     disabled: @escaping () -> Bool? = PulseLidOverride.readSleepFlag,
     clock: @escaping () -> ContinuousClock.Instant = { .now },
-    open: @escaping (Bool) throws -> any PulseAdminSession = {
+    open: @escaping (Bool) throws -> any PulseLidSession = {
       try PulseWatchdog(.closedLid, restoreOnly: $0)
     }
   ) {
@@ -126,11 +126,18 @@ final class PulseLidOverride: ObservableObject {
     if let reason = issue(starting: phase == .requesting && flag != true) {
       message = reason
       stop()
-    } else if flag == true {
-      if phase != .active { phase = .active }
-    } else if flag == nil || phase == .active {
-      stop()
+      return
     }
+    guard let flag, flag || phase == .requesting else {
+      stop()
+      return
+    }
+    guard session.renew() else {
+      message = "Safety monitoring stopped. Checking system sleep."
+      stop()
+      return
+    }
+    if flag && phase != .active { phase = .active }
   }
 
   func stop() {
