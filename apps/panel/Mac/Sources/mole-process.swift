@@ -3,12 +3,13 @@ import Foundation
 
 struct MoleProcess: Sendable {
   enum Operation: Sendable, Equatable {
-    case preview, clean, status
+    case preview, clean, status, history
 
     fileprivate var arguments: [String] {
       switch self {
       case .preview: ["clean", "--dry-run"]
       case .clean: ["clean"]
+      case .history: ["history", "--json", "--limit", "20"]
       case .status: ["status", "--watch", "--interval", "2s", "--proc-cpu-alerts=false"]
       }
     }
@@ -116,7 +117,7 @@ struct MoleProcess: Sendable {
     try check(posix_spawn_file_actions_addchdir(&actions, home))
     try check(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0))
     try check(posix_spawn_file_actions_adddup2(&actions, fd, STDOUT_FILENO))
-    if operation == .status {
+    if operation == .status || operation == .history {
       try check(posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0))
     } else {
       try check(posix_spawn_file_actions_adddup2(&actions, fd, STDERR_FILENO))

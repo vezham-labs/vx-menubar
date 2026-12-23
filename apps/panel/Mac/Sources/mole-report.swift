@@ -33,6 +33,7 @@ struct MoleReport: Sendable {
   // vx-bot/NOTE: Mole also prints a partial total when interrupted. Only
   // accept a closed, successful summary for the operation we launched.
   func summary(for operation: MoleProcess.Operation) -> Summary? {
+    guard operation == .preview || operation == .clean else { return nil }
     let preview = operation == .preview
     let heading = preview ? "Dry run complete - no changes made" : "Cleanup complete"
     let dividers = lines.indices.filter { i in

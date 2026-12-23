@@ -99,16 +99,19 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard let job = model.clean.job else { return .terminateNow }
+    let jobs = [model.clean.job, model.pulse.job].compactMap { $0 }
+    guard !jobs.isEmpty else { return .terminateNow }
     model.clean.stop()
+    model.pulse.stop()
     Task {
-      await job.value
+      for job in jobs { await job.value }
       sender.reply(toApplicationShouldTerminate: true)
     }
     return .terminateLater
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    model.pulse.tools.shutdown()
     networkSpeed?.setEnabled(false)
     model.link.shutdown()
     model.shortcuts.deactivate()
@@ -158,6 +161,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   func windowWillClose(_ notification: Notification) {
+    model.pulse.stop()
     model.link.dismissInvitation()
     window?.delegate = nil
     window = nil
@@ -187,7 +191,8 @@ final class ControlWindow: NSPanel {
     level = .popUpMenu
     collectionBehavior = [.transient, .fullScreenAuxiliary, .moveToActiveSpace]
     let bounds = screen.frame
-    let content = PanelView(model: model) { [weak self] size in
+    let room = max(180, anchor.minY - bounds.minY - 76)
+    let content = PanelView(model: model, availableHeight: room) { [weak self] size in
       guard let self, footerSize != size else { return }
       footerSize = size
       menuBackground.layout(around: controls.frame, footer: size)

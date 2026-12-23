@@ -10,10 +10,13 @@ struct PanelView: View {
   @ObservedObject private var link: LinkModel
   let footerSizeChanged: (CGSize) -> Void
   @State private var footerSize = CGSize.zero
-  @State private var showClean = false
+  private enum LocalView { case clean, pulse }
+  @State private var localView: LocalView?
+  let availableHeight: CGFloat
 
-  init(model: PanelModel, footerSizeChanged: @escaping (CGSize) -> Void) {
+  init(model: PanelModel, availableHeight: CGFloat, footerSizeChanged: @escaping (CGSize) -> Void) {
     self.model = model
+    self.availableHeight = availableHeight
     link = model.link
     self.footerSizeChanged = footerSizeChanged
   }
@@ -24,12 +27,18 @@ struct PanelView: View {
 
   private var showsEdges: Bool { !link.peers.isEmpty }
 
+  private var local: Bool {
+    !connectedMacs.contains(where: { $0.id == link.targetMac })
+  }
+
   var body: some View {
     GlassEffectContainer(spacing: 4) {
       VStack(spacing: Self.spacing) {
         if model.showLink {
           LinkView(link: model.link)
-        } else if showClean {
+        } else if localView == .pulse {
+          PulseView(pulse: model.pulse, availableHeight: availableHeight) { localView = .clean }
+        } else if localView == .clean {
           CleanView(clean: model.clean)
         } else {
           QuickControls(link: link, showLink: $model.showLink)
@@ -56,11 +65,11 @@ struct PanelView: View {
           }
         }
         Group {
-          if model.showLink || showClean {
+          if model.showLink || localView != nil {
             Button {
               if model.showLink { model.link.dismissInvitation() }
               model.showLink = false
-              showClean = false
+              localView = nil
             } label: {
               Label("Back to Panel", systemImage: "chevron.left")
                 .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
@@ -70,11 +79,21 @@ struct PanelView: View {
             HStack(spacing: 10) {
               if showsEdges { SwitchEdgeMenu(link: link) }
               if model.options.footer != .hidden {
-                if !connectedMacs.contains(where: { $0.id == link.targetMac }) {
+                if local {
+                  Button {
+                    localView = .pulse
+                  } label: {
+                    Label("Pulse", systemImage: "waveform.path.ecg")
+                      .font(.system(size: 12, weight: .medium))
+                      .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
+                  }
+                  .buttonStyle(.plain).capsuleControl()
+                  .help("Show live status for this Mac")
+
                   CleanButton(
-                    clean: model.clean, compact: showsEdges && model.options.footer == .text
+                    clean: model.clean, compact: showsEdges
                   ) {
-                    showClean = true
+                    localView = .clean
                   }
                 }
                 footer
@@ -89,14 +108,16 @@ struct PanelView: View {
           footerSizeChanged($0)
         }
       }
-      .frame(width: 292).padding(Self.inset)
+      .frame(width: localView == .pulse ? 340 : 292).padding(Self.inset)
     }
     .environment(\.sliderOptions, model.options.sliders)
     .background { PanelBackdrop(footerSize: footerSize) }
     .onChange(of: link.attention) { _, pending in
-      if !pending.isEmpty { showClean = false }
+      if !pending.isEmpty { localView = nil }
     }
-    .onChange(of: !model.showLink && !showClean && !showsEdges && model.options.footer == .hidden) {
+    .onChange(
+      of: !model.showLink && localView == nil && !showsEdges && model.options.footer == .hidden
+    ) {
       _, hidden in
       if hidden {
         footerSize = .zero
@@ -128,7 +149,7 @@ struct PanelView: View {
     } label: {
       HStack(spacing: 5) {
         if model.probing { ProgressView().controlSize(.mini) }
-        if model.options.footer == .icon {
+        if model.options.footer == .icon || (showsEdges && local) {
           Image(systemName: "gearshape").font(.system(size: 13))
         } else {
           Text("Panel Settings").font(.system(size: 12, weight: .medium))

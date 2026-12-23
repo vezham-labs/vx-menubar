@@ -26,6 +26,7 @@ final class PanelModel: ObservableObject {
   private var suspensions = Set<Notification.Name>()
 
   let clean = CleanModel()
+  let pulse = PulseModel()
   let link: LinkModel
   let shortcuts: ShortcutModel
   var openPreferences: () -> Void = {}

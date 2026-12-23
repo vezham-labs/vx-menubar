@@ -42,6 +42,17 @@ Each screen has its own **Display** control and independent brightness slider. C
 - **Software (Overlay)** is the fallback for virtual or mirrored displays and for unavailable or conflicting gamma controls. The click-through shade can darken screenshots and shared screens. Choose **Remove dimming** to clear it. Hardware brightness stays preferred when available.
 - **Sound** controls the current Mac audio output when macOS exposes volume or mute. On a monitor with its own volume control, Panel remembers the audible level when you mute. If the monitor lacks a mute command, Panel can use zero volume where supported.
 
+## Pulse
+
+Choose **This Mac → Pulse** in the menu bar to see local health, CPU and GPU activity, memory pressure, startup disk space, network throughput, thermal status and battery details. Hover over the health score to see Mole’s explanation. Choose **Memory** or **% CPU** to sort the top three processes. Click **Top Processes** to open Activity Monitor.
+
+Pulse starts one `mole status --watch --interval 2s` stream while open and stops it on exit. Install [Mole CLI](https://github.com/tw93/Mole#installation) separately. Mole Desktop is optional. The CLI score can differ from the desktop app. macOS supplies GPU counters where available, per-app CPU and memory, the active network route and thermal state. The temperature label identifies the available sensor. Pulse drops unavailable readings and keeps up to 30 samples in memory. Local readings stay on this Mac.
+
+- **Awake** prevents idle sleep. **Screen** also keeps the display awake. Both remain active when you close the menu and reset when switched off or when Panel quits.
+- Camera and microphone icons indicate reported device activity. Hover for details. Panel does not record audio or video.
+- The eject menu lists removable local volumes. Selecting a volume asks macOS to eject it. The sparkles button opens **Clean**.
+- Open recent activity to request up to 20 CLI sessions. The CLI history is separate from the lifetime totals in Mole Desktop.
+
 ## Clean
 
 Choose **This Mac → Clean** in the menu bar. When space is limited, look for the sparkles icon beside **Switch Edge**. Clean uses the separately installed [Mole CLI](https://github.com/tw93/Mole) on this Mac. Neither Terminal nor Mole Desktop needs to be open. Panel checks `/opt/homebrew/bin/mole`, `/usr/local/bin/mole` and `~/.local/bin/mole`. Homebrew users can install the CLI with `brew install mole`.
