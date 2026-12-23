@@ -2,6 +2,26 @@
 
 The target is the compact Mole menu on a MacBook Air. Panel keeps its own macOS Liquid Glass controls, uses the installed Mole CLI and runs independently of Mole Desktop. The menu does not forward these readings over Link.
 
+## Menu parity goal
+
+Check the compact and expanded Pulse views against Mole Desktop on the same Air. Keep the system Liquid Glass controls and group secondary readings under details. Verify the following 15 areas before declaring parity.
+
+- [ ] Network by app with time ranges
+- [ ] Throughput and latency tests, including latency under load
+- [ ] Process explanations and guarded Stop and Force Quit
+- [ ] Health score and source
+- [ ] Maintenance counters with clear provenance
+- [ ] Battery background charge level, temperature and time to 95%
+- [ ] App, wired and compressed memory
+- [ ] GPU frequency and core count
+- [ ] Used storage and percentage
+- [ ] Awake timers, AI activity and lid behavior
+- [ ] Batch ejection, images, exclusions and busy apps
+- [ ] Menu layout and metrics
+- [ ] Clean Screen exit options
+- [ ] Efficiency and performance core groups
+- [ ] Status cues, process highlighting and memory shading
+
 ## Comparison checklist
 
 | Area         | Panel behavior                                                                                                         | Verification                                                                                                                               |
