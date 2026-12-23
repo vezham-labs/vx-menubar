@@ -1,0 +1,97 @@
+import Foundation
+import IOKit
+import Synchronization
+
+struct PulseSensors: Sendable {
+  var cpuTemperature: Double?
+  var efficiencyGHz: Double?
+  var performanceGHz: Double?
+  var gpuWatts: Double?
+  var batteryVolts: Double?
+  var batteryAmps: Double?
+  var systemWatts: Double?
+
+  mutating func updateBattery(millivolts: NSNumber?, milliamps: NSNumber?, milliwatts: NSNumber?) {
+    // vx-bot/NOTE: On discharge the registry can wrap negative mA as an unsigned integer.
+    batteryVolts = millivolts.map { $0.doubleValue / 1000 }.flatMap {
+      $0 > 0 && $0 < 100 ? $0 : nil
+    }
+    batteryAmps = milliamps.map { Double($0.int32Value) / 1000 }.flatMap {
+      abs($0) < 100 ? $0 : nil
+    }
+    systemWatts = milliwatts.map { $0.doubleValue / 1000 }.flatMap {
+      (0...1000).contains($0) ? $0 : nil
+    }
+  }
+}
+
+struct PulseSensorReader: Sendable {
+  private var source: Source?
+  private var previous: PulseCounters?
+
+  mutating func sample() -> PulseSensors {
+    // vx-bot/NOTE: Open the sensor clients on the sampling actor, never at view creation.
+    if source == nil { source = Source() }
+    var result = PulseSensors()
+    if let source {
+      let current = source.read(&result)
+      if let previous { current.apply(since: previous, to: &result) }
+      previous = current
+    }
+    let battery = IOServiceGetMatchingService(
+      kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+    guard battery != IO_OBJECT_NULL else { return result }
+    defer { IOObjectRelease(battery) }
+    func value(_ name: String) -> Any? {
+      IORegistryEntryCreateCFProperty(battery, name as CFString, kCFAllocatorDefault, 0)?
+        .takeRetainedValue()
+    }
+    let telemetry = value("PowerTelemetryData") as? [String: Any]
+    result.updateBattery(
+      millivolts: value("Voltage") as? NSNumber,
+      milliamps: (value("InstantAmperage") ?? value("Amperage")) as? NSNumber,
+      milliwatts: telemetry?["SystemLoad"] as? NSNumber)
+    return result
+  }
+
+  private final class Source: Sendable {
+    private let clients = Mutex((PulseThermometer(), PulseEnergyReport()))
+
+    func read(_ result: inout PulseSensors) -> PulseCounters {
+      clients.withLock { pair in
+        result.cpuTemperature = pair.0?.read()
+        return pair.1.read()
+      }
+    }
+  }
+}
+
+struct PulseCounters: Sendable {
+  var time: ContinuousClock.Instant = .now
+  var efficiency = [Double: Double]()
+  var performance = [Double: Double]()
+  var gpuJoules: Double?
+
+  func apply(since old: Self, to result: inout PulseSensors) {
+    let elapsed = old.time.duration(to: time)
+    guard elapsed > .zero, elapsed <= .seconds(6) else { return }
+    result.efficiencyGHz = Self.average(efficiency, since: old.efficiency)
+    result.performanceGHz = Self.average(performance, since: old.performance)
+    if let gpuJoules, let baseline = old.gpuJoules, gpuJoules >= baseline {
+      result.gpuWatts = (gpuJoules - baseline) / (elapsed / .seconds(1))
+    }
+  }
+
+  // vx-bot/NOTE: Weight each active clock by residency across all cores in that tier.
+  private static func average(_ ticks: [Double: Double], since old: [Double: Double]) -> Double? {
+    guard ticks.count == old.count else { return nil }
+    var total = 0.0
+    var weighted = 0.0
+    for (ghz, count) in ticks {
+      guard let start = old[ghz], count >= start else { return nil }
+      total += count - start
+      weighted += (count - start) * ghz
+    }
+    return total > 0 ? weighted / total : nil
+  }
+}
