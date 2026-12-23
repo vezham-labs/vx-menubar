@@ -22,6 +22,7 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   var category: Category = .process
   var bundleID: String?
   var members: [PulseProcess] = []
+  var memoryOnly = false
   var helpers: Int { max(0, members.count - 1) }
   var isExecutableGroup: Bool { !members.isEmpty && category != .app }
   var individualRows: [PulseProcess] { members.isEmpty ? [self] : members }
@@ -194,9 +195,12 @@ struct PulseProcesses: Sendable {
       if app.activationPolicy == .accessory { accessories.insert(pid) }
       if app.activationPolicy == .regular { appPaths[pid] = app.bundleURL?.path }
     }
-    return sample(
-      Self.readProcesses(), apps: apps, now: mach_absolute_time(), bundles: bundles,
+    let current = Self.readProcesses()
+    let sampled = sample(
+      current, apps: apps, now: mach_absolute_time(), bundles: bundles,
       accessories: accessories, appPaths: appPaths)
+    guard let system = PulseProcessSystem.report.current() else { return sampled }
+    return sampled + system.rows(excluding: current)
   }
 
   mutating func sample(

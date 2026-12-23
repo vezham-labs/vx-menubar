@@ -2,17 +2,25 @@ import Darwin
 import Foundation
 import Synchronization
 
-// vx-bot/NOTE: Both reports can take longer than a sample. Publish the last reading
+// vx-bot/NOTE: System reports can take longer than a sample. Publish the last reading
 // while one bounded, read-only request runs off the sampling path.
 final class PulseSystemReport<Value: Sendable>: Sendable {
-  enum Source: Sendable { case power, startupDisk }
+  enum Source: Sendable { case power, startupDisk, topSystem }
   private let source: Source
   private let cache: Mutex<Cache>
-  private let parse: @Sendable (Data) -> Value?
+  private let parse: @Sendable (Data, Date) -> Value?
 
-  init(_ source: Source, interval: Duration, parse: @escaping @Sendable (Data) -> Value?) {
+  convenience init(
+    _ source: Source, interval: Duration, parse: @escaping @Sendable (Data) -> Value?
+  ) {
+    self.init(source, interval: interval) { data, _ in parse(data) }
+  }
+
+  init(
+    _ source: Source, interval: Duration, parseSample: @escaping @Sendable (Data, Date) -> Value?
+  ) {
     self.source = source
-    self.parse = parse
+    self.parse = parseSample
     cache = Mutex(Cache(interval: interval))
   }
 
@@ -28,9 +36,11 @@ final class PulseSystemReport<Value: Sendable>: Sendable {
       return true
     }
 
-    mutating func finish(_ result: Value?, at now: ContinuousClock.Instant) {
+    mutating func finish(
+      _ result: Value?, at now: ContinuousClock.Instant, retryAfter: Duration = .seconds(300)
+    ) {
       value = result
-      nextRefresh = now + (result == nil ? .seconds(300) : interval)
+      nextRefresh = now + (result == nil ? retryAfter : interval)
       refreshing = false
     }
   }
@@ -40,7 +50,10 @@ final class PulseSystemReport<Value: Sendable>: Sendable {
       if state.begin(at: .now) {
         Task.detached(priority: .utility) { [self] in
           let result = try? await read()
-          cache.withLock { $0.finish(result, at: .now) }
+          cache.withLock {
+            $0.finish(
+              result, at: .now, retryAfter: source == .topSystem ? .seconds(30) : .seconds(300))
+          }
         }
       }
       return state.value
@@ -53,6 +66,11 @@ final class PulseSystemReport<Value: Sendable>: Sendable {
     case .power:
       process.executableURL = URL(filePath: "/usr/sbin/system_profiler")
       process.arguments = ["SPPowerDataType", "-json", "-timeout", "3"]
+    case .topSystem:
+      process.executableURL = URL(filePath: "/usr/bin/top")
+      process.arguments = ["-F", "-R", "-l", "1", "-n", "32", "-o", "mem", "-stats", "pid,uid,mem"]
+      process.environment = ["LC_ALL": "C"]
+      process.qualityOfService = .background
     case .startupDisk:
       process.executableURL = URL(filePath: "/usr/sbin/diskutil")
       process.arguments = ["info", "-plist", "/"]
@@ -64,6 +82,7 @@ final class PulseSystemReport<Value: Sendable>: Sendable {
     let reader = pipe.fileHandleForReading
     defer { try? reader.close() }
     guard fcntl(reader.fileDescriptor, F_SETFL, O_NONBLOCK) == 0 else { return nil }
+    let started = Date.now
     try process.run()
     defer { if process.isRunning { process.terminate() } }
 
@@ -78,7 +97,7 @@ final class PulseSystemReport<Value: Sendable>: Sendable {
         data.append(contentsOf: bytes.prefix(count))
       } else {
         if count == 0, !process.isRunning {
-          return process.terminationStatus == 0 ? parse(data) : nil
+          return process.terminationStatus == 0 ? parse(data, started) : nil
         }
         if count < 0, errno != EAGAIN, errno != EINTR { return nil }
         try await Task.sleep(for: .milliseconds(40))

@@ -195,55 +195,69 @@ struct PulseProcessList: View {
       field == .power ? Self.powerHelp : field == .cpu ? Self.cpuHelp : "Sort by " + field.rawValue)
   }
 
+  @ViewBuilder
   private func row(_ process: PulseProcess) -> some View {
-    HStack(spacing: 4) {
-      reading(process)
-      if !expanded {
-        Menu {
-          actions(process)
-        } label: {
-          Image(systemName: "ellipsis").frame(width: 14, height: 18)
+    if process.memoryOnly {
+      HStack(spacing: 4) {
+        readings(process)
+        if !expanded {
+          Image(systemName: "lock").foregroundStyle(.secondary).frame(width: 14)
         }
-        .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
-        .accessibilityLabel("Actions for " + process.name)
+      }
+      .help(
+        "Protected system process · memory snapshot refreshed once a minute. CPU and power are unavailable."
+      )
+      .accessibilityElement(children: .combine)
+      .accessibilityHint("Read-only memory snapshot refreshed once a minute")
+    } else {
+      HStack(spacing: 4) {
+        Button {
+          selected = process.identity
+          error = nil
+        } label: {
+          readings(process)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { actions(process) }
+        .help(
+          process.isExecutableGroup
+            ? "\(process.name) · \(process.members.count) processes"
+            : "\(process.name) · PID \(String(process.id))"
+        )
+        .accessibilityHint("Show details and actions")
+        if !expanded {
+          Menu {
+            actions(process)
+          } label: {
+            Image(systemName: "ellipsis").frame(width: 14, height: 18)
+          }
+          .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
+          .accessibilityLabel("Actions for " + process.name)
+        }
       }
     }
   }
 
-  private func reading(_ process: PulseProcess) -> some View {
-    let pinned = order.pins.contains(process.identity)
-    return Button {
-      selected = process.identity
-      error = nil
-    } label: {
-      HStack(spacing: 5) {
-        ProcessIcon(process: process, pinned: pinned)
-        Text(process.name).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
-        if expanded {
-          Text(process.isExecutableGroup ? "×\(process.members.count)" : String(process.id))
-            .foregroundStyle(.secondary).frame(
-              width: width(.pid), alignment: .trailing)
-        }
-        Text(PulseFormat.memory(process.bytes)).frame(width: width(.memory), alignment: .trailing)
-        Text(process.cpu.map { String(format: "%.1f", $0) } ?? "—")
-          .foregroundStyle(process.highCPU ? Color.orange : .primary)
-          .fontWeight(process.highCPU ? .semibold : .regular)
-          .frame(width: width(.cpu), alignment: .trailing)
-        if expanded { Text(power(process)).frame(width: width(.power), alignment: .trailing) }
+  private func readings(_ process: PulseProcess) -> some View {
+    HStack(spacing: 5) {
+      ProcessIcon(process: process, pinned: order.pins.contains(process.identity))
+      Text(process.name).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+      if expanded {
+        Text(process.isExecutableGroup ? "×\(process.members.count)" : String(process.id))
+          .foregroundStyle(.secondary).frame(
+            width: width(.pid), alignment: .trailing)
       }
-      .font(.system(size: expanded ? 11 : 12))
-      .lineLimit(1).minimumScaleFactor(0.8)
-      .frame(height: expanded ? 22 : 18)
-      .contentShape(Rectangle())
+      Text(PulseFormat.memory(process.bytes)).frame(width: width(.memory), alignment: .trailing)
+      Text(process.memoryOnly ? "n/a" : process.cpu.map { String(format: "%.1f", $0) } ?? "—")
+        .foregroundStyle(process.highCPU ? Color.orange : .primary)
+        .fontWeight(process.highCPU ? .semibold : .regular)
+        .frame(width: width(.cpu), alignment: .trailing)
+      if expanded { Text(power(process)).frame(width: width(.power), alignment: .trailing) }
     }
-    .buttonStyle(.plain)
-    .contextMenu { actions(process) }
-    .help(
-      process.isExecutableGroup
-        ? "\(process.name) · \(process.members.count) processes"
-        : "\(process.name) · PID \(String(process.id))"
-    )
-    .accessibilityHint("Show details and actions")
+    .font(.system(size: expanded ? 11 : 12))
+    .lineLimit(1).minimumScaleFactor(0.8)
+    .frame(height: expanded ? 22 : 18)
+    .contentShape(Rectangle())
   }
 
   private func closeDetails() {

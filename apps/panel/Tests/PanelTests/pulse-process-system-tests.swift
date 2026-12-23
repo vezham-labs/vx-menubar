@@ -1,0 +1,80 @@
+import Foundation
+import Testing
+
+@testable import Panel
+
+struct PulseProcessSystemTests {
+  private typealias Sample = PulseProcessSystem
+  private let task = Sample.Identity(uid: 88, name: "WindowServer", started: 1_234_567)
+
+  private func decode(_ body: String) throws -> Sample {
+    try #require(
+      Sample.decode(
+        Data(("Processes: 685 total\nPID UID    MEM\n" + body).utf8),
+        started: Date(timeIntervalSince1970: 20)
+      ) { _ in task })
+  }
+
+  @Test func numericReportsOnlySupplementProtectedRowsWithKnownMemory() throws {
+    let sample = try decode(
+      """
+      431 88 844M
+      431 88 900M
+      452 88 1.25G
+      454 88 48K
+      455 88 N/A
+      457 88 NaNM
+      458 88 -2G
+      459 88 24M extra
+      460 88 0B
+      0 88 53M
+      1 88 2M
+      461 501 7G
+      462 0 1G
+      """)
+    let rows = sample.rows(excluding: [:]) { _ in task }
+    #expect(rows.map(\.id) == [431, 452, 454])
+    #expect(rows.map(\.bytes) == [844 * 1_048_576, 1_342_177_280, 49_152])
+    #expect(
+      rows.allSatisfy {
+        $0.memoryOnly && $0.category == .system && $0.cpu == nil && $0.power == nil
+      })
+    #expect(rows.allSatisfy { PulseProcessControl.inspect($0) == nil })
+    #expect(PulseProcess.topDrain(in: rows) == nil)
+    #expect(Sample.parse(Data("pid uid mem".utf8), started: .now) == nil)
+  }
+
+  @Test func nativeReadingsTakePrecedenceAndExpiredOrRecycledRowsDisappear() throws {
+    let sample = try decode("431 88 844M")
+    let native = PulseProcesses.Reading(
+      parent: 1, name: "WindowServer", start: 33, bytes: 2, user: 0, system: 0)
+    #expect(sample.rows(excluding: [431: native]) { _ in task }.isEmpty)
+    #expect(sample.rows(excluding: [:]) { _ in nil }.isEmpty)
+    #expect(
+      sample.rows(excluding: [:]) { _ in .init(uid: 88, name: "WindowServer", started: 3) }.isEmpty)
+    #expect(
+      sample.rows(excluding: [:]) { _ in .init(uid: 501, name: task.name, started: task.started) }
+        .isEmpty)
+    #expect(sample.rows(excluding: [:], now: sample.sampled + .seconds(66)) { _ in task }.isEmpty)
+    let replaced = Sample.decode(
+      Data("PID UID MEM\n431 88 844M".utf8), started: Date(timeIntervalSince1970: 1)
+    ) { _ in task }
+    #expect(replaced?.entries.isEmpty == true)
+  }
+
+  @Test func reportsDoNotOverlapAndRetryOnlyAfterTheDeadline() {
+    var cache = PulseSystemReport<Int>.Cache(interval: .seconds(60))
+    let now = ContinuousClock.now
+    let first = cache.begin(at: now)
+    let duplicate = cache.begin(at: now + .seconds(3))
+    #expect(first && !duplicate)
+    cache.finish(844, at: now + .seconds(3), retryAfter: .seconds(30))
+    let early = cache.begin(at: now + .seconds(62))
+    let ready = cache.begin(at: now + .seconds(63))
+    #expect(!early && ready && cache.value == 844)
+    cache.finish(nil, at: now + .seconds(65), retryAfter: .seconds(30))
+    let before = cache.begin(at: now + .seconds(94))
+    let retry = cache.begin(at: now + .seconds(95))
+    #expect(!before && retry && cache.value == nil)
+  }
+}
