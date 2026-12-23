@@ -8,6 +8,8 @@ struct PulseSensors: Sendable {
   var efficiencyGHz: Double?
   var performanceGHz: Double?
   var gpuWatts: Double?
+  var gpuGHz: Double?
+  var memory: PulseMemoryUsage?
   var batteryVolts: Double?
   var batteryAmps: Double?
   var systemWatts: Double?
@@ -34,7 +36,7 @@ struct PulseSensorReader: Sendable {
   mutating func sample() -> PulseSensors {
     // vx-bot/NOTE: Open the sensor clients on the sampling actor, never at view creation.
     if source == nil { source = Source() }
-    var result = PulseSensors()
+    var result = PulseSensors(memory: PulseMemoryUsage.sample())
     if let source {
       let current = source.read(&result)
       if let previous { current.apply(since: previous, to: &result) }
@@ -78,12 +80,14 @@ struct PulseCounters: Sendable {
   var efficiency = [Double: Double]()
   var performance = [Double: Double]()
   var gpuJoules: Double?
+  var graphics = [Double: Double]()
 
   func apply(since old: Self, to result: inout PulseSensors) {
     let elapsed = old.time.duration(to: time)
     guard elapsed > .zero, elapsed <= .seconds(6) else { return }
     result.efficiencyGHz = Self.average(efficiency, since: old.efficiency)
     result.performanceGHz = Self.average(performance, since: old.performance)
+    result.gpuGHz = Self.average(graphics, since: old.graphics)
     if let gpuJoules, let baseline = old.gpuJoules, gpuJoules >= baseline {
       result.gpuWatts = (gpuJoules - baseline) / (elapsed / .seconds(1))
     }

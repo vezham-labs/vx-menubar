@@ -116,21 +116,30 @@ struct PulseEnergyReport {
 
   private let cpu = Subscription("CPU Stats", "CPU Core Performance States")
   private let gpu = Subscription("Energy Model")
+  private let gpuStates = Subscription("GPU Stats", "GPU Performance States")
+  private let graphics: [Double]
   private let efficiency: [Double]
   private let performance: [Double]
 
   init() {
     let manager = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching("pmgr"))
     defer { if manager != IO_OBJECT_NULL { IOObjectRelease(manager) } }
-    func clocks(_ key: String) -> [Double] {
+    func clocks(_ key: String, graphics: Bool = false) -> [Double] {
       guard manager != IO_OBJECT_NULL,
         let data = IORegistryEntryCreateCFProperty(
           manager, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Data
       else { return [] }
-      return Self.frequencies(data)
+      return graphics ? Self.graphicsFrequencies(data) : Self.frequencies(data)
     }
     efficiency = clocks("voltage-states1-sram")
     performance = clocks("voltage-states5-sram")
+    graphics = clocks("voltage-states9", graphics: true)
+  }
+
+  static func graphicsFrequencies(_ table: Data) -> [Double] {
+    // vx-bot/NOTE: The first GPU record is OFF. Every active P-state must have a clock.
+    guard table.count >= 16, table.prefix(4).allSatisfy({ $0 == 0 }) else { return [] }
+    return frequencies(Data(table.dropFirst(8)))
   }
 
   static func frequencies(_ table: Data) -> [Double] {
@@ -158,6 +167,19 @@ struct PulseEnergyReport {
         Self.add(item, clocks: performance, to: &result.performance)
       }
     }
+    for item in gpuStates?.read() ?? [] {
+      guard name(item)?.takeUnretainedValue() as String? == "GPUPH",
+        let count = Self.count?(item), (2...64).contains(count),
+        let state = Self.state, let ticks = Self.ticks,
+        state(item, 0)?.takeUnretainedValue() as String? == "OFF"
+      else { continue }
+      let states = (1..<count).map { index -> Int64 in
+        guard state(item, index)?.takeUnretainedValue() as String? == "P\(index)" else { return -1 }
+        return ticks(item, index)
+      }
+      result.graphics = Self.graphicsResidency(clocks: graphics, states: states)
+      break
+    }
     for item in gpu?.read() ?? [] {
       guard name(item)?.takeUnretainedValue() as String? == "GPU Energy",
         let unit = Self.unit?(item)?.takeUnretainedValue() as String?,
@@ -167,6 +189,14 @@ struct PulseEnergyReport {
       break
     }
     return result
+  }
+
+  static func graphicsResidency(clocks: [Double], states: [Int64]) -> [Double: Double] {
+    // vx-bot/NOTE: GPUPH can reserve additional P-states with zero residency.
+    guard !clocks.isEmpty, states.count >= clocks.count, states.allSatisfy({ $0 >= 0 }),
+      states.dropFirst(clocks.count).allSatisfy({ $0 == 0 })
+    else { return [:] }
+    return Dictionary(uniqueKeysWithValues: zip(clocks, states.map(Double.init)))
   }
 
   static func joules(_ energy: Int64, unit: String) -> Double? {

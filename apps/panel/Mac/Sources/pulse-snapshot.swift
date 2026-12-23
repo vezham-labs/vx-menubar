@@ -35,6 +35,11 @@ struct PulseSnapshot: Decodable, Sendable {
     let total: UInt64
     let used: UInt64
     var free: UInt64 { total - min(used, total) }
+    var usageLabel: String? {
+      guard total > 0, used <= total else { return nil }
+      let percent = Int((100 * Double(used) / Double(total)).rounded())
+      return "\(PulseFormat.storage(used)) used · \(percent)%"
+    }
   }
   struct IO: Decodable {
     let readRate: Double?
@@ -53,6 +58,17 @@ struct PulseSnapshot: Decodable, Sendable {
     let cycleCount: Int?
     let capacity: Int?
     let health: String?
+    var targetEstimate: String? {
+      guard status?.lowercased() == "charging", let percent, (0..<95).contains(percent),
+        let timeLeft, timeEstimate != nil
+      else { return nil }
+      let parts = timeLeft.split(separator: ":")
+      guard let hours = Int(parts[0]), hours <= 168, let minutes = Int(parts[1]) else { return nil }
+      let remaining = hours * 60 + minutes
+      guard remaining > 0 else { return nil }
+      let estimate = max(1, Int((Double(remaining) * (95 - percent) / (100 - percent)).rounded()))
+      return String(format: "95%% in %d:%02d", estimate / 60, estimate % 60)
+    }
     var timeEstimate: String? {
       guard let timeLeft, timeLeft.wholeMatch(of: /[0-9]+:[0-5][0-9]/) != nil else { return nil }
       switch status?.lowercased() {
@@ -206,10 +222,13 @@ actor PulseSampler {
   }
 
   private static func connection() -> String? {
-    guard
-      let route = SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString)
-        as? [String: Any], let device = route["PrimaryInterface"] as? String
-    else { return nil }
+    let routes = ["IPv4", "IPv6"].lazy.compactMap { family -> String? in
+      let route =
+        SCDynamicStoreCopyValue(nil, "State:/Network/Global/\(family)" as CFString)
+        as? [String: Any]
+      return route?["PrimaryInterface"] as? String
+    }
+    guard let device = routes.first else { return nil }
     if device.hasPrefix("utun") { return "Tunnel" }
     let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? []
     guard
