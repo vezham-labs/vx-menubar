@@ -118,8 +118,8 @@ struct PulseNativeCounters: Sendable {
   }
 }
 
-// Use cumulative ticks over six 300 ms intervals. Allow half a tick of scheduler
-// jitter at the boundary. A missed probe changes the spacing, not the weighting.
+// Keep an extra half-interval on either side of the 1.8 s CPU window.
+// Use the same real tick interval for total activity and every per-core bar.
 struct PulseCPUWindow {
   static let stride = Duration.milliseconds(300)
   private var samples = [PulseNativeCounters]()
@@ -128,10 +128,28 @@ struct PulseCPUWindow {
     if let last = samples.last, !current.continuesCPU(from: last) {
       samples.removeAll(keepingCapacity: true)
     }
-    let cutoff = current.time - Self.stride * 6 - Self.stride / 2
-    samples.removeAll { $0.time < cutoff }
-    let usage = current.cpuUsage(since: samples.first)
-    samples.append(current)
-    return usage
+    let tolerance = Self.stride / 2
+    let extendedStart = current.time - Self.stride * 8
+    samples.removeAll { $0.time < extendedStart - tolerance }
+    defer { samples.append(current) }
+
+    let steadyStart = current.time - Self.stride * 6
+    let steady = current.cpuUsage(since: samples.first { $0.time >= steadyStart - tolerance })
+    // Compare one and two dashboard intervals. Require both baselines after
+    // opening or waking so a partial window cannot trigger a rapid transition.
+    let recentStart = current.time - Self.stride * 4
+    guard let steady, let first = samples.first, first.time <= extendedStart + tolerance,
+      let baseline = samples.first(where: { $0.time >= recentStart - tolerance }),
+      baseline.time <= recentStart + tolerance,
+      let recent = current.cpuUsage(since: baseline), let extended = current.cpuUsage(since: first)
+    else { return steady }
+
+    // A 15 percentage point swing distinguishes a sharp change from jitter.
+    // Catch the onset of a burst early and let a steep decline settle over
+    // the longer window. A sustained load always returns to the steady window.
+    let swing = recent.usage - extended.usage
+    if swing <= -15 { return extended }
+    if swing >= 15 && steady.usage <= 50 { return recent }
+    return steady
   }
 }

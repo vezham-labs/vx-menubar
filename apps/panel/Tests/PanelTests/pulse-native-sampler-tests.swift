@@ -39,13 +39,21 @@ struct PulseNativeSamplerTests {
       return sampler.sampleCPU(counters)
     }
     #expect(advance(20).usage == nil)
-    for _ in 1...6 { _ = advance(20) }
-    for expected in [33, 46, 59, 72, 85, 98] {
+    for _ in 1...8 { _ = advance(20) }
+    for expected in [33, 59, 59, 72, 85, 98] {
       let cpu = advance(98)
       #expect(cpu.displayedUsage == expected)
       #expect(cpu.perCore == [Double(expected)])
     }
-    for expected in [85, 72, 59, 46, 33, 20] {
+    for _ in 1...2 { _ = advance(98) }
+    for expected in [85, 78, 69, 59, 49, 40, 20, 20] {
+      let cpu = advance(20)
+      #expect(cpu.displayedUsage == expected)
+    }
+
+    // A single dashboard interval at peak load must register and then clear.
+    for _ in 1...4 { _ = advance(98) }
+    for expected in [72, 72, 59, 59, 49, 40, 20] {
       let cpu = advance(20)
       #expect(cpu.displayedUsage == expected)
     }
