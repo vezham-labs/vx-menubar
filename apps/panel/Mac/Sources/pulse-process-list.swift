@@ -111,14 +111,15 @@ struct PulseProcessList: View {
         selected = drain.identity
       } label: {
         HStack(spacing: 5) {
-          Label("Top drain", systemImage: "bolt.fill").foregroundStyle(.secondary)
+          Label(drain.sustainedDrain ? "Sustained drain" : "Top drain", systemImage: "bolt.fill")
+            .foregroundStyle(.secondary)
           Spacer(minLength: 0)
           Text(drain.name).lineLimit(1)
           Text(power(drain)).fontWeight(.medium)
         }.contentShape(Rectangle())
       }
       .font(.caption).buttonStyle(.plain)
-      .help(Self.powerHelp)
+      .help(drain.activitySummary ?? Self.powerHelp)
       .accessibilityHint("Inspect the largest share of sampled process energy")
     }
   }
@@ -219,18 +220,20 @@ struct PulseProcessList: View {
   @ViewBuilder
   private func row(_ process: PulseProcess) -> some View {
     if process.isSystemSnapshot {
-      HStack(spacing: 4) {
-        readings(process)
-        if !expanded {
-          Image(systemName: "lock").foregroundStyle(.secondary).frame(width: 14)
+      Button {
+        selected = process.identity
+        error = nil
+      } label: {
+        HStack(spacing: 4) {
+          readings(process)
+          if !expanded {
+            Image(systemName: "lock").foregroundStyle(.secondary).frame(width: 14)
+          }
         }
       }
-      .help(
-        "Protected system process · CPU and memory refresh about once a second. Power is unavailable."
-      )
-      .accessibilityElement(children: .combine)
-      .accessibilityHint(
-        "Read-only system snapshot. CPU and memory refresh about once a second.")
+      .buttonStyle(.plain)
+      .help("Read-only system details · PID \(process.id). Power is unavailable.")
+      .accessibilityHint("Show read-only system details")
     } else {
       HStack(spacing: 4) {
         Button {
@@ -264,6 +267,10 @@ struct PulseProcessList: View {
     HStack(spacing: 5) {
       ProcessIcon(process: process, pinned: order.pins.contains(process.identity))
       Text(process.name).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+      if let summary = process.activitySummary {
+        Image(systemName: process.sustainedCPU ? "cpu.fill" : "bolt.fill")
+          .foregroundStyle(.orange).accessibilityLabel(summary).help(summary)
+      }
       if expanded {
         Text(process.isExecutableGroup ? "×\(process.members.count)" : String(process.id))
           .foregroundStyle(.secondary).frame(
@@ -332,7 +339,17 @@ struct PulseProcessList: View {
         Spacer()
         Text("Power \(power(process))").help(Self.powerHelp)
       }.fontWeight(.medium)
-      if process.serviceURL != nil || process.members.contains(where: \.isSystemSnapshot) {
+      if process.isSystemSnapshot {
+        Text("PID \(String(process.id)) · read only · power unavailable").foregroundStyle(
+          .secondary)
+        if process.memoryPending {
+          Text("Waiting for a memory reading.").foregroundStyle(.secondary)
+        }
+      }
+      if let summary = process.activitySummary {
+        Label(summary, systemImage: "clock").fontWeight(.medium)
+      }
+      if !process.members.isEmpty {
         let breakdown = process.memberBreakdown
         ForEach(breakdown.prefix(4), id: \.name) { part in
           HStack {
@@ -372,7 +389,7 @@ struct PulseProcessList: View {
     return Button {
       order.togglePin(process)
     } label: {
-      Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+      Label(pinned ? "Unpin Row" : "Pin Row", systemImage: pinned ? "pin.slash" : "pin")
     }
     .help(pinned ? "Unpin" : "Pin to top")
   }
@@ -394,19 +411,23 @@ struct PulseProcessList: View {
       if selected == nil { selected = process.identity }
       error = nil
     }
-    pinButton(process)
-    Button("Copy Name") { copy(process.name) }
-    if !process.isExecutableGroup { Button("Copy PID") { copy(String(process.id)) } }
-    Divider()
-    if process.bundleID != nil {
-      Button("Show in Finder") {
-        guard let url = runningApp(process)?.bundleURL else {
-          error = "The app is no longer available."
+    if process.isExecutableGroup {
+      Button("Copy PIDs") { copy(process.members.map { String($0.id) }.joined(separator: ", ")) }
+    } else {
+      Button("Copy PID") { copy(String(process.id)) }
+    }
+    Button("Copy Process Name") { copy(process.name) }
+    if process.category != .system {
+      Button("Reveal in Finder") {
+        guard let url = revealURL(process) else {
+          error = "The process changed, quit or has no accessible location."
           return
         }
         NSWorkspace.shared.activateFileViewerSelecting([url])
       }
     }
+    pinButton(process)
+    Divider()
     Button("Open Activity Monitor", action: openMonitor)
     if let target = PulseProcessControl.inspect(process) {
       Divider()
@@ -419,13 +440,24 @@ struct PulseProcessList: View {
     }
   }
 
-  private func runningApp(_ process: PulseProcess) -> NSRunningApplication? {
-    guard let app = NSRunningApplication(processIdentifier: process.id), !app.isTerminated,
-      process.matches(
-        startTime: PulseProcesses.usage(process.id)?.ri_proc_start_abstime,
-        identifier: app.bundleIdentifier)
+  private func revealURL(_ process: PulseProcess) -> URL? {
+    let pid = process.id
+    guard pid > 1, process.start > 0, !process.isSystemSnapshot, process.category != .system,
+      let info = PulseProcesses.info(pid), info.pbi_uid == getuid(), info.pbi_ruid == getuid(),
+      let path = PulseProcessControl.path(pid), path.hasPrefix("/"),
+      PulseProcesses.usage(pid)?.ri_proc_start_abstime == process.start
     else { return nil }
-    return app
+    if let service = process.serviceURL {
+      return path.hasPrefix(service.path + "/Contents/MacOS/") ? service : nil
+    }
+    if let bundle = process.bundleID {
+      guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+        app.bundleIdentifier == bundle, app.executableURL?.path == path,
+        PulseProcesses.usage(pid)?.ri_proc_start_abstime == process.start
+      else { return nil }
+      if let package = app.bundleURL { return package }
+    }
+    return URL(filePath: path)
   }
 
   private func submit(_ request: PulseProcessControl.Request) {

@@ -25,6 +25,8 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   var isSystemSnapshot = false
   var serviceURL: URL?
   var memoryPending = false
+  var cpuDuration: Duration?
+  var drainDuration: Duration?
   var helpers: Int { max(0, members.count - 1) }
   var isExecutableGroup: Bool { !members.isEmpty && category != .app }
   var individualRows: [PulseProcess] { members.isEmpty ? [self] : members }
@@ -60,6 +62,29 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   var highCPU: Bool { (cpu ?? 0) >= 40 }
 
   var recommendation: String? {
+    if category == .system {
+      guard highCPU || sustainedDrain || bytes >= 2_147_483_648 else { return nil }
+      switch name {
+      case "WindowServer":
+        return "Close unused windows or pause screen sharing, then check CPU and memory again."
+      case "mds", "mds_stores", "mdworker", "mdworker_shared":
+        return "Give Spotlight time to finish indexing and check again after file transfers end."
+      case "backupd", "backupd-helper":
+        return "Check Time Machine for an active backup before troubleshooting its resource use."
+      default:
+        return "Review this system task in Activity Monitor before changing anything."
+      }
+    }
+    if !members.isEmpty && (highCPU || sustainedDrain || bytes >= 2_147_483_648) {
+      return "Select a PID to check which task is using resources before closing the whole group."
+    }
+    if sustainedCPU {
+      return "Check whether a long-running job is still making progress before stopping it."
+    }
+    if sustainedDrain {
+      return
+        "Pause work you don’t need on battery. The energy share is relative to other measured tasks."
+    }
     if highCPU {
       return "High CPU use. Check for work still in progress before stopping anything."
     }
@@ -68,23 +93,25 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
         "This task used a large share of measured energy. Pause unneeded work if this continues."
     }
     if bytes >= 2_147_483_648 {
-      return "This task holds over 2 GB. Close unused windows or tabs if memory pressure is high."
+      return
+        "This task holds at least 2 GB. Close unused windows or tabs if memory pressure is high."
     }
     return nil
   }
 
   var explanation: String {
-    if isSystemSnapshot {
-      return memoryPending
-        ? "Read-only system process. Waiting for the first memory reading."
-        : "Read-only system process. Memory and CPU refresh about once a second."
-    }
     if isExecutableGroup {
-      return
-        "This total includes related processes. Choose a PID to inspect one."
+      if serviceURL != nil {
+        return
+          "Includes \(members.count) processes associated with this app’s installation. Select a PID to inspect a single task."
+      }
+      return "Totals for \(members.count) related processes. Select a PID to inspect a single task."
     }
-    if category != .app {
+    if category == .system {
       switch name {
+      case "login" where isSystemSnapshot:
+        return
+          "Maintains a login session. Closing its terminal can interrupt commands running in that session."
       case "WindowServer":
         return
           "Composes windows for your displays. Extra displays and moving windows can increase its load."
@@ -108,6 +135,7 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
       default: break
       }
     }
+    if isSystemSnapshot { return "Protected system task. macOS limits the available readings." }
     if category == .app {
       if helpers == 0 {
         return "This app is open. It may keep running after its last window closes."
@@ -211,6 +239,7 @@ struct PulseProcesses: Sendable {
 
   private lazy var stream = PulseProcessStream()
   private var watch = PulseSessionWatch()
+  private var activity = PulseProcessActivity()
   private var previous: [Int32: Reading] = [:]
   private var lastTime: UInt64 = 0
 
@@ -241,12 +270,15 @@ struct PulseProcesses: Sendable {
       if app.activationPolicy == .regular { appPaths[pid] = app.bundleURL?.path }
     }
     let current = Self.readProcesses()
-    let live = Self.protectedTasks(in: current, report: reader.current())
+    let report = reader.current()
+    let live = Self.protectedTasks(in: current, report: report)
     watch.track(logins: Set(live.parents.keys))
-    return sample(
+    var rows = sample(
       current, apps: apps, now: mach_absolute_time(), bundles: bundles,
       accessories: accessories, appPaths: appPaths, protectedRows: live.rows,
       sessionParents: live.parents)
+    activity.update(&rows, readings: current, at: .now, systemSampledAt: report?.sampled)
+    return rows
   }
 
   static func protectedTasks(
@@ -313,7 +345,9 @@ struct PulseProcesses: Sendable {
       var energy: Double?
       // vx-bot/NOTE: Take deltas before grouping so exiting helpers and
       // recycled PIDs cannot subtract time from other processes.
-      if now > lastTime, let old = previous[pid], old.start == process.start {
+      if now > lastTime, let old = previous[pid], old.start == process.start,
+        old.ownerID == process.ownerID, old.executable == process.executable
+      {
         if process.user >= old.user, process.system >= old.system {
           let ticks = Double(process.user - old.user) + Double(process.system - old.system)
           cpu = ticks * 100 / Double(now - lastTime)

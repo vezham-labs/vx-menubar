@@ -148,7 +148,7 @@ extension PulseProcessInspection {
     let details = [
       "\(process.name) · \(scope)",
       "Memory \(PulseFormat.memory(process.bytes, pending: process.memoryPending)) · CPU \(cpu) · power share \(power)",
-      process.explanation, process.recommendation, origin.explanation,
+      process.explanation, process.activitySummary, process.recommendation, origin.explanation,
       agent.map { "Matching launch agent " + $0.description },
       assertions.map { "Keeping awake " + $0.description },
       "PID \(identity.pid) · \(owner) · sampled \(sampledAt.formatted())",
