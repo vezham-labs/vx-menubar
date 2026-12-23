@@ -42,6 +42,7 @@ JS
     install -m 755 "$scratch/release/Panel" "$contents/MacOS/Panel"
     cp "$generated/Info.plist" "$contents/"
     cp "$generated/Panel.icns" Mac/Resources/MonitorControl-License.txt "$contents/Resources/"
+    install -m 755 Mac/Resources/link-askpass.sh "$contents/Resources/link-askpass.sh"
     bash Scripts/sign.sh "$task" "$stage/Panel.app" "$app"
     ;;
   serve) open "$app" ;;
