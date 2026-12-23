@@ -23,7 +23,7 @@ struct MoleInstallation: Sendable, Equatable {
     let home = FileManager.default.homeDirectoryForCurrentUser
     for file in [
       URL(fileURLWithPath: "/opt/homebrew/bin/mole"), URL(fileURLWithPath: "/usr/local/bin/mole"),
-      home.appendingPathComponent(".local/bin/mole"),
+      home.appendingPathComponent(".local/bin/mole"), MoleInstaller.executableURL,
     ] {
       if let installation = MoleInstallation(file) { return installation }
     }
@@ -35,7 +35,7 @@ struct MoleInstallation: Sendable, Equatable {
 final class CleanModel: ObservableObject {
   var onFinished: (MoleReport.Summary) -> Void = { _ in }
   enum Phase: Equatable {
-    case idle, missing, scanning, cleaning, stopping
+    case idle, missing, installing, scanning, cleaning, stopping
     case reviewed(MoleReport.Summary)
     case finished(MoleReport.Summary)
     case failed(String)
@@ -48,28 +48,92 @@ final class CleanModel: ObservableObject {
 
   @Published private(set) var phase = Phase.idle
   @Published private(set) var activity = ""
+  @Published private(set) var setupMessage: String?
   private(set) var report = MoleReport()
   private(set) var files = [String]()
   private(set) var job: Task<Void, Never>?
   private let locate: () -> MoleInstallation?
   private let run: Runner
+  private let installCLI: @Sendable () async throws -> Void
   private var reviewed: MoleInstallation?
 
   init(
     locate: @escaping () -> MoleInstallation? = MoleInstallation.find,
+    install: @escaping @Sendable () async throws -> Void = MoleInstaller.install,
     run: @escaping Runner = MoleProcess.run
   ) {
     self.locate = locate
+    self.installCLI = install
     self.run = run
   }
 
   var busy: Bool { job != nil }
 
+  func refreshAvailability() {
+    guard !busy else { return }
+    let current = locate()
+    if current == nil {
+      guard phase != .missing else { return }
+      if case .finished = phase { return }
+      unavailable()
+    } else if phase == .missing {
+      reset()
+    } else if let reviewed, reviewed != current {
+      invalidatePreview()
+    }
+  }
+
+  func install() {
+    guard !busy, phase == .missing else { return }
+    guard locate() == nil else {
+      reset()
+      return
+    }
+    setupMessage = nil
+    phase = .installing
+    job = Task {
+      defer { job = nil }
+      do {
+        try await installCLI()
+        guard locate() != nil else {
+          unavailable("Couldn’t find Mole after installation. Try again.")
+          return
+        }
+        phase = .idle
+      } catch {
+        if locate() != nil {
+          phase = .idle
+        } else {
+          unavailable(Task.isCancelled ? nil : error.localizedDescription)
+        }
+      }
+    }
+  }
+
+  private func discardReview() {
+    reviewed = nil
+    report = MoleReport()
+    activity = ""
+    files = []
+    setupMessage = nil
+  }
+
+  private func unavailable(_ message: String? = nil) {
+    discardReview()
+    setupMessage = message
+    phase = .missing
+  }
+
+  private func invalidatePreview() {
+    discardReview()
+    phase = .failed("Mole changed since the scan. Scan again to review the new results.")
+  }
+
   func scan() {
     guard !busy else { return }
-    reset()
+    discardReview()
     guard let installation = locate() else {
-      phase = .missing
+      unavailable()
       return
     }
     start(.preview, with: installation)
@@ -81,12 +145,15 @@ final class CleanModel: ObservableObject {
     else { return }
     // vx-bot/NOTE: Never carry a preview across a CLI update or a different
     // installation, even if the Homebrew symlink itself hasn't changed.
-    guard locate() == reviewed else {
-      reset()
-      phase = .failed("Mole changed since the scan. Scan again to review the new results.")
+    guard let current = locate() else {
+      unavailable()
       return
     }
-    reset()
+    guard current == reviewed else {
+      invalidatePreview()
+      return
+    }
+    discardReview()
     start(.clean, with: reviewed)
   }
 
@@ -98,11 +165,8 @@ final class CleanModel: ObservableObject {
 
   func reset() {
     guard !busy else { return }
-    reviewed = nil
-    report = MoleReport()
-    activity = ""
-    files = []
-    phase = .idle
+    discardReview()
+    phase = locate() == nil ? .missing : .idle
   }
 
   private func start(_ operation: MoleProcess.Operation, with installation: MoleInstallation) {
@@ -151,6 +215,14 @@ final class CleanModel: ObservableObject {
           }
           reviewed = installation
         }
+        guard let current = locate() else {
+          unavailable()
+          return
+        }
+        guard current == installation else {
+          invalidatePreview()
+          return
+        }
         phase = .reviewed(summary)
       } else {
         phase = .finished(summary)
@@ -161,6 +233,10 @@ final class CleanModel: ObservableObject {
 
   private func fail(_ operation: MoleProcess.Operation, reason: String) {
     let preview = operation == .preview
+    guard locate() != nil else {
+      unavailable(preview ? nil : "Cleanup stopped. Some files may already have been removed.")
+      return
+    }
     let message = Task.isCancelled ? (preview ? "Scan stopped." : "Cleanup stopped.") : reason
     phase = .failed(preview ? message : message + " Some files may already have been removed.")
   }

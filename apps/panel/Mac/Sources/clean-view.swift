@@ -10,6 +10,7 @@ extension CleanModel.Phase {
     case .reviewed(let summary): summary.empty ? "Up to date" : "Review"
     case .finished: "Finished"
     case .missing: "Get Mole"
+    case .installing: "Installing"
     case .failed: "Check status"
     }
   }
@@ -43,6 +44,16 @@ struct CleanView: View {
       }
     }
     .frame(width: 292)
+    .task {
+      while !Task.isCancelled {
+        clean.refreshAvailability()
+        try? await Task.sleep(for: .seconds(2))
+      }
+    }
+    .onChange(of: clean.phase) { _, newPhase in
+      if case .reviewed = newPhase { return }
+      confirming = false
+    }
   }
 
   private var canClear: Bool {
@@ -59,12 +70,25 @@ struct CleanView: View {
         .supporting()
       scanButton("Scan This Mac")
     case .missing:
-      Text("Install Mole CLI on this Mac to scan for files.").supporting()
+      Text(
+        "Clean uses Mole CLI to scan this Mac. Panel can download a verified copy from GitHub for your account. No administrator access is needed."
+      )
+      .supporting()
+      if let message = clean.setupMessage {
+        Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
+      }
+      HStack {
+        Button("Install Mole CLI", action: clean.install)
+          .buttonStyle(.glassProminent).controlSize(.large)
+        Spacer()
+        Button("Check Again", action: clean.refreshAvailability).buttonStyle(.glass)
+      }
       Link(
-        "Installation instructions",
-        destination: URL(string: "https://github.com/tw93/Mole#installation")!)
-      scanButton("Check Again")
-    case .scanning, .cleaning, .stopping:
+        "Manual installation",
+        destination: URL(string: "https://github.com/tw93/Mole#installation")!
+      )
+      .font(.caption)
+    case .installing, .scanning, .cleaning, .stopping:
       HStack {
         ProgressView().controlSize(.small)
         Text(progressTitle).font(.headline)
@@ -107,6 +131,7 @@ struct CleanView: View {
 
   private var progressTitle: String {
     switch clean.phase {
+    case .installing: "Installing Mole CLI…"
     case .scanning: "Scanning…"
     case .cleaning: "Cleaning…"
     default: "Stopping…"

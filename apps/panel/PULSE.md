@@ -1,6 +1,6 @@
 # Pulse verification and limits
 
-The target is the compact Mole menu on a MacBook Air. Panel keeps its own macOS Liquid Glass controls, uses the installed Mole CLI and runs independently of Mole Desktop. The menu does not forward these readings over Link.
+Pulse uses native macOS readings and Panel’s own score. Mole Desktop is a visual reference. Pulse never launches Mole or reads its stored data. These readings stay on this Mac.
 
 ## Pulse and Mole Desktop
 
@@ -11,8 +11,8 @@ Compare the compact and expanded views on the same Mac. The table covers the 15 
 | Network by App  | Live rates and 15-second, 1-minute and 5-minute averages from per-process external interface counters           | Live app traffic on the Air, sample windows, PID reuse and counter reset tests                                               |
 | Speed Test      | Explicit Start, Cancel, download, upload, idle latency and loaded response time                                 | One live Air run, result decoding, cancellation and error tests                                                              |
 | Processes       | Search, PID, power share, explanations, pins, recommendations, Quit, Stop and Force Quit                        | Checked stale identities and exercised Stop and Force Quit on disposable child processes                                     |
-| Health          | Live Mole CLI score, grade and explanation                                                                      | CLI samples on the Air, sequential updates, zero, invalid scores and stream failure tests                                    |
-| Maintenance     | Panel totals and up to 20 recent CLI sessions                                                                   | Isolated history and duplicate detection tests                                                                               |
+| Health          | Native CPU activity, disk space, memory pressure, battery wear and CPU temperature                              | Idle, high-load, absent hardware, invalid input, zero and score deduction tests                                              |
+| Maintenance     | Local Panel totals and editor. Clean can update totals from recent CLI sessions                                 | Isolated history and duplicate detection tests                                                                               |
 | Battery         | Background charge fill, time to charge limit, temperature, cycles, health, power and adapter                    | Live cap and measurements, synthetic levels and estimates                                                                    |
 | Memory          | App, wired, compressed, pressure, swap and shaded usage trend                                                   | Air readings and page counter tests                                                                                          |
 | GPU             | Active frequency, core count, utilization, watts and trend                                                      | Air readings plus clock, energy and reset tests                                                                              |
@@ -28,8 +28,10 @@ Alerts remain opt-in for camera, microphone, Bluetooth accessories and disk spac
 
 ## Sources and boundaries
 
-- Mole Desktop is a visual reference only. Pulse reads `health_score` and `health_score_msg` from one CLI sample at a time. It requests a one-second interval while open. The first reading can precede battery data. A missing or invalid score stays blank. Closing Pulse stops the watch and leaves only the short score label available for up to one minute.
-- Panel owns the maintenance totals. **Recent Mole sessions** reads verified items on demand from the installed CLI. Panel never reads Desktop preferences, saved scores or lifetime counters.
+- Opening Pulse starts a local sampler. The first CPU and disk rate measurements need two samples. After warm-up it runs about once per second. The score is blank if CPU activity, memory pressure or startup storage cannot be measured. Missing optional hardware contributes no deductions. Closing Pulse cancels sampling and retains only the short health label for up to a minute.
+- Pulse starts at 100. It deducts 20 points when at most 10% of the startup disk and less than 30 GB are free, otherwise 10 for at most 20% and less than 50 GB. Elevated and critical memory pressure cost 10 and 20. CPU use over 50%, 70% and 85% costs 10, 15 or 20 respectively. CPU temperatures above 85°C or 95°C cost 10 or 20. An estimated maximum battery capacity below 80% and a cycle count of at least 1,000 each cost 10.
+- Scores of 85, 65 and 45 mark the lower bounds for excellent, good and fair. A lower score means needs attention. These are Panel’s heuristics. The score is a snapshot and can briefly drop during intensive work.
+- **Clean → Recent Mole sessions** reads up to 20 sessions on demand. Pulse only displays local totals. App removal and optimization counts update from verified sessions.
 - The Network card samples the active interface. Network by App groups processes by app and averages observations collected while that view is open. Its counters cover external interfaces, so the totals may differ. The speed test converts Apple’s responsiveness in round trips per minute to milliseconds under load.
 - Charge estimates scale the reported time to full by the share of the remaining charge required to reach the system limit. Charging rates can change. The optional read of the system charging policy is isolated in `pulse-charge-limit.swift`. Failure leaves the time-to-full estimate available.
 - Manual cleaning has no countdown. Escape and focus-loss protection remain active. AI mode estimates activity from CPU time in recognized clients and stops after five quiet minutes. It cannot detect every remote wait.
@@ -38,7 +40,7 @@ Alerts remain opt-in for camera, microphone, Bluetooth accessories and disk spac
 
 ## Air comparison
 
-The Air has a separately installed Homebrew copy of Mole CLI 1.77.0. Its scoring rules and sampling times differ from Mole Desktop 1.26.0. Compare Pulse with the score and grade in the corresponding CLI sample. A separate CLI process can report different CPU load and a different score.
+Compare the native dashboard with the Status window in Mole on the same Mac. Their update times and scoring rules can differ. Pulse estimates maximum battery capacity from nominal and design charge. On the test M1 Air it reported 70% while macOS reported 69%.
 
 A live speed test measured 40.7 Mbps down and 87.7 Mbps up, with 101.7 ms idle and 638.1 ms under load. These are observations for that run. The physical lid was left open.
 
@@ -48,12 +50,12 @@ A live speed test measured 40.7 Mbps down and 87.7 Mbps up, with 101.7 ms idle a
 - The primary menu shows three processes on compact displays and five when space permits. It keeps 30 chart samples in memory. The five-minute peak is session-local and resets when the sensor changes. Temperature falls back to another named sensor only when the CPU is unavailable. The M1 Air has no fan.
 - Power share is each process group's fraction of measured energy change during a sample. A missing reading means the system did not expose a usable delta. Wattage is available at the GPU, battery and system levels where reported.
 - The menu bar sampler runs separately for selected metrics. Recording alerts poll every two seconds and can miss very short events. A shared camera may have no identifiable owner. Some accessories do not publish a Bluetooth HID battery percentage.
-- Panel’s local cleanup totals include completed Panel operations and any starting amount entered by the user. Recent CLI sessions can be partial, ambiguous or missing. Pulse skips unverifiable runs and remembers a bounded set of run identifiers and timestamps to avoid duplicates. It does not store deletion paths. Older unseen operations can be missed.
+- Panel’s local cleanup totals include completed Panel operations and any starting amount entered by the user. Recent CLI sessions can be partial, ambiguous or missing. Panel skips unverifiable runs and remembers a bounded set of run identifiers and timestamps to avoid duplicates. It does not store deletion paths. Older unseen operations can be missed.
 
 ## Operating boundaries
 
-[Low Lag](https://mole.fit/blog/mac-wifi-stutter-awdl) can disrupt other peer-to-peer services and does not guarantee lower latency. Panel checks that Wi-Fi and AWDL are on and Link is neither pairing nor connected. Only an explicit request opens a macOS administrator prompt. A temporary process attempts to restore AWDL on stop, Link pairing or connection, timeout, sleep or exit. The recovery control stays available if the Mole stream is unavailable. If the watchdog itself is forcibly killed or hardware disappears, restoration is best effort. Check the **Restore** action when verification fails.
+[Low Lag](https://mole.fit/blog/mac-wifi-stutter-awdl) can disrupt other peer-to-peer services and does not guarantee lower latency. Panel checks that Wi-Fi and AWDL are on and Link is neither pairing nor connected. Only an explicit request opens a macOS administrator prompt. A temporary process attempts to restore AWDL on stop, Link pairing or connection, timeout, sleep or exit. The recovery control stays available while the native sampler warms up. If the watchdog itself is forcibly killed or hardware disappears, restoration is best effort. Check the **Restore** action when verification fails.
 
 The sensor calls in `pulse-sensors-native.swift` use undocumented IOHID and IOReport entry points. They read available counters and do not write hardware settings. These interfaces can change with macOS. [App Review guideline 2.5.1](https://developer.apple.com/app-store/review/guidelines/#software-requirements) requires public APIs. Review this implementation before planning a Mac App Store release.
 
-Run `pnpm nx run-many -t lint typecheck test -p panel`, then `pnpm nx run panel:build`. Verify the signed build by comparing the compact menus sequentially on the same display. Expand Pulse and Top Processes separately, check the footer at the maximum menu height, and close the menu to stop the watcher.
+Run `pnpm nx run-many -t lint typecheck test -p panel`, then `pnpm nx run panel:build`. Verify the signed build by comparing the compact menus sequentially on the same display. Expand Pulse and Top Processes separately, check the footer at the maximum menu height, and close the menu to stop sampling.
