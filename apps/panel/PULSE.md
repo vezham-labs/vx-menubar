@@ -28,8 +28,9 @@ Alerts remain opt-in for camera, microphone, Bluetooth accessories and disk spac
 
 ## Sources and boundaries
 
-- Opening Pulse starts a local sampler. The first CPU and disk rate measurements need two samples. After warm-up it runs about once per second. The score is blank if CPU activity, memory pressure or startup storage cannot be measured. Missing optional hardware contributes no deductions. Closing Pulse cancels sampling and retains only the short health label for up to a minute.
-- Pulse starts at 100. It deducts 20 points when at most 10% of the startup disk and less than 30 GB are free, otherwise 10 for at most 20% and less than 50 GB. Elevated and critical memory pressure cost 10 and 20. CPU use over 50%, 70% and 85% costs 10, 15 or 20 respectively. CPU temperatures above 85°C or 95°C cost 10 or 20. An estimated maximum battery capacity below 80% and a cycle count of at least 1,000 each cost 10.
+- Opening Pulse starts a local sampler. The first CPU and disk rate measurements need two samples. After warm-up it samples every 1.2 seconds. Pulse reads CPU counters before other sensors and schedules each refresh from the previous deadline to limit drift. The score is blank if CPU activity, memory pressure or startup storage cannot be measured. Missing optional hardware contributes no deductions. Closing Pulse cancels sampling and retains only the short health label for up to a minute.
+- Pulse starts at 100. It deducts 20 points when at most 10% of the startup disk and less than 30 GB are free, otherwise 10 for at most 20% and less than 50 GB. Elevated and critical memory pressure cost 10 and 20. The CPU percentage on the tile costs 10 points at 51–84% and 20 at 85% or above. CPU temperatures above 85°C or 95°C cost 10 or 20. Maximum battery capacity below 80% and a cycle count of at least 1,000 each cost 10.
+- On a Mac with an internal battery, Pulse requests maximum capacity from the macOS power report in the background and caches it for an hour. Until a reading is available, it labels the nominal-to-design charge ratio as an estimate. An unsuccessful request retries after five minutes while Pulse is open. Both the label and the score use the same reading.
 - Scores of 85, 65 and 45 mark the lower bounds for excellent, good and fair. A lower score means needs attention. These are Panel’s heuristics. The score is a snapshot and can briefly drop during intensive work.
 - **Clean → Recent Mole sessions** reads up to 20 sessions on demand. Pulse only displays local totals. App removal and optimization counts update from verified sessions.
 - The Network card samples the active interface. Network by App groups processes by app and averages observations collected while that view is open. Its counters cover external interfaces, so the totals may differ. The speed test converts Apple’s responsiveness in round trips per minute to milliseconds under load.
@@ -40,9 +41,18 @@ Alerts remain opt-in for camera, microphone, Bluetooth accessories and disk spac
 
 ## Air comparison
 
-Compare the native dashboard with the Status window in Mole on the same Mac. Their update times and scoring rules can differ. Pulse estimates maximum battery capacity from nominal and design charge. On the test M1 Air it reported 70% while macOS reported 69%.
+On the M1 Air, Pulse, Mole Desktop and the macOS power report all showed 69% maximum capacity and 1,619 cycles. The raw nominal-to-design ratio rounded to 70%.
 
-On the M1 Air, 23 of 30 paired, one-second observations matched Mole Desktop exactly. The mean absolute gap was 1.83 points and the largest gap was 10. Both showed 30 during sustained high CPU use. Differences clustered around load changes. Panel had no Mole watcher during the run. The apps sample independently, so these results describe one run on this Mac.
+To compare scores, open Pulse and Mole’s Status window on the same Mac. Alternate idle time, sustained CPU load and short bursts. Record the visible score, CPU percentage and memory pressure from both windows together. The comparison below polled the windows roughly every 200 ms for about 40 seconds per run. Each refresh can appear in several observations. High memory pressure stayed constant in these runs.
+
+| Observation                                         |  Before | After, run 1 | After, run 2 |
+| --------------------------------------------------- | ------: | -----------: | -----------: |
+| Matching scores                                     | 139/199 |      157/201 |      174/200 |
+| Matching scores when both apps showed CPU above 50% |  83/121 |        76/88 |        74/84 |
+| Mean absolute gap in points                         |    2.14 |         2.29 |         1.40 |
+| Largest gap in points                               |      10 |           20 |           20 |
+
+Previously both apps showed 71% CPU while Pulse scored 35 and Mole scored 40. In the two updated runs all 19 occasions with the same CPU percentage had matching scores, counting consecutive identical pairs once. The apps sample independently. During recovery Pulse showed 46% CPU while Mole still showed 94%, a 20-point score gap. A displayed 85% in Mole also had different scores across calibration runs. Panel uses its own displayed percentage for a consistent threshold.
 
 The isolated first-use check ran the Clean view and its production installer with a temporary destination. One click exposed **Scan This Mac**. Moving the installation folder away brought back **Install Mole CLI**. A separate test removed the launcher after a dry-run report and verified that reinstalling still required a new preview. No files were cleaned.
 
