@@ -1,0 +1,300 @@
+import SwiftUI
+
+struct PulseProcessList: View {
+  let frame: PulseFrame
+  @State private var expanded = false
+  @State private var search = ""
+  @State private var order = PulseProcessOrder()
+  @State private var selected: PulseProcess.Identity?
+  @State private var quitTarget: PulseProcess?
+  @State private var error: String?
+
+  private static let powerHelp =
+    "Share of the process energy measured during the last update. A dash means no reading is available."
+
+  var body: some View {
+    let matches = order.rows(frame.processes, search: search)
+    VStack(spacing: 6) {
+      header
+      if expanded {
+        searchField
+        HStack(spacing: 5) {
+          sortButton(.name)
+          Spacer(minLength: 0)
+          sortButton(.pid)
+          sortButton(.memory)
+          sortButton(.cpu)
+          sortButton(.power)
+        }
+      }
+      if matches.isEmpty {
+        Text(frame.processes.isEmpty ? "No process data available" : "No matching processes")
+          .foregroundStyle(.secondary)
+      } else if expanded {
+        ScrollView {
+          LazyVStack(spacing: 2) {
+            ForEach(matches, id: \.identity) { row($0) }
+          }
+        }
+        .frame(height: min(216, CGFloat(matches.count) * 24))
+        .scrollBounceBehavior(.basedOnSize)
+      } else {
+        ForEach(matches.prefix(3), id: \.identity) { row($0) }
+      }
+      if let selected, let process = matches.first(where: { $0.identity == selected }) {
+        details(process)
+      }
+      if let error { Text(error).font(.caption).fixedSize(horizontal: false, vertical: true) }
+    }
+    .font(.system(size: 12)).monospacedDigit()
+    .padding(.horizontal, 14).padding(.vertical, 12)
+    .panelGlass(in: PanelView.cardShape, interactive: false)
+    .alert(
+      "Quit \(quitTarget?.name ?? "this app")?",
+      isPresented: Binding(get: { quitTarget != nil }, set: { if !$0 { quitTarget = nil } }),
+      presenting: quitTarget
+    ) { process in
+      Button("Cancel", role: .cancel) {}
+      Button("Quit", role: .destructive) { quit(process) }
+    } message: { process in
+      Text(
+        "Panel will ask \(process.name) (PID \(String(process.id))) to quit. Save your work first.")
+    }
+  }
+
+  private var header: some View {
+    HStack(spacing: 5) {
+      Button {
+        expanded.toggle()
+        search = ""
+        selected = nil
+        error = nil
+        if !expanded && order.field != .cpu && order.field != .memory { order.sort(by: .memory) }
+      } label: {
+        HStack(spacing: 4) {
+          Text(expanded ? "Processes (\(frame.processes.count))" : "Top Processes")
+          Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2)
+        }
+        .contentShape(Rectangle())
+      }
+      .help(expanded ? "Show the top three processes" : "Show all processes")
+      Button(action: openMonitor) { Image(systemName: "arrow.up.right.square") }
+        .accessibilityLabel("Open Activity Monitor").help("Open Activity Monitor")
+      Spacer(minLength: 0)
+      if !expanded {
+        sortButton(.memory)
+        sortButton(.cpu)
+      }
+    }
+    .font(.system(size: 11.5, weight: .semibold))
+    .lineLimit(1).minimumScaleFactor(0.85).buttonStyle(.plain)
+  }
+
+  private var searchField: some View {
+    HStack {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField("Search by name or PID", text: $search)
+        .textFieldStyle(.plain).accessibilityLabel("Search by name or PID")
+      if !search.isEmpty {
+        Button {
+          search = ""
+        } label: {
+          Image(systemName: "xmark.circle.fill")
+        }
+        .buttonStyle(.plain).accessibilityLabel("Clear search")
+      }
+    }
+    .padding(.horizontal, 9).frame(height: 26)
+    .background(.quaternary, in: Capsule())
+    .onChange(of: search) { selected = nil }
+  }
+
+  private func width(_ field: PulseProcessOrder.Field) -> CGFloat? {
+    switch field {
+    case .name: nil
+    case .pid: 36
+    case .memory: expanded ? 59 : 72
+    case .cpu: expanded ? 43 : 62
+    case .power: 48
+    }
+  }
+
+  private func sortButton(_ field: PulseProcessOrder.Field) -> some View {
+    let active = order.field == field
+    return Button {
+      order.sort(by: field)
+    } label: {
+      HStack(spacing: 2) {
+        if active {
+          Image(systemName: order.descending ? "chevron.down" : "chevron.up")
+            .font(.system(size: 8))
+        }
+        Text(field.rawValue)
+      }
+      .frame(width: width(field), alignment: .trailing)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .font(.system(size: expanded ? 10.5 : 11.5, weight: .semibold))
+    .foregroundStyle(active ? .primary : .secondary)
+    .accessibilityLabel("Sort by " + field.rawValue)
+    .accessibilityValue(active ? (order.descending ? "Descending" : "Ascending") : "")
+    .help(field == .power ? Self.powerHelp : "Sort by " + field.rawValue)
+  }
+
+  private func row(_ process: PulseProcess) -> some View {
+    let pinned = order.pins.contains(process.identity)
+    let showing = process.identity == selected
+    return Button {
+      selected = showing ? nil : process.identity
+      error = nil
+    } label: {
+      HStack(spacing: 5) {
+        ProcessIcon(process: process, pinned: pinned)
+        Text(process.name).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+        if expanded {
+          Text(String(process.id)).foregroundStyle(.secondary).frame(
+            width: width(.pid), alignment: .trailing)
+        }
+        Text(PulseFormat.memory(process.bytes)).frame(width: width(.memory), alignment: .trailing)
+        Text(process.cpu.map { String(format: "%.1f", $0) } ?? "—")
+          .frame(width: width(.cpu), alignment: .trailing)
+        if expanded { Text(power(process)).frame(width: width(.power), alignment: .trailing) }
+      }
+      .font(.system(size: expanded ? 11 : 12))
+      .lineLimit(1).minimumScaleFactor(0.8)
+      .frame(height: expanded ? 22 : 18)
+      .background { if showing { RoundedRectangle(cornerRadius: 5).fill(.quaternary) } }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .contextMenu { actions(process) }
+    .help("\(process.name) · PID \(String(process.id))")
+    .accessibilityHint("Show details and actions")
+  }
+
+  private func details(_ process: PulseProcess) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Divider()
+      HStack(spacing: 8) {
+        Text(process.name).fontWeight(.semibold).lineLimit(2)
+        Spacer(minLength: 0)
+        pinButton(process).labelStyle(.iconOnly)
+        Menu {
+          actions(process)
+        } label: {
+          Image(systemName: "ellipsis.circle")
+        }
+        .menuIndicator(.hidden).fixedSize().accessibilityLabel("Process actions")
+        Button {
+          selected = nil
+        } label: {
+          Image(systemName: "xmark")
+        }
+        .accessibilityLabel("Close process details")
+      }.buttonStyle(.plain)
+      Text("\(process.category.rawValue) · PID \(String(process.id))")
+      Text("Power share \(power(process))").help(Self.powerHelp)
+      Text(process.explanation).foregroundStyle(.secondary)
+    }
+    .font(.caption).fixedSize(horizontal: false, vertical: true)
+  }
+
+  private func power(_ process: PulseProcess) -> String {
+    process.power.map { String(format: "%.1f%%", $0) } ?? "—"
+  }
+
+  private func pinButton(_ process: PulseProcess) -> some View {
+    let pinned = order.pins.contains(process.identity)
+    return Button {
+      order.togglePin(process)
+    } label: {
+      Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+    }
+    .help(pinned ? "Unpin" : "Pin to top")
+  }
+
+  @ViewBuilder
+  private func actions(_ process: PulseProcess) -> some View {
+    pinButton(process)
+    Button("Copy Name") { copy(process.name) }
+    Button("Copy PID") { copy(String(process.id)) }
+    Divider()
+    if process.bundleID != nil {
+      Button("Show in Finder") {
+        guard let url = runningApp(process)?.bundleURL else {
+          error = "The app is no longer available."
+          return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+      }
+    }
+    Button("Open Activity Monitor", action: openMonitor)
+    if process.allowsQuit(
+      ownPID: getpid(),
+      regular: NSRunningApplication(processIdentifier: process.id)?.activationPolicy == .regular)
+    {
+      Divider()
+      Button("Quit \(process.name)…", role: .destructive) { quitTarget = process }
+    }
+  }
+
+  private func runningApp(_ process: PulseProcess) -> NSRunningApplication? {
+    guard let app = NSRunningApplication(processIdentifier: process.id), !app.isTerminated,
+      process.matches(
+        startTime: PulseProcesses.usage(process.id)?.ri_proc_start_abstime,
+        identifier: app.bundleIdentifier)
+    else { return nil }
+    return app
+  }
+
+  private func quit(_ process: PulseProcess) {
+    guard let app = runningApp(process),
+      process.allowsQuit(ownPID: getpid(), regular: app.activationPolicy == .regular),
+      app.terminate()
+    else {
+      error = "Couldn’t ask \(process.name) to quit. Check Activity Monitor."
+      return
+    }
+  }
+
+  private func copy(_ value: String) {
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    pasteboard.setString(value, forType: .string)
+  }
+
+  private func openMonitor() {
+    if let url = NSWorkspace.shared.urlForApplication(
+      withBundleIdentifier: "com.apple.ActivityMonitor")
+    {
+      NSWorkspace.shared.open(url)
+    }
+  }
+}
+
+private struct ProcessIcon: View {
+  let process: PulseProcess
+  let pinned: Bool
+  @State private var icon: NSImage?
+
+  var body: some View {
+    Group {
+      if pinned {
+        Image(systemName: "pin.fill").foregroundStyle(Color.accentColor)
+      } else if let icon {
+        Image(nsImage: icon).resizable()
+      } else {
+        Image(systemName: process.category == .system ? "gearshape" : "app.dashed")
+          .foregroundStyle(.secondary)
+      }
+    }
+    .frame(width: 15, height: 15)
+    .accessibilityHidden(!pinned).accessibilityLabel("Pinned")
+    .onAppear {
+      if process.bundleID != nil {
+        icon = NSRunningApplication(processIdentifier: process.id)?.icon
+      }
+    }
+  }
+}

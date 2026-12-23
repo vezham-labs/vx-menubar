@@ -5,11 +5,15 @@ struct PulseActivity: Sendable {
   let camera: Bool?
   let microphone: Bool?
 
-  static func read() -> PulseActivity {
-    let cameras = AVCaptureDevice.DiscoverySession(
+  static func cameraDiscovery() -> AVCaptureDevice.DiscoverySession {
+    AVCaptureDevice.DiscoverySession(
       deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera, .deskViewCamera],
       mediaType: .video, position: .unspecified
-    ).devices
+    )
+  }
+
+  static func read() -> PulseActivity {
+    let cameras = cameraDiscovery().devices
     // vx-bot/NOTE: A duplex audio device can be running solely for playback.
     let processes = (try? AudioHardwareSystem.shared.processes) ?? []
     return PulseActivity(
