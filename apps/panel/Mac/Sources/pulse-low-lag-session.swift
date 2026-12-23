@@ -1,0 +1,132 @@
+import CoreWLAN
+import Darwin
+import Foundation
+
+@MainActor
+protocol PulseLagSession: AnyObject {
+  var result: PulseLagResult? { get }
+  func release()
+}
+
+enum PulseLagResult {
+  case declined, restored, retry
+}
+
+@MainActor
+final class PulseLagWatchdog: PulseLagSession {
+  private let gate = Process()
+  private let input = Pipe()
+  private let request = Process()
+  private let output = Pipe()
+
+  static var radioOn: Bool {
+    CWWiFiClient.shared().interfaces()?.contains { $0.powerOn() } == true
+  }
+
+  static var interfaceUp: Bool? {
+    var list: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&list) == 0, let list else { return nil }
+    defer { freeifaddrs(list) }
+    var entry: UnsafeMutablePointer<ifaddrs>? = list
+    while let current = entry {
+      let row = current.pointee
+      if String(cString: row.ifa_name) == "awdl0" {
+        return row.ifa_flags & UInt32(IFF_UP) != 0
+      }
+      entry = row.ifa_next
+    }
+    return nil
+  }
+
+  init(restoreOnly: Bool) throws {
+    // vx-bot/NOTE: The pipe is a lease. Its only writer lives in Panel.
+    // Closing it or losing Panel ends the unprivileged gate, even during approval.
+    guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC) == 0
+    else { throw POSIXError(.EBADF) }
+    gate.executableURL = URL(fileURLWithPath: "/bin/cat")
+    gate.standardInput = input
+    gate.standardOutput = FileHandle.nullDevice
+    gate.standardError = FileHandle.nullDevice
+    try gate.run()
+    let script = Self.command(
+      parent: getpid(), lease: gate.processIdentifier, restoreOnly: restoreOnly)
+    request.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    request.arguments = [
+      "-e",
+      """
+      on run argv
+        with timeout of 1000 seconds
+          return do shell script (item 1 of argv) with administrator privileges
+        end timeout
+      end run
+      """,
+      script,
+    ]
+    request.standardInput = FileHandle.nullDevice
+    guard fcntl(output.fileHandleForReading.fileDescriptor, F_SETFL, O_NONBLOCK) == 0 else {
+      release()
+      throw POSIXError(.EBADF)
+    }
+    request.standardOutput = output
+    request.standardError = FileHandle.nullDevice
+    request.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"]
+    do {
+      try request.run()
+    } catch {
+      release()
+      throw error
+    }
+  }
+
+  func release() {
+    try? input.fileHandleForWriting.close()
+  }
+
+  var result: PulseLagResult? {
+    guard !request.isRunning else { return nil }
+    guard let data = try? output.fileHandleForReading.read(upToCount: 64) else { return .declined }
+    switch String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) {
+    case "restored": return .restored
+    case "retry": return .retry
+    default: return .declined
+    }
+  }
+
+  // vx-bot/NOTE: Fixed privileged operations only. The two interpolations are
+  // kernel-issued process IDs, never options, interface names or user text.
+  static func command(parent: pid_t, lease: pid_t, restoreOnly: Bool) -> String {
+    precondition(parent > 1 && lease > 1)
+    let preamble = """
+      set -u
+      exec 2>/dev/null
+      alive() { kill -0 \(parent) && kill -0 \(lease); }
+      is_up() { /sbin/ifconfig awdl0 | /usr/bin/grep -Eq '^awdl0: flags=[[:xdigit:]]+<UP[,>]'; }
+      restore() {
+        trap '' HUP INT TERM
+        for attempt in 1 2 3; do
+          if is_up || { /sbin/ifconfig awdl0 up && is_up; }; then
+            printf 'restored'
+            return
+          fi
+          /bin/sleep 1
+        done
+        printf 'retry'
+      }
+      alive || exit 0
+
+      """
+    if restoreOnly { return preamble + "restore" }
+    return preamble + """
+      is_up || exit 0
+      trap restore EXIT
+      trap 'exit 0' HUP INT TERM
+      alive || exit 0
+      /sbin/ifconfig awdl0 down || exit 0
+      remaining=900
+      while alive && [ "$remaining" -gt 0 ]; do
+        /bin/sleep 1 || break
+        remaining=$((remaining - 1))
+      done
+      """
+  }
+}

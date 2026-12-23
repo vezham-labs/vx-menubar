@@ -72,8 +72,16 @@ final class LinkModel: ObservableObject {
   private var advertised = [UUID: Bool]()
   private let relay = InputRelay()
   @Published private(set) var inputBlocked = false
+  private var cleaningScreen = false
+  func setCleaningScreen(_ active: Bool) {
+    guard active != cleaningScreen else { return }
+    cleaningScreen = active
+    configureInput()
+  }
+
   private var safeInput: Bool {
-    started && accessible && !inputBlocked && pairing == nil && suspensions.isEmpty
+    started && accessible && !cleaningScreen && !inputBlocked && pairing == nil
+      && suspensions.isEmpty
       && !secureInput() && !recordingShortcut()
   }
 
@@ -546,7 +554,7 @@ final class LinkModel: ObservableObject {
     let trusted = AXIsProcessTrusted()
     if trusted != accessible { accessible = trusted }
     let localKeys =
-      started && mediaKeys && trusted && !inputBlocked
+      started && mediaKeys && trusted && !cleaningScreen && !inputBlocked
       && suspensions.allSatisfy { $0 == Self.userPause }
     let live = peers.filter { $0.enabled && online.contains($0.id) }
     let eligible = safeInput ? live : []
@@ -593,7 +601,8 @@ final class LinkModel: ObservableObject {
       guard !peer.receiving, RemoteLevels.valid(values) else { return }
       remote[id] = values
     case .adjust(let target, let raw, let value):
-      guard peer.receiving, let key = Control(rawValue: raw), (0...1).contains(value),
+      guard !cleaningScreen, peer.receiving, let key = Control(rawValue: raw),
+        (0...1).contains(value),
         key != .mute || value == 0 || value == 1,
         lastLevels[id]?.contains(where: { $0.id == target && $0.supports(key) }) == true
       else { return }

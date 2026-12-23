@@ -44,7 +44,9 @@ struct PulseView: View {
               PulseDetails(frame: frame, history: pulse.history).padding(.bottom, 10)
             }
           }.panelGlass(in: PanelView.cardShape, interactive: false)
-          PulseTiles(frame: frame, history: pulse.history)
+          PulseTiles(
+            frame: frame, history: pulse.history, lag: model.lag, linked: !model.link.online.isEmpty
+          )
           if let battery = frame.snapshot.batteries?.first, let percent = battery.percent {
             batteryCard(battery, percent, frame)
           }
@@ -168,8 +170,12 @@ private struct PulseActions: View {
         Button(action: model.toggleCleaning) {
           Label("Screen", systemImage: "paintbrush")
         }
+        .disabled(model.link.controllingID != nil || model.link.receivingID != nil)
         .accessibilityLabel("Clean Screen")
-        .help("Clean Screen for " + model.pulseOptions.cleaning.title + " · Esc to exit")
+        .help(
+          model.link.controllingID != nil || model.link.receivingID != nil
+            ? "Return control to this Mac to clean the screen"
+            : "Clean Screen for " + model.pulseOptions.cleaning.title + " · Esc to exit")
         PulseDrives()
         Button(action: clean) { Image(systemName: "sparkles") }
           .accessibilityLabel("Clean this Mac").help("Review cleanup")

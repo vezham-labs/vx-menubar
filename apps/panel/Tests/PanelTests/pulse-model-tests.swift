@@ -108,6 +108,9 @@ struct PulseModelTests {
     model.start()
     #expect(model.error?.contains("Mole") == true)
     #expect(model.job == nil && model.frame == nil)
+    #expect(model.isPresented)
+    model.stop()
+    #expect(!model.isPresented)
   }
 
   @Test func stoppingCancelsOneWatchAndClearsReadings() async throws {
@@ -136,6 +139,7 @@ struct PulseModelTests {
     #expect(model.frame?.snapshot.cpu?.usage == 15)
     #expect(model.history.gpu == [20])
     model.stop()
+    #expect(model.draining != nil && !model.isPresented)
     await job.value
     #expect(calls.withLock { $0 } == [.status])
     #expect(job.isCancelled && model.job == nil)

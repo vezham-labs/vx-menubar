@@ -1,0 +1,146 @@
+import AppKit
+import Combine
+
+@MainActor
+final class PulseLowLag: ObservableObject {
+  enum Phase { case off, requesting, active, stopping, retry, restoring }
+
+  @Published private(set) var phase = Phase.off
+  @Published var message: String?
+
+  private let wifi: () -> Bool
+  private let awdl: () -> Bool?
+  private let open: (Bool) throws -> any PulseLagSession
+  private let clock: () -> ContinuousClock.Instant
+  private var observer: AnyCancellable?
+  private var monitor: Task<Void, Never>?
+  private var session: (any PulseLagSession)?
+  private var deadline = ContinuousClock.now
+  private var sawPause = false
+  private var linked = false
+
+  convenience init() {
+    self.init(
+      wifi: { PulseLagWatchdog.radioOn }, awdl: { PulseLagWatchdog.interfaceUp },
+      open: { try PulseLagWatchdog(restoreOnly: $0) })
+    observer = NSWorkspace.shared.notificationCenter.publisher(
+      for: NSWorkspace.willSleepNotification
+    )
+    .sink { [weak self] _ in self?.prepareForSleep() }
+  }
+
+  init(
+    wifi: @escaping () -> Bool, awdl: @escaping () -> Bool?,
+    clock: @escaping () -> ContinuousClock.Instant = { .now },
+    open: @escaping (Bool) throws -> any PulseLagSession
+  ) {
+    self.wifi = wifi
+    self.awdl = awdl
+    self.clock = clock
+    self.open = open
+  }
+
+  func linkChanged(_ connected: Bool) {
+    linked = connected
+    if connected { stop() }
+  }
+
+  func canStart(linked: Bool) -> Bool {
+    guard phase == .off else { return false }
+    if linked || self.linked {
+      message = "Disconnect Panel Link before starting Low Lag."
+    } else if !wifi() {
+      message = "Turn Wi-Fi on before starting Low Lag."
+    } else if awdl() != true {
+      message = "AWDL is already off or unavailable. Panel left it unchanged."
+    } else {
+      return true
+    }
+    return false
+  }
+
+  func confirm(linked: Bool) {
+    let retry = phase == .retry
+    guard retry || canStart(linked: linked) else { return }
+    if retry && awdl() == true {
+      phase = .off
+      return
+    }
+    do {
+      session = try open(retry)
+    } catch {
+      message = "Couldn’t start the administrator request."
+      return
+    }
+    sawPause = retry
+    phase = retry ? .restoring : .requesting
+    deadline = clock() + .seconds(900)
+    monitor = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(500))
+        guard !Task.isCancelled, let self else { return }
+        self.check()
+      }
+    }
+  }
+
+  func check() {
+    guard let session else { return }
+    if let result = session.result {
+      session.release()
+      self.session = nil
+      monitor?.cancel()
+      monitor = nil
+      let restored = awdl() == true
+      if !restored && (sawPause || result != .declined) {
+        phase = .retry
+        message = "Panel couldn’t verify AWDL was restored. Choose Restore to try again."
+        return
+      }
+      if phase == .requesting {
+        message = "Low Lag didn’t start. Approval was cancelled or AWDL wasn’t available."
+      }
+      phase = .off
+      return
+    }
+    guard phase == .requesting || phase == .active else { return }
+    let up = awdl()
+    guard !linked, clock() < deadline, wifi(), let up else {
+      stop()
+      return
+    }
+    if !up && phase == .requesting {
+      sawPause = true
+      phase = .active
+    } else if up && phase == .active {
+      // vx-bot/NOTE: Never fight macOS if it reactivates peer-to-peer Wi-Fi.
+      stop()
+    }
+  }
+
+  func stop() {
+    guard phase == .requesting || phase == .active else { return }
+    session?.release()
+    phase = .stopping
+  }
+
+  func shutdown() {
+    session?.release()
+    monitor?.cancel()
+    monitor = nil
+    session = nil
+    phase = .off
+  }
+
+  func prepareForSleep() {
+    guard session != nil else { return }
+    stop()
+    // vx-bot/NOTE: NSWorkspace permits a brief synchronous sleep delay. Give
+    // the independent watchdog one tick to restore the interface before sleep.
+    let limit = ContinuousClock.now + .seconds(2)
+    while awdl() == false && ContinuousClock.now < limit {
+      Thread.sleep(forTimeInterval: 0.05)
+    }
+    check()
+  }
+}

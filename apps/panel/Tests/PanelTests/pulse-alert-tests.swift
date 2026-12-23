@@ -40,6 +40,8 @@ import Testing
     #expect(read(["example.a"]).first?.appID == "example.a")
     #expect(read(nil).isEmpty)
     #expect(read(["example.a", "example.muted"]).isEmpty)
+    #expect(read(["example.a", "example.muted", nil]) == [PulseNotice(kind: .microphone)])
+    #expect(read(["example.a", "example.muted", nil]).isEmpty)
     #expect(
       read(["example.a", "example.b"]) == [PulseNotice(kind: .microphone, appID: "example.b")])
     #expect(read([]).isEmpty)

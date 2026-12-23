@@ -30,6 +30,7 @@ final class PanelModel: ObservableObject {
   let pulse = PulseModel()
   let cleaner = PulseScreen()
   let alerts = PulseAlerts()
+  let lag = PulseLowLag()
   var togglePulse: () -> Void = {}
   var closeMenu: () -> Void = {}
   private let pulsePreferences: Preferences<PulseOptions>
@@ -97,6 +98,7 @@ final class PanelModel: ObservableObject {
     preferences = Preferences(defaults: defaults, key: "panel.options")
     options = preferences.read(or: PanelOptions())
     shouldRestore = launch && options.startup == .restore
+    cleaner.onActivity = { [weak self] in self?.link.setCleaningScreen($0) }
     clean.onFinished = { [weak self] in self?.totals.recordClean($0) }
     shortcuts.perform = { [weak self] action in self?.handleShortcut(action) }
     link.recordingShortcut = { [weak self] in self?.shortcuts.recording != nil }

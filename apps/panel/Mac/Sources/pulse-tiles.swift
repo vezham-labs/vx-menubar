@@ -3,6 +3,8 @@ import SwiftUI
 struct PulseTiles: View {
   let frame: PulseFrame
   let history: PulseHistory
+  let lag: PulseLowLag
+  let linked: Bool
 
   private var snapshot: PulseSnapshot { frame.snapshot }
 
@@ -94,9 +96,13 @@ struct PulseTiles: View {
     PulseTile(
       title: "Network", icon: "globe", tint: .cyan, detail: frame.connection ?? "",
       reading: frame.speed?.downloadText ?? "—",
-      caption: frame.speed.map { "Upload " + $0.uploadText } ?? "Measuring speed…"
+      caption: frame.speed.map { "↑ " + $0.uploadText } ?? "Measuring…", captionWidth: 73
     ) {
       PulseTrend(series: history.download, color: .cyan, secondary: history.upload)
+    }
+    .overlay(alignment: .bottomTrailing) {
+      PulseLowLagButton(lag: lag, linked: linked)
+        .padding(.trailing, 9).padding(.bottom, 4)
     }
   }
 
@@ -134,6 +140,7 @@ private struct PulseTile<Plot: View>: View {
   let detail: String
   let reading: String
   let caption: String
+  var captionWidth: CGFloat = .infinity
   @ViewBuilder let plot: () -> Plot
 
   var body: some View {
@@ -148,6 +155,7 @@ private struct PulseTile<Plot: View>: View {
         .monospacedDigit()
       plot().frame(maxWidth: .infinity).frame(height: 18)
       Text(caption).font(.caption).foregroundStyle(.secondary)
+        .frame(maxWidth: captionWidth, alignment: .leading)
     }
     .lineLimit(1).minimumScaleFactor(0.76)
     .frame(maxWidth: .infinity, alignment: .leading).frame(height: 82)

@@ -24,10 +24,13 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   private var item: NSStatusItem?
   private var networkSpeed: NetworkSpeedDisplay?
   private var state: AnyCancellable?
+  private var liveLink: AnyCancellable?
   private var visibility: AnyCancellable?
   private var window: ControlWindow?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    liveLink = model.link.$online.map { !$0.isEmpty }.removeDuplicates()
+      .sink { [weak self] active in self?.model.lag.linkChanged(active) }
     model.alerts.start()
     model.link.start()
     model.link.restoreMediaKeys()
@@ -120,7 +123,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    let jobs = [model.clean.job, model.pulse.job].compactMap { $0 }
+    let jobs = [model.clean.job, model.pulse.job, model.pulse.draining].compactMap { $0 }
     guard !jobs.isEmpty else { return .terminateNow }
     model.clean.stop()
     model.pulse.stop()
@@ -132,6 +135,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    model.lag.shutdown()
     model.alerts.shutdown()
     model.cleaner.stop(restore: false)
     model.pulse.tools.shutdown()
@@ -149,7 +153,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   func showPulse() {
-    if model.pulse.job != nil, let window {
+    if model.pulse.isPresented, let window {
       window.close()
       return
     }
@@ -198,6 +202,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
 
   func windowDidResignKey(_ notification: Notification) {
     // vx-bot/NOTE: Moving to the other Mac during pairing can take focus away from the menu.
+    if window?.attachedSheet != nil { return }
     if model.showLink && model.link.state == .inviting { return }
     if let anchor = item?.button?.window, anchor.frame.contains(NSEvent.mouseLocation) { return }
     window?.close()

@@ -18,10 +18,12 @@ final class PulseScreen: ObservableObject {
   private var lastApplication: NSRunningApplication?
   @Published private(set) var remaining = 0
   @Published private(set) var mediaBlocked = false
+  var onActivity: (Bool) -> Void = { _ in }
   var active: Bool { !windows.isEmpty }
 
   func start(for duration: CleaningDuration) {
     guard !active, let main = NSScreen.main else { return }
+    onActivity(true)
     lastApplication = NSWorkspace.shared.frontmostApplication
     remaining = duration.rawValue
     media.filter = { [weak self] type, event in
@@ -89,6 +91,7 @@ final class PulseScreen: ObservableObject {
     }
     windows = []
     remaining = 0
+    onActivity(false)
     if restore && NSApp.isActive { lastApplication?.activate() }
     lastApplication = nil
   }

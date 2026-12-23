@@ -7,6 +7,8 @@ final class PulseModel: ObservableObject {
   @Published private(set) var error: String?
   private(set) var history = PulseHistory()
   private(set) var job: Task<Void, Never>?
+  private(set) var draining: Task<Void, Never>?
+  private(set) var isPresented = false
   private var session = UUID()
   let tools = PulseTools()
 
@@ -25,6 +27,7 @@ final class PulseModel: ObservableObject {
   }
 
   func start() {
+    isPresented = true
     guard job == nil else { return }
     guard let cli = locate() else {
       error = "Install Mole CLI on this Mac to see live readings."
@@ -35,7 +38,11 @@ final class PulseModel: ObservableObject {
     history = PulseHistory()
     let token = UUID()
     session = token
+    let previous = draining
+    draining = nil
     job = Task { [weak self, run, read] in
+      await previous?.value
+      guard !Task.isCancelled else { return }
       let sampler = PulseSampler()
       let collect: @Sendable (String) async -> PulseFrame? =
         read ?? { line in await sampler.read(line) }
@@ -81,8 +88,12 @@ final class PulseModel: ObservableObject {
 
   func stop() {
     session = UUID()
-    job?.cancel()
-    job = nil
+    isPresented = false
+    if let job {
+      job.cancel()
+      draining = job
+      self.job = nil
+    }
     lastSample = nil
     frame = nil
     history = PulseHistory()

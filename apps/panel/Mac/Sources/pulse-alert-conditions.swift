@@ -45,8 +45,9 @@ struct PulseAlertGate {
     case .recording(let apps):
       active = apps
       let known = apps.subtracting(prior).compactMap { $0 }.sorted()
-      if prior.isEmpty && apps == [nil] { return [PulseNotice(kind: kind)] }
-      return known.filter { !muted.contains($0) }.map { PulseNotice(kind: kind, appID: $0) }
+      var notices = known.filter { !muted.contains($0) }.map { PulseNotice(kind: kind, appID: $0) }
+      if apps.contains(nil) && !prior.contains(nil) { notices.append(PulseNotice(kind: kind)) }
+      return notices
     case .batteries(let levels):
       let low = levels.filter { (0..<20).contains($0.value) }
       active = Set(low.keys)

@@ -1,0 +1,128 @@
+import Foundation
+import Testing
+
+@testable import Panel
+
+@MainActor @Suite struct PulseLowLagTests {
+  private final class FakeSession: PulseLagSession {
+    var result: PulseLagResult?
+    var released = false
+    func release() { released = true }
+  }
+
+  @MainActor private final class System {
+    var wifi = true
+    var awdl: Bool? = true
+    var now = ContinuousClock.now
+    var requests: [Bool] = []
+    var session = FakeSession()
+
+    func controller() -> PulseLowLag {
+      PulseLowLag(
+        wifi: { self.wifi }, awdl: { self.awdl }, clock: { self.now },
+        open: { restore in
+          self.requests.append(restore)
+          self.session = FakeSession()
+          return self.session
+        })
+    }
+
+    func activate() -> PulseLowLag {
+      let lag = controller()
+      lag.confirm(linked: false)
+      awdl = false
+      lag.check()
+      return lag
+    }
+  }
+
+  @Test func rejectsUnavailableOrConflictingNetworkBeforeApproval() {
+    let system = System()
+    let lag = system.controller()
+    #expect(lag.canStart(linked: false))
+    lag.confirm(linked: true)
+    system.wifi = false
+    lag.confirm(linked: false)
+    system.wifi = true
+    system.awdl = nil
+    lag.confirm(linked: false)
+    system.awdl = false
+    lag.confirm(linked: false)
+    #expect(system.requests.isEmpty)
+    #expect(lag.phase == .off)
+  }
+
+  @Test func cancellationAndApprovalRefusalAreNotActiveSessions() {
+    let system = System()
+    let lag = system.controller()
+    lag.confirm(linked: false)
+    #expect(lag.phase == .requesting)
+    system.session.result = .declined
+    lag.check()
+    #expect(lag.phase == .off)
+    lag.confirm(linked: false)
+    lag.stop()
+    #expect(system.session.released)
+    lag.shutdown()
+  }
+
+  @Test func releaseRequiredForDisableSleepExitTimeoutAndNetworkChanges() {
+    for reason in ["stop", "sleep", "quit", "timeout", "link", "wifi", "reactivated"] {
+      let system = System()
+      let lag = system.activate()
+      #expect(lag.phase == .active)
+      switch reason {
+      case "stop": lag.stop()
+      case "sleep":
+        system.awdl = true
+        lag.prepareForSleep()
+      case "quit": lag.shutdown()
+      case "timeout":
+        system.now += .seconds(899)
+        lag.check()
+        #expect(!system.session.released)
+        system.now += .seconds(1)
+        lag.check()
+      case "link": lag.linkChanged(true)
+      case "wifi":
+        system.wifi = false
+        lag.check()
+      default:
+        system.awdl = true
+        lag.check()
+      }
+      #expect(system.session.released)
+      #expect(system.requests == [false])
+      lag.shutdown()
+    }
+  }
+
+  @Test func restoreIsVerifiedAndRequiresExplicitRetryAfterFailure() {
+    let system = System()
+    let lag = system.activate()
+    lag.stop()
+    system.session.result = .retry
+    lag.check()
+    #expect(lag.phase == .retry)
+    #expect(system.requests == [false])
+    lag.confirm(linked: true)
+    #expect(system.requests == [false, true])
+    system.awdl = true
+    system.session.result = .restored
+    lag.check()
+    #expect(lag.phase == .off)
+    lag.shutdown()
+  }
+
+  @Test func privilegedCommandsAreBoundedAndSetRestorationBeforePause() throws {
+    let script = PulseLagWatchdog.command(parent: 101, lease: 202, restoreOnly: false)
+    #expect(script.contains("kill -0 101 && kill -0 202"))
+    #expect(script.contains("remaining=900"))
+    let trap = try #require(script.range(of: "trap restore EXIT"))
+    let pause = try #require(script.range(of: "/sbin/ifconfig awdl0 down"))
+    #expect(trap.upperBound < pause.lowerBound)
+    let retry = PulseLagWatchdog.command(parent: 101, lease: 202, restoreOnly: true)
+    #expect(!retry.contains("awdl0 down"))
+    #expect(retry.contains("/sbin/ifconfig awdl0 up"))
+  }
+}
