@@ -39,20 +39,23 @@ struct NetworkSpeedSettings: View {
     Section("Network speed") {
       Toggle("Show network speed in the menu bar", isOn: $model.showNetworkSpeed)
       Toggle("Use colors in the menu bar", isOn: $model.networkColors.useInMenuBar)
+        .accessibilityLabel("Use colors in the menu bar")
         .disabled(!model.showNetworkSpeed)
-      HStack(spacing: 18) {
+      HStack(spacing: 8) {
+        Text("Download").accessibilityHidden(true)
         ColorPicker(
-          "Download", selection: $model.networkColors.download.color, supportsOpacity: false
+          "", selection: $model.networkColors.download.color, supportsOpacity: false
         )
-        .fixedSize()
-        ColorPicker("Upload", selection: $model.networkColors.upload.color, supportsOpacity: false)
-          .fixedSize()
+        .labelsHidden().frame(width: 50).accessibilityLabel("Download")
+        Text("Upload").padding(.leading, 12).accessibilityHidden(true)
+        ColorPicker("", selection: $model.networkColors.upload.color, supportsOpacity: false)
+          .labelsHidden().frame(width: 50).accessibilityLabel("Upload")
         Spacer()
         Button("Reset Colors") { model.networkColors.resetColors() }
           .disabled(model.networkColors.download == .green && model.networkColors.upload == .red)
       }
       Text(
-        "The Pulse graph always uses these colors. In the menu bar, download is on top and upload is below. Both include local transfers."
+        "In Pulse, download is solid and upload is dashed. The menu bar shows download above upload. Both include local transfers."
       )
       .supporting()
     }

@@ -174,15 +174,14 @@ struct PulseTrend: View {
   var secondary = [Double]()
   var secondaryColor: Color = .red
   var autoscale = false
-  @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
 
   var body: some View {
     Canvas { context, size in
       let maximum =
         secondary.isEmpty && !autoscale ? 100 : max(series.max() ?? 0, secondary.max() ?? 0, 1)
-      let uploadDash: [CGFloat] = differentiate || color == secondaryColor ? [4, 3] : []
+      // vx-bot/NOTE: Draw upload last with gaps so equal rates still show both colors.
       for (values, tint, dash) in [
-        (secondary, secondaryColor, uploadDash), (series, color, [CGFloat]()),
+        (series, color, [CGFloat]()), (secondary, secondaryColor, [CGFloat(4), 5]),
       ]
       where !values.isEmpty {
         var path = Path()
