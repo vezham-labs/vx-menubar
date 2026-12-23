@@ -51,8 +51,9 @@ The sixteen follow-up items below use macOS services, SwiftUI and AppKit. These 
 
 ### How to interpret the new readings
 
-- Pulse measures active tasks with native process APIs. For protected tasks, one background macOS `top` report reads up to 4,096 numeric rows (PID, user ID and memory) once per minute while Pulse is open. Pulse keeps ordinary protected tasks only within the 32 largest rows. Smaller tasks qualify only for verified `/usr/bin/login` sessions. The snapshot expires after 65 seconds. New sessions can take until the next report to appear in a group.
-- Pulse checks the system executable, real and effective user, parent and creation times before joining a shell through a protected login process. It checks each protected PID again on refresh. Locked rows have no process controls or power estimates. Their `ps` query reads only PID, user ID and average CPU about every two seconds. CPU readings expire after five seconds.
+- Pulse measures ordinary tasks directly and checks for verified login sessions on each dashboard refresh. While the menu is open, one native macOS `/usr/bin/top` reader requests PID, user ID, memory and CPU every second for up to 4,096 tasks. It keeps ordinary protected tasks only within the 32 largest rows. Smaller tasks qualify only for verified `/usr/bin/login` sessions. Closing Pulse stops the reader.
+- Pulse publishes complete reports only. The first interval has no CPU delta. Protected readings expire after four seconds and the reader restarts if it stalls. A new login can join its group before the first safe memory reading. A dash means the reading is unavailable and ≥ marks a subtotal of measured members. Pulse never estimates the missing bytes from another session.
+- Pulse checks the system executable, real and effective user, parent and creation times before joining a shell through a protected login process. It checks each protected PID again on refresh. Locked rows have no process controls or power estimates.
 - Servers that run outside the Dock can own their own process group. Pulse groups instances by exact executable path and user, then includes their verified descendants. Different install paths stay separate. The group shows the bundle icon and up to four process types by memory. The Inspect picker and **By PID** retain the individual rows.
 - CPU captions use the one-minute load divided by the core count. The boundaries are 0.5, 1 and 2. GPU captions use utilization with boundaries at 20%, 60% and 80%. These labels describe idle, normal, busy and heavy demand. The CPU number and score still use native tick deltas.
 - Pulse asks macOS for the startup drive’s SMART status at most once per 15 minutes after success. Only an explicit failing status triggers a drive warning. The I/O advisory requires at least 100 MB/s combined read and write traffic for five continuous seconds. A sampling gap of more than three seconds restarts that measurement. The uptime reminder begins after 14 days.
@@ -77,6 +78,20 @@ The sixteen follow-up items below use macOS services, SwiftUI and AppKit. These 
 
 ## Air comparison
 
+### Live session timing on the Air
+
+Pulse and Mole Desktop were open on the same M1 Air. To avoid disturbing existing Rex sessions, a temporary Terminal login ran an eight-second process with a 104 MiB allocation. Times start when the process finished touching those pages and end when the changed group appeared in the app’s accessibility tree. Checks sampled the two windows in sequence, so these are approximate observations. The separate timing for Pulse’s complete total excludes any subtotal marked ≥.
+
+| Run | Pulse first increase | Pulse measured total | Mole first increase |
+| --- | -------------------: | -------------------: | ------------------: |
+| 1   |               0.34 s |               1.58 s |              2.17 s |
+| 2   |               0.97 s |               2.16 s |              2.92 s |
+| 3   |               0.53 s |               2.78 s |              0.39 s |
+
+Pulse dropped the test workload from its visible top rows within 0.20–0.74 seconds of exit. Both apps continued to show 531 MB for the main Rex Server group. Terminal totals differed. Mole grouped two additional launchd services, MTLCompilerService and SetStoreUpdateService, with Terminal. Pulse kept those services separate.
+
+The signed build had one reader while Pulse was open, zero after close, one after reopening and zero after the second close. In a 187-second observation, the reader consumed 26.61 CPU seconds, about 14% of one core while visible. This is the cost of continuous protected readings on this workload. The menu bar sampler runs independently.
+
 ### Follow-up menu check
 
 With the signed feature build on the M1 Air, 50 paired observations over ten seconds showed 60 in both apps. Multiple observations can cover one refresh. This short run does not test every workload or resolve differences at CPU transitions. The two menu captures were taken in sequence. Both showed 76% memory use, 88% charge, 69% maximum capacity, 1,620 cycles and 9.9 W discharge. On adapter power the earlier menu check showed a 95% active charge limit and a 24 W adapter.
@@ -85,7 +100,7 @@ The two menus ranked ChatGPT, Dia, WindowServer, Vezham Ark and Rex Server in th
 
 The sampler returned 429 distinct PIDs across 429 individual rows. All 74 protected login tasks remained read-only. Regression tests cover duplicate counting, recycled PIDs, mismatched owners, unrelated executables and nested helpers.
 
-The live controls opened all three history views, grouped and individual process lists, a Top drain inspection with refresh, battery details and the verified SMART status. No cleanup, network switch, forced thermal condition, permission change or battery policy change was needed. The last full Nx pass ran 349 Panel tests, 23 Display Kit tests and 35 Link Kit tests.
+The live controls opened all three history views, grouped and individual process lists, a Top drain inspection with refresh, battery details and the verified SMART status. No cleanup, network switch, forced thermal condition, permission change or battery policy change was needed. The last full Nx pass ran 358 Panel tests, 23 Display Kit tests and 35 Link Kit tests.
 
 ### Earlier health checks
 
