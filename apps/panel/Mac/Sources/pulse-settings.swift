@@ -25,6 +25,11 @@ struct PulseOptions: Codable, Equatable {
   private var slots = Array(repeating: PulseMetric.none, count: PulseMetric.limit)
   var metrics: [PulseMetric] { PulseMetric.selected(slots) }
   var animateIcon = false
+  private var preferredLayout: PulseLayout?
+  var layout: PulseLayout {
+    get { preferredLayout ?? .stacked }
+    set { preferredLayout = newValue }
+  }
 
   func metric(at index: Int) -> PulseMetric {
     slots.indices.contains(index) ? slots[index] : .none
@@ -50,6 +55,9 @@ struct PulseSettings: View {
   var body: some View {
     Form {
       Section("Menu bar") {
+        Picker("Reading layout", selection: $model.pulseOptions.layout) {
+          ForEach(PulseLayout.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }.pickerStyle(.segmented)
         ForEach(0..<PulseMetric.limit, id: \.self) { index in
           let selection = model.pulseOptions.metric(at: index)
           Picker(
@@ -67,7 +75,7 @@ struct PulseSettings: View {
           }
         }
         Text(
-          "Choose up to four different readings. A dash means a sensor is unavailable. Accessory battery shows the lowest reported Bluetooth level."
+          "Choose up to four different readings. Network speeds stay stacked. A dash means a sensor is unavailable. Accessory battery shows the lowest reported Bluetooth level."
         ).supporting()
         Toggle("Show Panel icon beside readings", isOn: $model.pulseOptions.showIcon)
         Toggle("Animate icon with CPU usage", isOn: $model.pulseOptions.animateIcon)
@@ -99,11 +107,11 @@ struct PulseSettings: View {
         ).supporting()
       }
       Section("Clean Screen") {
-        Picker("Stop automatically", selection: $model.pulseOptions.cleaning) {
+        Picker("Duration", selection: $model.pulseOptions.cleaning) {
           ForEach(CleaningDuration.allCases, id: \.self) { Text($0.title).tag($0) }
         }
         Text(
-          "Temporarily cover the displays for cleaning. Escape exits immediately. Panel uses existing Accessibility access to suppress brightness and volume keys."
+          "Cover all displays for cleaning. Hold the onscreen control to exit, or press Esc to finish immediately. Panel uses existing Accessibility access to suppress brightness and volume keys."
         ).supporting()
       }
     }

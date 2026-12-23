@@ -1,5 +1,10 @@
 import AppKit
 
+enum PulseLayout: String, CaseIterable, Codable, Sendable {
+  case stacked = "Stacked"
+  case columns = "Columns"
+}
+
 enum PulseMetric: String, CaseIterable, Codable, Sendable {
   case none = "None"
   case processor = "CPU usage"
@@ -8,8 +13,10 @@ enum PulseMetric: String, CaseIterable, Codable, Sendable {
   case pressure = "Memory pressure"
   case gpu = "GPU usage"
   case disk = "Free disk space"
+  case usedDisk = "Disk space used"
   case temperature = "CPU temperature"
   case battery = "Battery level"
+  case batteryTime = "Battery time remaining"
   case watts = "Battery power"
   case charging = "Charging status"
   case chargingPower = "Charging power"
@@ -27,8 +34,8 @@ enum PulseMetric: String, CaseIterable, Codable, Sendable {
     case .none, .processor: 1
     case .memory, .gpu: 2
     case .swap, .pressure, .temperature: 4
-    case .battery, .watts, .charging, .chargingPower: 8
-    case .disk, .accessory: 32
+    case .battery, .batteryTime, .watts, .charging, .chargingPower: 8
+    case .disk, .usedDisk, .accessory: 32
     }
   }
 }
@@ -40,8 +47,10 @@ struct PulseMenuSample: Sendable {
   var pressure: Int32?
   var gpu: Double?
   var disk: UInt64?
+  var usedDisk: UInt64?
   var temperature: Double?
   var battery: Int?
+  var batteryTime: String?
   var watts: Double?
   var chargingPower: Double?
   var charging: String?
@@ -58,8 +67,10 @@ struct PulseMenuSample: Sendable {
       return "RAM " + (pressure.flatMap { [1: "Normal", 2: "High", 4: "Critical"][$0] } ?? "—")
     case .gpu: return "GPU " + percent(gpu)
     case .disk: return "Free " + (disk.map(PulseFormat.storage) ?? "—")
+    case .usedDisk: return "Used " + (usedDisk.map(PulseFormat.storage) ?? "—")
     case .temperature: return "CPU " + (temperature.map { String(format: "%.0f°C", $0) } ?? "—")
     case .battery: return "Bat " + (battery.map { "\($0)%" } ?? "—")
+    case .batteryTime: return batteryTime ?? "Time —"
     case .watts: return "Bat " + (watts.map { String(format: "%.1f W", $0) } ?? "—")
     case .charging: return charging ?? "Charge —"
     case .chargingPower: return "In " + (chargingPower.map { String(format: "%.1f W", $0) } ?? "—")
@@ -71,12 +82,14 @@ struct PulseMenuSample: Sendable {
 extension NetworkSpeedDisplay {
   static func readings(
     _ sample: PulseMenuSample?, metrics: [PulseMetric], speed: NetworkSpeed?, withSpeed: Bool,
-    trailingIcon: Bool = false, colors: NetworkColors = NetworkColors()
+    trailingIcon: Bool = false, colors: NetworkColors = NetworkColors(),
+    layout: PulseLayout = .stacked
   ) -> NSAttributedString {
     let selected = PulseMetric.selected(metrics)
     guard withSpeed || !selected.isEmpty else { return NSAttributedString(string: "") }
     let readings = sample ?? PulseMenuSample()
-    let multi = withSpeed || selected.count > 1
+    let stacked = layout == .stacked
+    let multi = withSpeed || (stacked && selected.count > 1)
     var rows = Array(repeating: "", count: multi ? 2 : 1)
     let style = NSMutableParagraphStyle()
     style.tabStops = []
@@ -88,12 +101,14 @@ extension NetworkSpeedDisplay {
       rows[0] = "\t" + (speed?.downloadText ?? "—")
       rows[1] = "\t" + (speed?.uploadText ?? "—")
     }
-    for index in stride(from: 0, to: selected.count, by: 2) {
-      let pair = selected[index..<min(index + 2, selected.count)]
+    let perColumn = stacked ? 2 : 1
+    let rateWidth = rows[0].utf16.count
+    for index in stride(from: 0, to: selected.count, by: perColumn) {
+      let pair = selected[index..<min(index + perColumn, selected.count)]
       let compact = pair.allSatisfy {
         [.processor, .memory, .gpu, .battery, .accessory].contains($0)
       }
-      right += (compact ? 56 : 77) * (multi ? 1 : 1.25)
+      right += (compact ? 56 : 77) * (multi && stacked ? 1 : 1.25)
       style.addTabStop(NSTextTab(textAlignment: .right, location: right))
       for (row, metric) in pair.enumerated() {
         rows[row] += "\t" + readings.title(metric)
@@ -115,6 +130,15 @@ extension NetworkSpeedDisplay {
         .font: NSFont.monospacedDigitSystemFont(ofSize: multi ? 9.5 : 12, weight: .medium),
         .paragraphStyle: style, .baselineOffset: multi ? -4.25 : 0.0,
       ])
+    if withSpeed, !stacked, !selected.isEmpty {
+      // vx-bot/NOTE: Center one row of metrics next to the two stacked network rates.
+      title.addAttributes(
+        [
+          .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+          .baselineOffset: -8.5,
+        ],
+        range: NSRange(location: rateWidth, length: rows[0].utf16.count - rateWidth))
+    }
     if withSpeed, colors.useInMenuBar, let speed {
       // vx-bot/NOTE: Each row begins with one tab. Use the row offsets even when
       // both rates have the same text, and keep the other menu readings untinted.

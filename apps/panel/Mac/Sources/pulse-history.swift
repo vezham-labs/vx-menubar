@@ -231,6 +231,7 @@ final class PulseTotals: ObservableObject {
 
 struct PulseRecentActivity: View {
   @ObservedObject var totals: PulseTotals
+  var desktop: PulseMoleDesktop.Totals?
   @State private var expanded = false
   @State private var loading = false
   @State private var counts: PulseSessionCounts?
@@ -243,10 +244,16 @@ struct PulseRecentActivity: View {
   var body: some View {
     let values = totals.values
     VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 4) {
-        metric("Cleaned", amount(values))
-        metric("Apps removed", values.apps?.formatted() ?? "—")
-        metric("Optimizations", values.optimizations?.formatted() ?? "—")
+      if let desktop {
+        HStack(spacing: 4) {
+          metric("Cleaned", desktop.amount)
+          metric("Apps removed", desktop.apps.formatted())
+          metric("Optimizations", desktop.optimizations.formatted())
+        }
+        .help("Mole Desktop lifetime totals")
+        .accessibilityLabel("Mole Desktop lifetime totals")
+      } else {
+        panelTotals(values)
       }
       DisclosureGroup(isExpanded: $expanded) {
         VStack(alignment: .leading, spacing: 7) {
@@ -255,6 +262,13 @@ struct PulseRecentActivity: View {
           } else if editing {
             editor
           } else {
+            if desktop != nil {
+              Text("Panel totals").fontWeight(.medium)
+              panelTotals(values)
+              Text("Mole Desktop totals above are separate to avoid counting a session twice.")
+                .font(.caption).foregroundStyle(.secondary)
+              Divider()
+            }
             sessions
             Text(
               "Panel tracks cleanup sizes. Opening this section adds verified app removals and optimizations from the last 20 Mole sessions."
@@ -263,7 +277,7 @@ struct PulseRecentActivity: View {
             if values.partial {
               Text("Some cleanup sizes were incomplete.").font(.caption).foregroundStyle(.secondary)
             }
-            Button(values.hasStartingValues ? "Edit totals" : "Set starting totals") {
+            Button(values.hasStartingValues ? "Edit Panel totals" : "Set Panel starting totals") {
               space = values.startingGB
               apps = values.apps.map(String.init) ?? ""
               optimizations = values.optimizations.map(String.init) ?? ""
@@ -273,9 +287,12 @@ struct PulseRecentActivity: View {
           }
         }.padding(.top, 5)
       } label: {
-        Label("Recent Mole sessions", systemImage: "clock.arrow.circlepath")
-          .fontWeight(.semibold)
-          .help("Read up to 20 sessions and update verified app and optimization totals")
+        Label(
+          desktop == nil ? "Recent Mole sessions" : "Mole Desktop · Recent sessions",
+          systemImage: "clock.arrow.circlepath"
+        )
+        .fontWeight(.semibold)
+        .help("Read up to 20 sessions and update verified app and optimization totals")
       }
     }
     .font(.callout)
@@ -297,6 +314,14 @@ struct PulseRecentActivity: View {
       loading = false
     }
     .onDisappear { expanded = false }
+  }
+
+  private func panelTotals(_ values: PulseTotals.Values) -> some View {
+    HStack(spacing: 4) {
+      metric("Cleaned", amount(values))
+      metric("Apps removed", values.apps?.formatted() ?? "—")
+      metric("Optimizations", values.optimizations?.formatted() ?? "—")
+    }
   }
 
   @ViewBuilder private var sessions: some View {

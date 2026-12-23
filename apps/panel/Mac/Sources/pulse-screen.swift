@@ -7,12 +7,24 @@ enum CleaningDuration: Int, CaseIterable, Codable {
   case minute = 60
   case two = 120
   case five = 300
-  var title: String { rawValue < 60 ? "\(rawValue) seconds" : "\(rawValue / 60) min" }
+  case manual = 0
+  var title: String {
+    self == .manual
+      ? "Exit manually" : rawValue < 60 ? "\(rawValue) seconds" : "\(rawValue / 60) min"
+  }
+  var help: String {
+    let name = self == .manual ? "Clean Screen" : "Clean Screen for " + title
+    return name + " · Hold to exit or press Esc"
+  }
+
+  func deadline(from start: ContinuousClock.Instant) -> ContinuousClock.Instant? {
+    self == .manual ? nil : start.advanced(by: .seconds(rawValue))
+  }
 }
 
 @MainActor
 final class PulseScreen: ObservableObject {
-  enum Exit: String { case escape, timeout, shortcut, focus, layout, media, quit }
+  enum Exit: String { case escape, hold, timeout, shortcut, focus, layout, media, quit }
   private let log = Logger(subsystem: "app.vezham.panel", category: "CleanScreen")
   private var windows = [CleaningWindow]()
   private var countdown: Task<Void, Never>?
@@ -70,7 +82,7 @@ final class PulseScreen: ObservableObject {
           }
         })
     }
-    let deadline = ContinuousClock.now.advanced(by: .seconds(duration.rawValue))
+    guard let deadline = duration.deadline(from: .now) else { return }
     countdown = Task { [weak self] in
       while !Task.isCancelled {
         try? await Task.sleep(for: .milliseconds(250))
@@ -140,7 +152,7 @@ private final class CleaningWindow: NSPanel {
   override func sendEvent(_ event: NSEvent) {
     switch event.type {
     case .keyDown: if event.keyCode == 53 { exit() }
-    case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyUp: break
+    case .rightMouseDown, .otherMouseDown, .scrollWheel, .keyUp: break
     default: super.sendEvent(event)
     }
   }
@@ -148,11 +160,32 @@ private final class CleaningWindow: NSPanel {
 
 private struct CleaningNotice: View {
   @ObservedObject var cleaner: PulseScreen
+  @GestureState private var pressing = false
+  private let hold = 1.25
   var body: some View {
     VStack(spacing: 10) {
       Image(systemName: "sparkles").font(.title)
-      Text("Clean Screen · \(cleaner.remaining)s").monospacedDigit().font(.headline)
-      Text("Press Esc to finish").font(.callout)
+      Text(cleaner.remaining > 0 ? "Clean Screen · \(cleaner.remaining)s" : "Clean Screen")
+        .monospacedDigit().font(.headline)
+      Label("Hold to Exit", systemImage: "hand.tap")
+        .font(.callout.weight(.medium))
+        .padding(.horizontal, 16).frame(height: 36)
+        .background(alignment: .leading) {
+          Rectangle().fill(.white.opacity(0.15))
+            .scaleEffect(x: pressing ? 1 : 0, anchor: .leading)
+            .animation(pressing ? .linear(duration: hold) : nil, value: pressing)
+        }
+        .clipShape(Capsule())
+        .glassEffect(.regular, in: Capsule())
+        .contentShape(Capsule())
+        .gesture(
+          LongPressGesture(minimumDuration: hold, maximumDistance: 24)
+            .updating($pressing) { down, state, _ in state = down }
+            .onEnded { _ in cleaner.stop(.hold) }
+        )
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { cleaner.stop(.hold) }
+      Text("Or press Esc to finish immediately").font(.callout)
       if !cleaner.mediaBlocked { Text("Brightness and volume keys remain active.").font(.caption) }
     }.foregroundStyle(.white.opacity(0.55)).frame(maxWidth: .infinity, maxHeight: .infinity)
   }

@@ -130,6 +130,7 @@ struct PulseModelTests {
         Issue.record("Watch survived stop")
         return 1
       },
+      desktopSample: { .init() },
       read: { $0 == "sample" ? frame : nil })
     model.start()
     model.start()

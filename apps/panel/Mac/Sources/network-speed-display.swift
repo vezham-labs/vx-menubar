@@ -9,6 +9,7 @@ final class NetworkSpeedDisplay {
   private var animating = false
   private var currentSpeed = false
   private var colors = NetworkColors()
+  private var layout = PulseLayout.stacked
   private var lastSpeed: NetworkSpeed?
   private var lastSample: PulseMenuSample?
 
@@ -20,18 +21,19 @@ final class NetworkSpeedDisplay {
 
   func setEnabled(
     _ enabled: Bool, metrics: [PulseMetric] = [], icon: Bool = true, animateIcon: Bool = false,
-    colors: NetworkColors = NetworkColors()
+    colors: NetworkColors = NetworkColors(), layout: PulseLayout = .stacked
   ) {
     let selected = PulseMetric.selected(metrics)
     let text = enabled || !selected.isEmpty
     let animate = animateIcon && (icon || !text)
     let position: NSControl.ImagePosition = text ? (icon ? .imageTrailing : .noImage) : .imageOnly
-    let colorsChanged = self.colors != colors
+    let styleChanged = self.colors != colors || self.layout != layout
+    self.layout = layout
     self.colors = colors
     let positionChanged = button?.imagePosition != position
     if positionChanged { button?.imagePosition = position }
     guard currentSpeed != enabled || currentMetrics != selected || animating != animate else {
-      if (positionChanged || colorsChanged) && text { render() }
+      if (positionChanged || styleChanged) && text { render() }
       return
     }
     currentSpeed = enabled
@@ -79,7 +81,7 @@ final class NetworkSpeedDisplay {
     guard let button else { return }
     let title = Self.readings(
       lastSample, metrics: currentMetrics, speed: lastSpeed, withSpeed: currentSpeed,
-      trailingIcon: button.imagePosition == .imageTrailing, colors: colors)
+      trailingIcon: button.imagePosition == .imageTrailing, colors: colors, layout: layout)
     guard !button.attributedTitle.isEqual(to: title) else { return }
     button.attributedTitle = title
     button.setAccessibilityValue(

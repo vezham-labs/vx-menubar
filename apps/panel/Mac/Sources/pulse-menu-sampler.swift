@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IOKit
+import IOKit.ps
 
 // vx-bot/NOTE: One sampler lives on the menu bar worker. Never open thermal
 // services or poll a device unless the corresponding reading is selected.
@@ -31,12 +32,15 @@ struct PulseMenuSampler {
     }
     if due(.gpu, at: tick) { sample.gpu = PulseSampler.gpuUsage() }
     if due(.temperature, at: tick) { sample.temperature = thermometer?.read() }
-    if due(.disk, at: tick) {
+    if due(.disk, at: tick) || due(.usedDisk, at: tick) {
       let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [
-        .volumeAvailableCapacityKey
+        .volumeAvailableCapacityKey, .volumeTotalCapacityKey,
       ])
       sample.disk = values?.volumeAvailableCapacity.flatMap { UInt64(exactly: $0) }
+      sample.usedDisk = Self.usedSpace(
+        total: values?.volumeTotalCapacity, free: values?.volumeAvailableCapacity)
     }
+    if due(.batteryTime, at: tick) { sample.batteryTime = Self.batteryTime() }
     if due(.accessory, at: tick) {
       sample.accessory = PulseAlertReader.batteryLevels()?.values.min()
     }
@@ -46,6 +50,36 @@ struct PulseMenuSampler {
       updateBattery()
     }
     return sample
+  }
+
+  static func usedSpace(total: Int?, free: Int?) -> UInt64? {
+    guard let total, total > 0, let free, (0...total).contains(free) else { return nil }
+    return UInt64(total - free)
+  }
+
+  static func batteryTime() -> String? {
+    guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+      let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
+    else { return nil }
+    for source in list {
+      guard
+        let keys = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue()
+          as? [String: Any],
+        keys[kIOPSTypeKey] as? String == kIOPSInternalBatteryType
+      else { continue }
+      return batteryTime(in: keys)
+    }
+    return nil
+  }
+
+  static func batteryTime(in keys: [String: Any]) -> String? {
+    guard let charging = keys[kIOPSIsChargingKey] as? Bool,
+      charging || keys[kIOPSPowerSourceStateKey] as? String == kIOPSBatteryPowerValue,
+      let minutes = keys[charging ? kIOPSTimeToFullChargeKey : kIOPSTimeToEmptyKey] as? Int,
+      (1..<6000).contains(minutes)
+    else { return nil }
+    let estimate = String(format: "%d:%02d", minutes / 60, minutes % 60)
+    return charging ? "Full in " + estimate : estimate + " left"
   }
 
   private static func read<T: BitwiseCopyable>(_ name: String, into value: T) -> T? {
