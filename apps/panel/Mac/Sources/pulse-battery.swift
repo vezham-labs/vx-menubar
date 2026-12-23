@@ -21,6 +21,7 @@ struct PulseBattery: View {
   let percent: Double
   let frame: PulseFrame
   let history: PulseHistory
+  var minimumHeight: CGFloat?
   @State private var expanded = false
   @Environment(\.colorSchemeContrast) private var contrast
 
@@ -91,6 +92,7 @@ struct PulseBattery: View {
           }
         }
         .padding(.horizontal, 15).padding(.vertical, 10)
+        .frame(minHeight: minimumHeight, alignment: .leading)
         .contentShape(PanelView.cardShape)
         .background {
           GeometryReader { proxy in

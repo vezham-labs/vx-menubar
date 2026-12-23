@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PulseTiles: View {
+  static let rowHeight: CGFloat = 100
   let frame: PulseFrame
   let history: PulseHistory
   let lag: PulseLowLag
@@ -201,8 +202,9 @@ private struct PulseTile<Plot: View>: View {
         .frame(maxWidth: captionWidth, alignment: .leading)
     }
     .lineLimit(1).minimumScaleFactor(0.76)
-    .frame(maxWidth: .infinity, alignment: .leading).frame(height: 82)
+    .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, 12).padding(.vertical, 9)
+    .frame(height: PulseTiles.rowHeight)
     .panelGlass(in: RoundedRectangle(cornerRadius: 21), interactive: false)
     .accessibilityElement(children: .combine)
   }

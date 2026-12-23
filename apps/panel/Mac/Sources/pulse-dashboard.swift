@@ -53,10 +53,12 @@ private struct PulseDashboard: View {
             VStack(spacing: 12) {
               HStack(alignment: .top, spacing: 12) {
                 VStack(spacing: 8) {
-                  PulseSummary(frame: frame, history: pulse.history)
+                  PulseSummary(
+                    frame: frame, history: pulse.history, minimumHeight: PulseTiles.rowHeight)
                   if let battery = frame.snapshot.batteries?.first, let percent = battery.percent {
                     PulseBattery(
-                      battery: battery, percent: percent, frame: frame, history: pulse.history)
+                      battery: battery, percent: percent, frame: frame, history: pulse.history,
+                      minimumHeight: PulseTiles.rowHeight)
                   }
                 }.frame(width: min(364, max(312, size.size.width * 0.32)))
                 PulseTiles(
@@ -66,7 +68,9 @@ private struct PulseDashboard: View {
               }
               PulseProcessList(
                 processes: frame.processes,
-                visibleRows: max(5, Int((size.size.height - 380) / 28)), dashboard: true
+                // Two tile rows, their gaps, window insets and process controls.
+                visibleRows: max(5, Int((size.size.height - 2 * PulseTiles.rowHeight - 148) / 28)),
+                dashboard: true
               )
             }.padding(16)
           }

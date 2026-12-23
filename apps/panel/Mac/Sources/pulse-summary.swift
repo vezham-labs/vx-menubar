@@ -25,6 +25,7 @@ struct PulseSummary: View {
   let frame: PulseFrame
   let history: PulseHistory
   var openDashboard: (() -> Void)?
+  var minimumHeight: CGFloat?
   @State private var showDetails = false
 
   var body: some View {
@@ -49,6 +50,7 @@ struct PulseSummary: View {
         }
       }
       .padding(.horizontal, 14)
+      .frame(minHeight: minimumHeight)
       if showDetails {
         PulseDetails(frame: frame, history: history).padding(.bottom, 10)
       }
