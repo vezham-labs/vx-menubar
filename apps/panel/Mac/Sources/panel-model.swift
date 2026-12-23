@@ -33,6 +33,10 @@ final class PanelModel: ObservableObject {
   let lag = PulseLowLag()
   var togglePulse: () -> Void = {}
   var closeMenu: () -> Void = {}
+  private let layoutPreferences: Preferences<PulseLayout>
+  @Published var pulseLayout: PulseLayout {
+    didSet { layoutPreferences.write(pulseLayout) }
+  }
   private let pulsePreferences: Preferences<PulseOptions>
   @Published var pulseOptions: PulseOptions {
     didSet { pulsePreferences.write(pulseOptions) }
@@ -94,6 +98,8 @@ final class PanelModel: ObservableObject {
   init(defaults: UserDefaults = .standard, launch: Bool = false) {
     self.defaults = defaults
     totals = PulseTotals(defaults: defaults)
+    layoutPreferences = Preferences(defaults: defaults, key: "pulse.layout")
+    pulseLayout = layoutPreferences.read(or: .stacked)
     pulsePreferences = Preferences(defaults: defaults, key: "pulse.options")
     pulseOptions = pulsePreferences.read(or: PulseOptions())
     colorPreferences = Preferences(defaults: defaults, key: "panel.networkColors")

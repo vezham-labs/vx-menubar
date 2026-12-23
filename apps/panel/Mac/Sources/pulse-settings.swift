@@ -33,7 +33,6 @@ struct PulseOptions: Codable, Equatable {
   private var slots = Array(repeating: PulseMetric.none, count: PulseMetric.limit)
   var metrics: [PulseMetric] { PulseMetric.selected(slots) }
   var animateIcon = false
-  var layout = PulseLayout.stacked
 
   func metric(at index: Int) -> PulseMetric {
     slots.indices.contains(index) ? slots[index] : .none
@@ -59,7 +58,7 @@ struct PulseSettings: View {
   var body: some View {
     Form {
       Section("Menu bar") {
-        Picker("Reading layout", selection: $model.pulseOptions.layout) {
+        Picker("Reading layout", selection: $model.pulseLayout) {
           ForEach(PulseLayout.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }.pickerStyle(.segmented)
         ForEach(0..<PulseMetric.limit, id: \.self) { index in

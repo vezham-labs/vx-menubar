@@ -1,34 +1,71 @@
 import SwiftUI
 
 struct PulseDrives: View {
-  @State private var volumes = [URL]()
+  @AppStorage("pulse.ignoredVolumes") private var exclusions = Data()
+  @State private var volumes = [PulseVolume]()
+  @State private var refresh = 0
+  @State private var working = false
+  @State private var pending = [PulseDrive]()
   @State private var error: String?
 
+  private var ignored: Set<String> {
+    (try? JSONDecoder().decode(Set<String>.self, from: exclusions)) ?? []
+  }
+
   var body: some View {
+    let devices = PulseDrive.available(volumes, ignoring: ignored)
+    let images = devices.filter(\.image)
     Menu {
       if volumes.isEmpty { Text("No ejectable drives") }
-      ForEach(volumes, id: \.self) { volume in
-        Button("Eject " + volume.lastPathComponent) {
-          do {
-            try NSWorkspace.shared.unmountAndEjectDevice(at: volume)
-          } catch {
-            self.error = error.localizedDescription
+      if !devices.isEmpty {
+        Button("Eject All…") { pending = devices }
+        Button("Disk Images Only…") { pending = images }.disabled(images.isEmpty)
+        Divider()
+        ForEach(devices) { drive in
+          Button("Eject " + drive.name) { eject([drive]) }
+        }
+      }
+      if !volumes.isEmpty || !ignored.isEmpty {
+        Divider()
+        Menu("Ignored Disks") {
+          Text("Ignoring a volume protects its entire disk.")
+          ForEach(volumes) { volume in
+            Toggle(volume.name, isOn: ignore(volume))
           }
-          reload()
+          if !ignored.isEmpty {
+            Divider()
+            Button("Clear Ignored Disks") { exclusions = Data() }
+          }
         }
       }
     } label: {
-      Image(systemName: "eject")
+      Image(systemName: working ? "hourglass" : "eject")
     }
-    .menuIndicator(.hidden).fixedSize()
-    .accessibilityLabel("Eject a drive").help("Eject a drive")
-    .onAppear(perform: reload)
+    .menuIndicator(.hidden).fixedSize().disabled(working)
+    .accessibilityLabel("Eject a drive").help("Eject external drives or disk images")
+    .task(id: refresh) {
+      let current = await Task.detached(priority: .utility) { PulseVolume.mounted() }.value
+      if !Task.isCancelled { volumes = current }
+    }
     .onReceive(
       NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)
-    ) { _ in reload() }
+    ) { _ in refresh += 1 }
     .onReceive(
       NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)
-    ) { _ in reload() }
+    ) { _ in refresh += 1 }
+    .onReceive(
+      NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didRenameVolumeNotification)
+    ) { _ in refresh += 1 }
+    .confirmationDialog(
+      "Eject selected disks?",
+      isPresented: Binding(get: { !pending.isEmpty }, set: { if !$0 { pending = [] } }),
+      titleVisibility: .visible, presenting: pending
+    ) { targets in
+      Button("Eject") { eject(targets) }
+      Button("Cancel", role: .cancel) {}
+    } message: { targets in
+      Text(targets.map(\.name).formatted())
+    }
     .alert(
       "Couldn’t eject drive",
       isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })
@@ -39,17 +76,27 @@ struct PulseDrives: View {
     }
   }
 
-  private func reload() {
-    let keys: Set<URLResourceKey> = [
-      .volumeIsLocalKey, .volumeIsEjectableKey, .volumeIsInternalKey,
-    ]
-    let drives =
-      FileManager.default.mountedVolumeURLs(
-        includingResourceValuesForKeys: Array(keys), options: .skipHiddenVolumes) ?? []
-    volumes = drives.filter { url in
-      guard let info = try? url.resourceValues(forKeys: keys) else { return false }
-      return info.volumeIsLocal == true && info.volumeIsEjectable == true
-        && info.volumeIsInternal == false
+  private func ignore(_ volume: PulseVolume) -> Binding<Bool> {
+    Binding(
+      get: { ignored.contains(volume.exclusion) },
+      set: { flag in
+        var updated = ignored
+        if flag { updated.insert(volume.exclusion) } else { updated.remove(volume.exclusion) }
+        if let data = try? JSONEncoder().encode(updated) { exclusions = data }
+      })
+  }
+
+  private func eject(_ targets: [PulseDrive]) {
+    let valid = PulseDrive.available(volumes, ignoring: ignored)
+    guard !working, !targets.isEmpty, targets.allSatisfy(valid.contains) else { return }
+    working = true
+    Task {
+      let issues = await Task.detached(priority: .userInitiated) {
+        targets.compactMap { $0.eject() }
+      }.value
+      if !issues.isEmpty { error = issues.joined(separator: "\n") }
+      working = false
+      refresh += 1
     }
   }
 }

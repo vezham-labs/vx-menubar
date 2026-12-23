@@ -7,11 +7,13 @@ import Testing
 @MainActor
 struct PulseMenuLayoutTests {
   @Test func columnsAlignFourReadingsAndPreserveNetworkRows() throws {
-    var options = PulseOptions()
-    #expect(options.layout == .stacked)
-    options.layout = .columns
-    let encoded = try JSONEncoder().encode(options)
-    #expect(try JSONDecoder().decode(PulseOptions.self, from: encoded).layout == .columns)
+    let name = "test.pulse.layout." + UUID().uuidString
+    let store = try #require(UserDefaults(suiteName: name))
+    defer { store.removePersistentDomain(forName: name) }
+    let preferences = Preferences<PulseLayout>(defaults: store, key: "pulse.layout")
+    #expect(preferences.read(or: .stacked) == .stacked)
+    preferences.write(.columns)
+    #expect(preferences.read(or: .stacked) == .columns)
     let readings: [PulseMetric] = [.processor, .batteryTime, .memory, .usedDisk]
     let sample = PulseMenuSample(
       cpu: 53, memory: 70, usedDisk: 236_000_000_000, batteryTime: "Full in 0:45")
