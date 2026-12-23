@@ -364,13 +364,18 @@ import Testing
     var time = ContinuousClock.now
     var selections = [PreviewSwipe.Direction?]()
     var available = true
+    var owner: pid_t? = 12
+    var duringShow: ((Spread) -> Void)?
 
     lazy var pages = PreviewPageTurn(
-      now: { [weak self] in self?.time ?? .now }, active: { 12 },
+      now: { [weak self] in self?.time ?? .now }, active: { [weak self] in self?.owner },
       navigation: { [weak self] _, _ in
         .spread { [weak self] direction in
           guard let self else { return false }
           self.selections.append(direction)
+          let action = self.duringShow
+          self.duringShow = nil
+          action?(self)
           return self.available
         }
       })
@@ -383,6 +388,103 @@ import Testing
         forward: { Issue.record("Fitted spread received a raw scroll") },
         turn: { _ in Issue.record("Spread also received a discrete turn") })
     }
+  }
+
+  @Test(arguments: [true, false])
+  func liftDuringSpreadWriteUsesTheSameThresholdAsAfterIt(vertical: Bool) async {
+    for sign in [-1, 1] {
+      for remaining in [35, 36, 50] {
+        let spread = Spread()
+        spread.duringShow = { current in
+          current.scroll(sign * (remaining - 100), vertical: vertical, phase: 2)
+          current.scroll(0, phase: 4)
+        }
+        spread.scroll(sign * 100, vertical: vertical, phase: 1)
+        await spread.pages.pending?.value
+        let target: PreviewSwipe.Direction = sign < 0 ? .next : .previous
+        let expected: [PreviewSwipe.Direction?] = remaining >= 36 ? [target] : [target, nil]
+        #expect(spread.selections == expected)
+      }
+    }
+  }
+
+  @Test(arguments: [true, false])
+  func newContactWithoutALiftKeepsTheLastSpread(duringWrite: Bool) async {
+    let spread = Spread()
+    if duringWrite { spread.duringShow = { $0.scroll(0, phase: 1) } }
+    spread.scroll(-100, phase: 1)
+    await spread.pages.pending?.value
+    if !duringWrite { spread.scroll(0, phase: 1) }
+    spread.scroll(100, phase: 2)
+    spread.scroll(0, phase: 4)
+    await spread.pages.pending?.value
+    #expect(spread.selections == [.next, .previous])
+  }
+
+  @Test func liftDuringUndoCannotReviveThePreviousTarget() async {
+    let spread = Spread()
+    spread.scroll(-100, phase: 1)
+    await spread.pages.pending?.value
+    spread.duringShow = { current in
+      current.scroll(-30, phase: 2)
+      current.scroll(0, phase: 4)
+    }
+    spread.scroll(80, phase: 2)
+    await spread.pages.pending?.value
+    #expect(spread.selections == [.next, nil])
+  }
+
+  @Test func failedSpreadWriteDoesNotUndoAnUnconfirmedSelection() async {
+    let spread = Spread()
+    spread.available = false
+    spread.duringShow = { current in
+      current.scroll(0, phase: 8)
+    }
+    spread.scroll(-100, phase: 1)
+    await spread.pages.pending?.value
+    #expect(spread.selections == [.next])
+  }
+
+  @Test(arguments: [true, false])
+  func slowSpreadWriteHonorsAnInterveningCancellationOrRetreat(cancelled: Bool) async {
+    let spread = Spread()
+    spread.duringShow = { current in
+      if !cancelled { current.scroll(80, phase: 2) }
+      current.scroll(0, phase: cancelled ? 8 : 4)
+      current.time += .milliseconds(201)
+    }
+    spread.scroll(-100, phase: 1)
+    await spread.pages.pending?.value
+    #expect(spread.selections == [.next, nil])
+  }
+
+  @Test func slowSpreadWriteCannotStartALateTurnOrRestoreAfterLosingOwnership() async {
+    for interrupt: (Spread) -> Void in [
+      { $0.owner = nil },
+      { $0.pages.moved(to: .zero) },
+      { $0.scroll(0, phase: 1) },
+      { $0.time += .milliseconds(249) },
+    ] {
+      let spread = Spread()
+      spread.duringShow = { current in
+        current.scroll(0, phase: 8)
+        current.time += .milliseconds(201)
+        interrupt(current)
+      }
+      spread.scroll(-100, phase: 1)
+      await spread.pages.pending?.value
+      #expect(spread.selections == [.next])
+    }
+
+    let spread = Spread()
+    spread.duringShow = { current in
+      current.scroll(200, phase: 2)
+      current.scroll(0, phase: 4)
+      current.time += .milliseconds(201)
+    }
+    spread.scroll(-100, phase: 1)
+    await spread.pages.pending?.value
+    #expect(spread.selections == [.next])
   }
 
   @Test(arguments: [true, false])

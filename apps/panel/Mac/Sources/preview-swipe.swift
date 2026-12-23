@@ -93,7 +93,7 @@ final class PreviewPageTurn {
     var route: PreviewNavigation?
     var buffer = [() -> Void]()
     var direction: PreviewSwipe.Direction?
-    var shown: PreviewSwipe.Direction?
+    var requested: PreviewSwipe.Direction?
     var trackingSpread: Bool {
       if case .spread = route { return tracking }
       return false
@@ -146,7 +146,12 @@ final class PreviewPageTurn {
   ) {
     let time = now()
     if packet.phase == Int64(CGScrollPhase.began.rawValue) {
-      if let old = contact, old.finished == nil { old.finished = time }
+      if let old = contact, old.finished == nil {
+        // A new contact can arrive without a lift. Finish the previous
+        // request in place instead of inventing a cancellation.
+        if old.trackingSpread { old.direction = old.requested }
+        old.finished = time
+      }
       contact = nil
       let front = active()
       guard let pid = front ?? background(point), queue.count < 3 else {
@@ -169,7 +174,7 @@ final class PreviewPageTurn {
       }
       contact.direction = contact.swipe.update(
         packet, now: time, verticalPaging: contact.axis == .vertical,
-        trackingSpread: contact.trackingSpread, shown: contact.shown)
+        trackingSpread: contact.trackingSpread, shown: contact.requested)
       if packet.phase != Int64(CGScrollPhase.began.rawValue)
         && packet.phase != Int64(CGScrollPhase.changed.rawValue)
       {
@@ -191,8 +196,8 @@ final class PreviewPageTurn {
     }
     // Avoid a window-server lookup for every sample of a stationary hold.
     if contact.trackingSpread, contact.finished == nil,
-      contact.swipe.position(verticalPaging: contact.axis == .vertical, current: contact.shown)
-        == contact.shown
+      contact.swipe.position(verticalPaging: contact.axis == .vertical, current: contact.requested)
+        == contact.requested
     {
       return
     }
@@ -253,11 +258,23 @@ final class PreviewPageTurn {
         item.buffer.removeAll()
         let desired =
           item.finished == nil
-          ? item.swipe.position(verticalPaging: item.axis == .vertical, current: item.shown)
+          ? item.swipe.position(verticalPaging: item.axis == .vertical, current: item.requested)
           : item.direction
-        if desired != item.shown {
+        if desired != item.requested {
+          // Lift can arrive while Preview is painting. Use the same release
+          // threshold throughout the write. A failed Show ends this contact.
+          item.requested = desired
           guard await show(desired) else { break }
-          item.shown = desired
+          // An explicit retreat or cancellation during this Show belongs to
+          // the same write. Allow one undo within the native render timeout.
+          // Never extend the deadline for a new turn or superseded contact.
+          if desired != nil, let end = item.finished, item.direction == nil,
+            item === contact, !Task.isCancelled, targetsPreview(item),
+            now() - end < .seconds(Double(PreviewPage.renderTimeout))
+          {
+            _ = await show(nil)
+            break
+          }
           continue
         }
         guard item.finished != nil else { return }

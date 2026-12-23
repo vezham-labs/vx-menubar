@@ -426,7 +426,7 @@ actor PreviewPage {
     return size == .zero
   }
 
-  private static let renderTimeout: Float = 0.45
+  static let renderTimeout: Float = 0.45
 
   private func reveal(_ page: AXUIElement) -> Bool {
     guard !Task.isCancelled else { return false }
