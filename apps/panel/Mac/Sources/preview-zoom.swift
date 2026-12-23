@@ -290,12 +290,49 @@ actor PreviewPage {
   // vx-bot/NOTE: Either member of a pair can be current. Preview exposes
   // localized page labels and includes the current one after the filename.
   // A missing or stale counter is distinct from a positive left-page match.
-  nonisolated static func selectedOffset(title: String, first: String, second: String) -> Int? {
-    // Preview can publish the spread before its title. A page label in the
-    // file name is not evidence for either side of the newly visible pair.
+  nonisolated static func selectedOffset(
+    title: String, first: String, second: String, total: Int
+  ) -> Int? {
+    // A document name can itself contain the separator and a page label.
+    guard !title.lowercased().hasSuffix(".pdf"), !first.isEmpty, !second.isEmpty, first != second
+    else { return nil }
     let separator = title.range(of: " – ", options: .backwards)
     let counter = title[(separator?.upperBound ?? title.startIndex)...]
-    if separator == nil && title.lowercased().hasSuffix(".pdf") { return nil }
+
+    // Preview and PDFKit can use different words, spacing or direction marks.
+    // In “24/25페이지” the only complete page label describes the total.
+    let fields = counter.split { !$0.isNumber }
+    if fields.count == 2 {
+      guard total > 1, separator != nil || counter.hasPrefix(first) || counter.hasPrefix(second)
+      else { return nil }
+      func decimal(_ value: Substring) -> [Int]? {
+        let digits = value.compactMap(\.wholeNumberValue)
+        guard digits.count == value.count, digits.allSatisfy({ (0...9).contains($0) }) else {
+          return nil
+        }
+        return digits
+      }
+      func parts(_ label: String) -> (prefix: Substring, digits: [Int], suffix: Substring)? {
+        let numbers = label.split { !$0.isNumber }
+        guard numbers.count == 1, let number = numbers.first, let digits = decimal(number)
+        else { return nil }
+        return (label[..<number.startIndex], digits, label[number.endIndex...])
+      }
+      guard let current = decimal(fields[0]),
+        decimal(fields[1]) == String(total).compactMap(\.wholeNumberValue),
+        let a = parts(first), let b = parts(second),
+        a.prefix == b.prefix, a.suffix == b.suffix, a.digits != b.digits
+      else { return nil }
+      // Two complete labels describe a pair, not a unique selection.
+      if !a.prefix.isEmpty || !a.suffix.isEmpty, counter.contains(first), counter.contains(second) {
+        return nil
+      }
+      if current == a.digits { return 0 }
+      if current == b.digits { return 1 }
+      return nil
+    }
+
+    guard fields.count < 2 else { return nil }
     func match(_ label: String) -> Range<String.Index>? {
       guard let range = counter.range(of: label, options: .backwards) else { return nil }
       // A stale counter can share a numeric or Roman-numeral prefix
@@ -306,12 +343,9 @@ actor PreviewPage {
       if label.last?.isLetter == true, counter[range.upperBound...].first?.isLetter == true {
         return nil
       }
-      if label.first?.isNumber == true, counter[..<range.lowerBound].last?.isNumber == true {
-        return nil
-      }
+      guard !counter[..<range.lowerBound].contains(where: \.isNumber) else { return nil }
       return range
     }
-    guard !first.isEmpty, !second.isEmpty, first != second else { return nil }
     switch (match(first), match(second)) {
     case (.some, nil): return 0
     case (nil, .some): return 1
@@ -410,7 +444,8 @@ actor PreviewPage {
     guard let owner = element(source.document, kAXWindowAttribute),
       let title = value(owner, kAXTitleAttribute) as? String
     else { return nil }
-    return Self.selectedOffset(title: title, first: source.first, second: second)
+    return Self.selectedOffset(
+      title: title, first: source.first, second: second, total: source.count)
   }
 
   private func prepareSpread(_ source: SpreadOrigin, offset: Int) -> Spread {
