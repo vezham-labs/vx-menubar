@@ -18,7 +18,9 @@ The compact menu and the standalone Pulse dashboard use the same native readings
 | Awake with an external display    | Tests simulated power loss, display removal, heat and recovery. The physical lid stayed open.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Awake without an external display | Opened the 15-minute warning and cancelled. The live system reported `SleepDisabled 0` before and after. Tests simulated authorization, timeout, loss of power, lease loss, stalled helpers, failed writes and recovery after relaunch. In a separate shell check with an in-memory sleep flag, disposable processes exercised real parent exit and cancellation pipe closure. Both restored the simulated setting. Cancellation before start produced no write. No privileged sleep setting was changed on the Air. |
 
-The local checks cover the identified feature gaps. Hardware behavior with a physically closed lid and a live privileged sleep change remains unverified.
+The final signed build passed Nx lint, typecheck and build, plus 425 Panel, 23 Display Kit and 35 Link Kit tests. The paired Pulse menu and Mole Status readings showed 50 for health, 44% battery, 10.8 W charging, 2.4 GB available and 531 MB for the main Rex Server group. The time to the charge limit differed by seven minutes. Disk and process rates vary between readings.
+
+The warning and Cancel action were verified again on that build. Hardware behavior with a physically closed lid and a live privileged sleep change remains unverified.
 
 ## Air dashboard follow-up
 
@@ -172,7 +174,7 @@ The two menus ranked ChatGPT, Dia, WindowServer, Vezham Ark and Rex Server in th
 
 The sampler returned 429 distinct PIDs across 429 individual rows. All 74 protected login tasks remained read-only. Regression tests cover duplicate counting, recycled PIDs, mismatched owners, unrelated executables and nested helpers.
 
-The live controls opened all three history views, grouped and individual process lists, a Top drain inspection with refresh, battery details and the verified SMART status. No cleanup, network switch, forced thermal condition, permission change or battery policy change was needed. The earlier Nx pass ran 394 Panel tests, 23 Display Kit tests and 35 Link Kit tests.
+The live controls opened all three history views, grouped and individual process lists, a Top drain inspection with refresh, battery details and the verified SMART status. No cleanup, network switch, forced thermal condition, permission change or battery policy change was needed.
 
 ### Earlier health checks
 
