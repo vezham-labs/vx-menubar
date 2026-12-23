@@ -102,7 +102,7 @@ struct PulseTiles: View {
     }
     .overlay(alignment: .bottomTrailing) {
       PulseLowLagButton(lag: lag, linked: linked)
-        .padding(.trailing, 9).padding(.bottom, 4)
+        .padding(.trailing, 10).padding(.bottom, 7)
     }
   }
 
@@ -149,7 +149,7 @@ private struct PulseTile<Plot: View>: View {
         Image(systemName: icon).foregroundStyle(tint)
         Text(title).fontWeight(.semibold).layoutPriority(1)
         Spacer(minLength: 0)
-        Text(detail).foregroundStyle(.secondary).font(.caption)
+        Text(detail).font(.caption)
       }.font(.system(size: 12))
       Text(reading).font(.system(size: 21, weight: .semibold, design: .rounded))
         .monospacedDigit()

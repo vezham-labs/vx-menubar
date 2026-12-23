@@ -25,49 +25,53 @@ struct PulseView: View {
 
   var body: some View {
     ScrollView {
-      VStack(spacing: 8) {
-        if let error = pulse.error {
-          VStack(alignment: .leading, spacing: 10) {
-            Label("Pulse", systemImage: "waveform.path.ecg").moduleTitle()
-            Text(error).font(.callout)
-            Button("Try Again", action: pulse.start).buttonStyle(.glass)
-          }.panelCard()
-        } else if let frame = pulse.frame {
-          VStack(alignment: .leading, spacing: 2) {
-            Button {
-              showDetails.toggle()
-            } label: {
-              health(frame.snapshot)
-            }.buttonStyle(.plain)
-              .accessibilityHint(showDetails ? "Hide sensor details" : "Show sensor details")
-            if showDetails {
-              PulseDetails(frame: frame, history: pulse.history).padding(.bottom, 10)
+      GlassEffectContainer(spacing: 4) {
+        VStack(spacing: 8) {
+          if let error = pulse.error {
+            VStack(alignment: .leading, spacing: 10) {
+              Label("Pulse", systemImage: "waveform.path.ecg").moduleTitle()
+              Text(error).font(.callout)
+              Button("Try Again", action: pulse.start).buttonStyle(.glass)
+            }.panelCard()
+          } else if let frame = pulse.frame {
+            VStack(alignment: .leading, spacing: 2) {
+              Button {
+                showDetails.toggle()
+              } label: {
+                health(frame.snapshot)
+              }.buttonStyle(.plain)
+                .accessibilityHint(showDetails ? "Hide sensor details" : "Show sensor details")
+              if showDetails {
+                PulseDetails(frame: frame, history: pulse.history).padding(.bottom, 10)
+              }
+            }.panelGlass(in: PanelView.cardShape, interactive: false)
+            PulseTiles(
+              frame: frame, history: pulse.history, lag: model.lag,
+              linked: !model.link.online.isEmpty
+            )
+            if let battery = frame.snapshot.batteries?.first, let percent = battery.percent {
+              batteryCard(battery, percent, frame)
             }
-          }.panelGlass(in: PanelView.cardShape, interactive: false)
-          PulseTiles(
-            frame: frame, history: pulse.history, lag: model.lag, linked: !model.link.online.isEmpty
-          )
-          if let battery = frame.snapshot.batteries?.first, let percent = battery.percent {
-            batteryCard(battery, percent, frame)
+            PulseProcessList(frame: frame)
+          } else {
+            HStack {
+              ProgressView().controlSize(.small)
+              Text("Reading this Mac…").font(.callout)
+            }.panelCard()
           }
-          PulseProcessList(frame: frame)
-        } else {
-          HStack {
-            ProgressView().controlSize(.small)
-            Text("Reading this Mac…").font(.callout)
-          }.panelCard()
+          PulseActions(
+            tools: pulse.tools, model: model, activity: pulse.frame?.activity, clean: clean)
+          if pulse.frame != nil { PulseRecentActivity(totals: model.totals) }
         }
-        PulseActions(
-          tools: pulse.tools, model: model, activity: pulse.frame?.activity, clean: clean)
-        if pulse.frame != nil { PulseRecentActivity(totals: model.totals) }
-      }
-      .onGeometryChange(for: CGFloat.self) {
-        $0.size.height
-      } action: {
-        height = ceil($0)
+        .onGeometryChange(for: CGFloat.self) {
+          $0.size.height
+        } action: {
+          height = ceil($0)
+        }
       }
     }
     .frame(height: min(height, availableHeight))
+    .clipped()
     .scrollBounceBehavior(.basedOnSize)
     .onAppear { pulse.start() }
     .onDisappear { pulse.stop() }
@@ -92,7 +96,6 @@ struct PulseView: View {
           Text(String(score)).font(.system(size: 23, weight: .semibold, design: .rounded))
             .monospacedDigit()
           Text(message.components(separatedBy: ":").first ?? "").font(.callout)
-            .foregroundStyle(.secondary)
         }
       }
       Text(specs.isEmpty ? "This Mac" : specs).font(.caption).foregroundStyle(.secondary)

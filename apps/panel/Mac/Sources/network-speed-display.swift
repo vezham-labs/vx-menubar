@@ -4,7 +4,9 @@ import AppKit
 final class NetworkSpeedDisplay {
   private weak var button: NSStatusBarButton?
   private var sampling: Task<Void, Never>?
-  private var currentMetric: PulseMetric = .none
+  var onCPU: ((Double?) -> Void)?
+  private var currentMetrics: [PulseMetric] = []
+  private var animating = false
   private var currentSpeed = false
 
   init(button: NSStatusBarButton) {
@@ -13,39 +15,52 @@ final class NetworkSpeedDisplay {
 
   deinit { sampling?.cancel() }
 
-  func setEnabled(_ enabled: Bool, metric: PulseMetric = .none, icon: Bool = true) {
-    let active = enabled || metric != .none
-    button?.imagePosition = active ? (icon ? .imageLeading : .noImage) : .imageOnly
-    guard currentSpeed != enabled || currentMetric != metric else { return }
+  func setEnabled(
+    _ enabled: Bool, metrics: [PulseMetric] = [], icon: Bool = true, animateIcon: Bool = false
+  ) {
+    let selected = PulseMetric.selected(metrics)
+    let text = enabled || !selected.isEmpty
+    let animate = animateIcon && (icon || !text)
+    button?.imagePosition = text ? (icon ? .imageLeading : .noImage) : .imageOnly
+    guard currentSpeed != enabled || currentMetrics != selected || animating != animate else {
+      return
+    }
     currentSpeed = enabled
-    currentMetric = metric
+    currentMetrics = selected
+    animating = animate
     sampling?.cancel()
-    if active {
+    sampling = nil
+    if !animate { onCPU?(nil) }
+    if text {
       button?.cell?.usesSingleLineMode = false
       button?.cell?.wraps = true
       show(nil, sample: nil)
-      sampling = Task.detached(priority: .utility) { [weak self] in
-        var sampler = NetworkSpeedSampler()
-        var metrics = PulseMenuSampler()
-        while !Task.isCancelled {
-          let speed = enabled ? sampler.sample() : nil
-          let sample = metric == .none ? nil : metrics.sample()
-          await self?.show(speed, sample: sample)
-          try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(100))
-        }
-      }
     } else {
-      sampling?.cancel()
-      sampling = nil
       button?.title = ""
-      button?.imagePosition = .imageOnly
       button?.setAccessibilityValue(nil)
+    }
+    guard text || animate else { return }
+    sampling = Task.detached(priority: .utility) { [weak self] in
+      var network = NetworkSpeedSampler()
+      var sampler = PulseMenuSampler(metrics: selected, animateIcon: animate)
+      let interval = enabled ? 1 : sampler.interval
+      var tick = 0
+      while !Task.isCancelled {
+        let speed = enabled ? network.sample() : nil
+        let sample = sampler.sample(at: tick)
+        await self?.show(speed, sample: sample)
+        tick += interval
+        try? await Task.sleep(for: .seconds(interval), tolerance: .milliseconds(100))
+      }
     }
   }
 
   private func show(_ speed: NetworkSpeed?, sample: PulseMenuSample?) {
     guard !Task.isCancelled, let button else { return }
-    let title = Self.readings(sample, metric: currentMetric, speed: speed, withSpeed: currentSpeed)
+    if animating { onCPU?(sample?.cpu) }
+    guard currentSpeed || !currentMetrics.isEmpty else { return }
+    let title = Self.readings(
+      sample, metrics: currentMetrics, speed: speed, withSpeed: currentSpeed)
     guard button.title != title.string else { return }
     button.attributedTitle = title
     button.setAccessibilityValue(title.string.replacingOccurrences(of: "\n", with: ", "))

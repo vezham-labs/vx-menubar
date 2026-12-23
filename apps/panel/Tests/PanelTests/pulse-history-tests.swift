@@ -3,6 +3,25 @@ import Testing
 
 @testable import Panel
 
+private let appRun = """
+  {"command":"uninstall","run_id":"20250101110000-222-14-42","ended_at":"2025-01-01 11:00:01",
+   "attribution":"run","items":2,"failed_tasks":0,"actions":{"failed":0,"removed":8,"trashed":3}}
+  """
+private let taskRun = """
+  {"command":"optimize","run_id":"20250101110000-222-14-43","ended_at":"2025-01-01 11:00:01",
+   "attribution":"run","items":3,"failed_tasks":0,"actions":{"failed":0,"rebuilt":3}}
+  """
+
+private func history(_ sessions: [String]) async throws -> PulseSessionCounts {
+  let json = "{\"sessions\":[\(sessions.joined(separator: ","))]}"
+  let result = await PulseSessionCounts.load(executable: URL(fileURLWithPath: "/fixture/mole")) {
+    _, _, output in
+    output(json)
+    return 0
+  }
+  return try #require(result)
+}
+
 @Suite struct PulseHistoryTests {
   private func summary(_ json: String, status: Int32 = 0) async -> PulseSessionCounts? {
     await PulseSessionCounts.load(executable: URL(fileURLWithPath: "/fixture/mole")) {
@@ -114,6 +133,90 @@ struct PulseTotalsTests {
       #expect(!totals.setStarting(spaceGB: "1", apps: "", optimizations: "-1"))
       #expect(totals.values == saved)
       #expect(PulseTotals(defaults: defaults).values == saved)
+    }
+  }
+
+  @Test func verifiedItemsAccumulateOnceAcrossOverlapsAndRelaunches() async throws {
+    let first = try await history([appRun])
+    let both = try await history([taskRun, appRun])
+    let duplicate = try await history([
+      appRun, appRun.replacingOccurrences(of: #""items":2"#, with: #""items":7"#),
+    ])
+    try withTotals { totals, defaults in
+      totals.recordSessions(duplicate)
+      #expect(totals.values.apps == nil)
+      totals.recordSessions(first)
+      totals.recordSessions(both)
+      let stored = PulseTotals(defaults: defaults)
+      stored.recordSessions(both)
+      #expect(stored.values.apps == 2)
+      #expect(stored.values.optimizations == 3)
+      #expect(stored.values.cleaned == 0)
+      #expect(stored.values == totals.values)
+    }
+  }
+
+  @Test func incompleteFailedAmbiguousAndDryRunsNeverIncreaseTotals() async throws {
+    let invalid = [
+      ("uninstall", "uninstall-dry-run"),
+      (#""attribution":"run""#, #""attribution":"ambiguous""#),
+      (#""attribution":"run""#, #""attribution":"command""#),
+      ("2025-01-01 11:00:01", ""),
+      ("2025-01-01 11:00:01", "2025-02-31 11:00:01"),
+      ("20250101110000-222-14-42", "/fixture/ignored"),
+      ("20250101110000-222-14-42", ""),
+      (#""failed_tasks":0"#, #""failed_tasks":1"#),
+      (#""failed":0"#, #""failed":1"#),
+      (#""items":2"#, #""items":15"#),
+      (#""items":2"#, #""items":0"#),
+      ("failed_tasks", "missing"),
+    ]
+    for (original, changed) in invalid {
+      let data = try await history([
+        appRun.replacingOccurrences(of: original, with: changed), taskRun,
+      ])
+      #expect(data.verified.count == 1)
+      #expect(data.verified.first?.kind == .optimize)
+    }
+    let empty = try await history([taskRun.replacingOccurrences(of: "rebuilt", with: "missing")])
+    #expect(empty.verified.isEmpty)
+  }
+
+  @Test func manualCountsExcludeEarlierRunsOnlyForEditedFields() async throws {
+    let data = try await history([appRun, taskRun])
+    let later = appRun.replacingOccurrences(of: "-14-42", with: "-14-44")
+      .replacingOccurrences(of: "11:00:01", with: "11:00:03")
+    let next = try await history([later, appRun, taskRun])
+    let cutoff = try #require(data.verified.first?.ended)
+    try withTotals { totals, defaults in
+      #expect(totals.setStarting(spaceGB: "", apps: "9", optimizations: "", now: cutoff))
+      let stored = PulseTotals(defaults: defaults)
+      stored.recordSessions(data)
+      #expect(stored.values.apps == 9)
+      #expect(stored.values.optimizations == 3)
+      stored.recordSessions(next)
+      #expect(stored.values.apps == 11)
+      #expect(stored.values.optimizations == 3)
+      #expect(stored.setStarting(spaceGB: "", apps: "", optimizations: "3"))
+      stored.recordSessions(next)
+      #expect(stored.values.apps == nil)
+    }
+  }
+
+  @Test func evictedIDsCannotBeReplayedAndFutureRunsAreIgnored() throws {
+    try withTotals { totals, defaults in
+      func rows(_ i: Int) -> PulseSessionCounts {
+        let date = Date(timeIntervalSince1970: Double(i))
+        return PulseSessionCounts(verified: [
+          .init(id: String(i), kind: .optimize, items: 1, ended: date)
+        ])
+      }
+      for i in 1...130 { totals.recordSessions(rows(i)) }
+      let stored = PulseTotals(defaults: defaults)
+      stored.recordSessions(rows(1))
+      stored.recordSessions(rows(131), now: Date(timeIntervalSince1970: 130))
+      #expect(stored.values.optimizations == 130)
+      #expect((stored.values.ledger?.seen.count ?? 0) == 128)
     }
   }
 }

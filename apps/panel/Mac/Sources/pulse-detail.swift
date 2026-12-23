@@ -31,7 +31,12 @@ struct PulseDetails: View {
     }
     .font(.callout).monospacedDigit()
     .padding(.horizontal, 14).padding(.top, 6)
-    Text("Peak uses readings while Pulse is open. Health comes from Mole CLI.")
+    if let health = frame.snapshot.healthScoreMsg, !health.isEmpty {
+      Text("Mole CLI · " + health)
+        .font(.caption).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14)
+    }
+    Text("Peak includes readings while Pulse is open.")
       .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       .padding(.horizontal, 14)
   }

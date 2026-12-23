@@ -47,11 +47,14 @@ struct PulseOptionTests {
     let sample = PulseMenuSample(cpu: 11, memory: 67)
     let speed = NetworkSpeed(download: 500, upload: 100)
     #expect(
-      NetworkSpeedDisplay.readings(sample, metric: .processor, speed: nil, withSpeed: false).string
-        == "CPU 11%")
+      NetworkSpeedDisplay.readings(sample, metrics: [.processor], speed: nil, withSpeed: false)
+        .string
+        == "\tCPU 11%")
     #expect(
-      NetworkSpeedDisplay.readings(sample, metric: .both, speed: speed, withSpeed: true).string
-        == "CPU 11%\t↓ 500 B/s\nRAM 67%\t↑ 100 B/s")
+      NetworkSpeedDisplay.readings(
+        sample, metrics: [.processor, .memory], speed: speed, withSpeed: true
+      ).string
+        == "\tCPU 11%\t↓ 500 B/s\n\tRAM 67%\t↑ 100 B/s")
   }
 
   @Test func cleaningLeavesPowerAndPlaybackKeysAlone() {

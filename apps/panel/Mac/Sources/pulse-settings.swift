@@ -5,12 +5,6 @@ enum PulseClick: String, CaseIterable, Codable {
   case pulse = "Pulse"
   case preferences = "Preferences"
 }
-enum PulseMetric: String, CaseIterable, Codable {
-  case none = "None"
-  case processor = "CPU"
-  case memory = "Memory"
-  case both = "CPU and memory"
-}
 enum AwakeMode: String, CaseIterable, Codable {
   case system = "Keep tasks awake"
   case display = "Keep screen and tasks awake"
@@ -28,7 +22,22 @@ enum AwakeDuration: Int, CaseIterable, Codable {
 struct PulseOptions: Codable, Equatable {
   var left = PulseClick.controls
   var right = PulseClick.preferences
-  var metric = PulseMetric.none
+  private var slots = Array(repeating: PulseMetric.none, count: PulseMetric.limit)
+  var metrics: [PulseMetric] { PulseMetric.selected(slots) }
+  var animateIcon = false
+
+  func metric(at index: Int) -> PulseMetric {
+    slots.indices.contains(index) ? slots[index] : .none
+  }
+
+  mutating func choose(_ value: PulseMetric, at index: Int) {
+    guard (0..<PulseMetric.limit).contains(index), value == .none || !metrics.contains(value) else {
+      return
+    }
+    while slots.count <= index { slots.append(.none) }
+    slots[index] = value
+  }
+
   var showIcon = true
   var showCup = true
   var mode = AwakeMode.display
@@ -41,10 +50,31 @@ struct PulseSettings: View {
   var body: some View {
     Form {
       Section("Menu bar") {
-        Picker("Live readings", selection: $model.pulseOptions.metric) {
-          ForEach(PulseMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        ForEach(0..<PulseMetric.limit, id: \.self) { index in
+          let selection = model.pulseOptions.metric(at: index)
+          Picker(
+            "Reading \(index + 1)",
+            selection: Binding(
+              get: { model.pulseOptions.metric(at: index) },
+              set: { model.pulseOptions.choose($0, at: index) })
+          ) {
+            ForEach(PulseMetric.allCases, id: \.self) { metric in
+              Text(metric.rawValue).tag(metric)
+                .disabled(
+                  metric != .none && metric != selection
+                    && model.pulseOptions.metrics.contains(metric))
+            }
+          }
         }
+        Text(
+          "Choose up to four different readings. A dash means a sensor is unavailable. Accessory battery shows the lowest reported Bluetooth level."
+        ).supporting()
+        Toggle("Show network speed", isOn: $model.showNetworkSpeed)
         Toggle("Show Panel icon beside readings", isOn: $model.pulseOptions.showIcon)
+        Toggle("Animate icon with CPU usage", isOn: $model.pulseOptions.animateIcon)
+          .disabled(
+            !model.pulseOptions.showIcon
+              && (!model.pulseOptions.metrics.isEmpty || model.showNetworkSpeed))
         Picker("Left click", selection: $model.pulseOptions.left) {
           ForEach(PulseClick.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }

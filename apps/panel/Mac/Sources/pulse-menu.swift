@@ -1,74 +1,102 @@
 import AppKit
-import Darwin
 
-struct PulseMenuSample: Sendable {
-  let cpu: Double?
-  let memory: Double?
-}
+enum PulseMetric: String, CaseIterable, Codable, Sendable {
+  case none = "None"
+  case processor = "CPU usage"
+  case memory = "RAM usage"
+  case swap = "Swap used"
+  case pressure = "Memory pressure"
+  case gpu = "GPU usage"
+  case disk = "Free disk space"
+  case temperature = "CPU temperature"
+  case battery = "Battery level"
+  case watts = "Battery power"
+  case charging = "Charging status"
+  case accessory = "Accessory battery"
 
-struct PulseMenuSampler: Sendable {
-  private var last: (Double, Double)?
+  static let limit = 4
 
-  mutating func sample() -> PulseMenuSample {
-    let host = mach_host_self()
-    defer { mach_port_deallocate(mach_task_self_, host) }
-    var cpu = host_cpu_load_info()
-    var size = mach_msg_type_number_t(
-      MemoryLayout.size(ofValue: cpu) / MemoryLayout<integer_t>.size)
-    let capacity = Int(size)
-    let ok = withUnsafeMutablePointer(to: &cpu) {
-      $0.withMemoryRebound(to: integer_t.self, capacity: capacity) {
-        host_statistics(host, HOST_CPU_LOAD_INFO, $0, &size)
-      }
-    }
-    var load: Double?
-    if ok == KERN_SUCCESS {
-      let ticks = cpu.cpu_ticks
-      load = update(
-        busy: Double(ticks.0) + Double(ticks.1) + Double(ticks.3), idle: Double(ticks.2))
-    }
-    var memory = vm_statistics64()
-    var length = mach_msg_type_number_t(
-      MemoryLayout.size(ofValue: memory) / MemoryLayout<integer_t>.size)
-    let count = Int(length)
-    let result = withUnsafeMutablePointer(to: &memory) {
-      $0.withMemoryRebound(to: integer_t.self, capacity: count) {
-        host_statistics64(host, HOST_VM_INFO64, $0, &length)
-      }
-    }
-    let used =
-      Double(memory.active_count) + Double(memory.wire_count) + Double(memory.compressor_page_count)
-    let percent =
-      used * Double(getpagesize()) * 100 / Double(ProcessInfo.processInfo.physicalMemory)
-    return PulseMenuSample(cpu: load, memory: result == KERN_SUCCESS ? min(percent, 100) : nil)
+  static func selected(_ slots: [Self]) -> [Self] {
+    var seen = Set<Self>()
+    return slots.prefix(limit).filter { $0 != .none && seen.insert($0).inserted }
   }
 
-  mutating func update(busy: Double, idle: Double) -> Double? {
-    defer { last = (busy, idle) }
-    guard let (b, i) = last, busy >= b, idle >= i else { return nil }
-    let total = busy - b + idle - i
-    guard total > 0 else { return nil }
-    return 100 * (busy - b) / total
+  var interval: Int {
+    switch self {
+    case .none, .processor: 1
+    case .memory, .gpu: 2
+    case .swap, .pressure, .temperature: 4
+    case .battery, .watts, .charging: 8
+    case .disk, .accessory: 32
+    }
+  }
+}
+
+struct PulseMenuSample: Sendable {
+  var cpu: Double?
+  var memory: Double?
+  var swap: UInt64?
+  var pressure: Int32?
+  var gpu: Double?
+  var disk: UInt64?
+  var temperature: Double?
+  var battery: Int?
+  var watts: Double?
+  var charging: String?
+  var accessory: Int?
+
+  func title(_ metric: PulseMetric) -> String {
+    func percent(_ v: Double?) -> String { v.map { String(format: "%.0f%%", $0) } ?? "—" }
+    switch metric {
+    case .none: return ""
+    case .processor: return "CPU " + percent(cpu)
+    case .memory: return "RAM " + percent(memory)
+    case .swap: return "Swap " + (swap.map(PulseFormat.memory) ?? "—")
+    case .pressure:
+      return "RAM " + (pressure.flatMap { [1: "Normal", 2: "High", 4: "Critical"][$0] } ?? "—")
+    case .gpu: return "GPU " + percent(gpu)
+    case .disk: return "Free " + (disk.map(PulseFormat.storage) ?? "—")
+    case .temperature: return "CPU " + (temperature.map { String(format: "%.0f°C", $0) } ?? "—")
+    case .battery: return "Bat " + (battery.map { "\($0)%" } ?? "—")
+    case .watts: return "Bat " + (watts.map { String(format: "%.1f W", $0) } ?? "—")
+    case .charging: return charging ?? "Charge —"
+    case .accessory: return "BT " + (accessory.map { "\($0)%" } ?? "—")
+    }
   }
 }
 
 extension NetworkSpeedDisplay {
   static func readings(
-    _ sample: PulseMenuSample?, metric: PulseMetric, speed: NetworkSpeed?, withSpeed: Bool
+    _ sample: PulseMenuSample?, metrics: [PulseMetric], speed: NetworkSpeed?, withSpeed: Bool
   ) -> NSAttributedString {
-    if metric == .none { return title(for: speed) }
-    func value(_ v: Double?) -> String { v.map { String(format: "%.0f%%", $0) } ?? "—" }
-    var rows = [String]()
-    if metric != .memory { rows.append("CPU " + value(sample?.cpu)) }
-    if metric != .processor { rows.append("RAM " + value(sample?.memory)) }
+    let selected = PulseMetric.selected(metrics)
+    guard !selected.isEmpty else {
+      return withSpeed ? title(for: speed) : NSAttributedString(string: "")
+    }
+    let readings = sample ?? PulseMenuSample()
+    let multi = withSpeed || selected.count > 1
+    var rows = Array(repeating: "", count: multi ? 2 : 1)
+    let style = NSMutableParagraphStyle()
+    style.tabStops = []
+    // vx-bot/NOTE: Fixed column ends keep adjacent status items still as values change.
+    var right: CGFloat = 0
+    for index in stride(from: 0, to: selected.count, by: 2) {
+      let pair = selected[index..<min(index + 2, selected.count)]
+      let compact = pair.allSatisfy {
+        [.processor, .memory, .gpu, .battery, .accessory].contains($0)
+      }
+      right += (compact ? 56 : 77) * (multi ? 1 : 1.25)
+      style.addTabStop(NSTextTab(textAlignment: .right, location: right))
+      for (row, metric) in pair.enumerated() {
+        rows[row] += "\t" + readings.title(metric)
+      }
+    }
     if withSpeed {
-      if rows.count == 1 { rows.append("") }
+      if selected.count % 2 != 0 { rows[1] += "\t" }
+      style.addTabStop(NSTextTab(textAlignment: .right, location: right + 64))
       rows[0] += "\t↓ " + (speed?.downloadText ?? "—")
       rows[1] += "\t↑ " + (speed?.uploadText ?? "—")
     }
-    let style = NSMutableParagraphStyle()
-    style.tabStops = [NSTextTab(textAlignment: .right, location: 115)]
-    let multi = rows.count > 1
     if multi {
       style.minimumLineHeight = 10
       style.maximumLineHeight = 10
