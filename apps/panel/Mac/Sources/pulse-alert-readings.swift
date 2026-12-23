@@ -7,9 +7,22 @@ import IOKit.hid
 actor PulseAlertReader {
   private lazy var cameras = PulseActivity.cameraDiscovery()
 
-  func read(_ kind: PulseAlert) -> PulseReading? {
+  private var lastCPU: PulseNativeCounters?
+
+  func read(_ kind: PulseAlert) async -> PulseReading? {
     switch kind {
     case .awake: return nil
+    case .cpu:
+      // vx-bot/NOTE: Check Now also needs a real interval. Read only Mach
+      // CPU ticks here, independently of the dashboard and process reader.
+      if lastCPU == nil {
+        lastCPU = .sample(includeDrives: false)
+        do { try await Task.sleep(for: .milliseconds(300)) } catch { return nil }
+      }
+      let current = PulseNativeCounters.sample(includeDrives: false)
+      defer { lastCPU = current }
+      guard let usage = current.cpuUsage(since: lastCPU)?.usage else { return nil }
+      return .cpu(usage, at: current.time)
     case .camera:
       let devices = cameras.devices.filter(\.isConnected)
       guard !devices.isEmpty else { return nil }

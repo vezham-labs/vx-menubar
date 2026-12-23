@@ -1,7 +1,7 @@
 import Foundation
 
 enum PulseAlert: String, CaseIterable, Sendable {
-  case camera, microphone, battery, disk, awake
+  case camera, microphone, battery, disk, cpu, awake
 
   static var readings: [Self] { allCases.filter { $0 != .awake } }
 
@@ -13,13 +13,14 @@ enum PulseAlert: String, CaseIterable, Sendable {
     case .microphone: "Microphone in use"
     case .battery: "Low Bluetooth accessory battery"
     case .disk: "Low startup disk space"
+    case .cpu: "Sustained high CPU use"
     case .awake: "Awake status changes"
     }
   }
 
   var interval: Duration? {
     switch self {
-    case .camera, .microphone: .seconds(2)
+    case .camera, .microphone, .cpu: .seconds(2)
     case .battery: .seconds(120)
     case .disk: .seconds(300)
     case .awake: nil
@@ -31,6 +32,7 @@ enum PulseReading: Sendable {
   case recording(Set<String?>)
   case batteries([String: Int])
   case disk(free: Int64, total: Int64)
+  case cpu(Double, at: ContinuousClock.Instant)
 }
 
 struct PulseNotice: Sendable, Equatable {
@@ -58,11 +60,15 @@ struct PulseNotice: Sendable, Equatable {
 
 struct PulseAlertGate {
   private var active = Set<String?>()
+  private var cpu = PulseCPUAdvisory()
 
   mutating func changes(
     _ kind: PulseAlert, reading: PulseReading?, muted: Set<String>
   ) -> [PulseNotice] {
-    guard let reading else { return [] }
+    guard let reading else {
+      if kind == .cpu { cpu = PulseCPUAdvisory() }
+      return []
+    }
     let prior = active
     switch reading {
     case .recording(let apps):
@@ -78,6 +84,11 @@ struct PulseAlertGate {
         guard !prior.contains(name), let level = low[name] else { return nil }
         return PulseNotice(kind: .battery, detail: "\(name) · \(level)% remaining")
       }
+    case .cpu(let percent, let time):
+      let wasActive = cpu.active
+      cpu.append(percent, at: time)
+      guard cpu.active, !wasActive else { return [] }
+      return [PulseNotice(kind: .cpu, detail: PulseCPUAdvisory.message)]
     case .disk(let free, let total):
       guard free >= 0, total > 0, free <= total else { return [] }
       guard free < 30_000_000_000 && free * 10 < total else {

@@ -15,6 +15,28 @@ enum PulseDriveHealth: String, Sendable {
   }
 }
 
+// vx-bot/NOTE: A short burst can affect the score. Only sustained load should
+// produce a warning, and neither time asleep nor missing samples count.
+struct PulseCPUAdvisory {
+  private var began: ContinuousClock.Instant?
+  private var last: ContinuousClock.Instant?
+  private(set) var active = false
+
+  mutating func append(_ percent: Double?, at time: ContinuousClock.Instant) {
+    guard let percent, (85...100).contains(percent) else {
+      self = Self()
+      return
+    }
+    if let last, time <= last || time - last > .seconds(4) { began = nil }
+    let start = began ?? time
+    began = start
+    last = time
+    active = time - start >= .seconds(30)
+  }
+
+  static let message = "CPU use stayed at or above 85% for 30 seconds. Check Top Processes."
+}
+
 struct PulseDiskLoad {
   private var started: ContinuousClock.Instant?
   private var previous: ContinuousClock.Instant?

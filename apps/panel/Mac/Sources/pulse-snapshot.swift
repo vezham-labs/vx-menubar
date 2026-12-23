@@ -7,6 +7,7 @@ struct PulseSnapshot: Sendable {
     let cpuModel: String?
     let totalRam: String?
     let osVersion: String?
+    var modelIdentifier: String?
   }
   struct CPU: Sendable {
     let usage: Double?
@@ -182,6 +183,7 @@ struct PulseHistory {
   private(set) var upload = [Double]()
 
   private(set) var diskLoad = PulseDiskLoad()
+  private(set) var cpuLoad = PulseCPUAdvisory()
   private(set) var power = [Double]()
   private var temperatures = [(ContinuousClock.Instant, Double)]()
   private var sensor: String?
@@ -195,6 +197,7 @@ struct PulseHistory {
     }
     temperatures.removeAll { $0.0.duration(to: time) >= .seconds(300) }
     diskLoad.append(frame.snapshot.diskIo, at: time)
+    cpuLoad.append(frame.snapshot.cpu?.usage, at: time)
     Self.add(frame.batteryWatts, to: &power)
     Self.add(frame.snapshot.memory?.usedPercent, to: &memory)
     Self.add(frame.gpu, to: &gpu)

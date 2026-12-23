@@ -119,6 +119,11 @@ struct PulseView: View {
         Label("Drive failure risk · back up this Mac", systemImage: "exclamationmark.triangle.fill")
           .font(.caption).foregroundStyle(.red)
       }
+      if pulse.history.cpuLoad.active {
+        Label("High CPU use · check Top Processes", systemImage: "cpu")
+          .font(.caption).foregroundStyle(.orange)
+          .help(PulseCPUAdvisory.message)
+      }
       Text(specs.isEmpty ? "This Mac" : specs).font(.caption).foregroundStyle(.secondary)
         .lineLimit(1).minimumScaleFactor(0.8)
     }

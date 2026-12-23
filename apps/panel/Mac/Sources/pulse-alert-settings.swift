@@ -13,6 +13,10 @@ struct PulseAlertSettings: View {
       }
       .disabled(alerts.checking)
       PulseAlertCheckView(muted: alerts.muted)
+      Text(
+        "The CPU alert fires once after 30 seconds at 85% or higher. Check Now shows only the current reading."
+      )
+      .font(.caption).foregroundStyle(.secondary)
       if alerts.blocked {
         Text("Allow Panel notifications in System Settings to receive alerts.")
           .font(.callout).foregroundStyle(.secondary)

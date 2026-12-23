@@ -26,6 +26,8 @@ struct PulseAlertCheck: Equatable {
       } else {
         summary = "No reported levels"
       }
+    case .cpu(let usage, _) where (0...100).contains(usage):
+      summary = String(format: "%.1f%% now", usage)
     case .disk(let free, let total) where free >= 0 && free <= total && total > 0:
       summary = ByteCountFormatter.string(fromByteCount: free, countStyle: .file) + " free"
     default:
@@ -38,6 +40,7 @@ struct PulseAlertCheck: Equatable {
     case .camera: "Camera"
     case .microphone: "Microphone"
     case .battery: "Bluetooth"
+    case .cpu: "CPU"
     case .disk: "Startup disk"
     case .awake: "Awake"
     }
