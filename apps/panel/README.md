@@ -51,7 +51,7 @@ Panel starts one `mole status --watch --interval 2s` stream on this Mac while Pu
 - **Top Processes** expands into a searchable list. Click a column to sort, a row for details or its actions menu to pin, copy, reveal or request a normal quit. Power shows a relative share of measured process energy.
 - **Awake** keeps tasks or the display awake. **Screen** covers the displays for cleaning and pauses Panel’s input relay until the timer expires or you press Escape. Existing Accessibility access lets Panel also block brightness and volume keys.
 - **Low Lag** offers a 15-minute pause of peer-to-peer Wi-Fi on an unlinked Mac. It requires confirmation and administrator approval. This can interrupt AirDrop, Universal Control and other nearby services. Choose **Stop** to end it early.
-- Enable alerts individually for camera or microphone activity, low Bluetooth battery and low storage. Panel reads activity metadata without recording video or audio.
+- Use **Preferences → Pulse → Check Now** to read all four alert conditions and check notification permission once. It doesn’t send a notification or turn on monitoring. Enable alerts individually for camera or microphone activity, low Bluetooth battery and low storage. Panel reads activity metadata without recording video or audio.
 - The eject menu lists removable local volumes. The sparkles button opens **Clean**. **Recent Mole sessions** loads up to 20 CLI sessions on demand and updates verified maintenance counts.
 
 ## Clean
