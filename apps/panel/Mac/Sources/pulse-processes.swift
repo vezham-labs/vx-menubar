@@ -165,30 +165,32 @@ struct PulseProcessOrder {
       : processes.filter {
         $0.name.localizedCaseInsensitiveContains(query) || String($0.id).contains(query)
       }
-    return matches.sorted { a, b in
-      if !pins.isEmpty {
-        let first = pins.contains(a.identity)
-        if first != pins.contains(b.identity) { return first }
-      }
-      switch field {
-      case .name:
-        let result = a.name.localizedStandardCompare(b.name)
-        if result != .orderedSame {
-          return descending ? result == .orderedDescending : result == .orderedAscending
-        }
-      case .pid:
-        return descending ? a.id > b.id : a.id < b.id
-      case .cpu, .power:
-        let x = field == .cpu ? a.cpu : a.power
-        let y = field == .cpu ? b.cpu : b.power
-        if let x, let y, x != y { return descending ? x > y : x < y }
-        if (x == nil) != (y == nil) { return y == nil }
-      case .memory:
-        if a.bytes != b.bytes { return descending ? a.bytes > b.bytes : a.bytes < b.bytes }
-      }
-      if a.bytes != b.bytes { return a.bytes > b.bytes }
-      return a.id < b.id
+    return matches.sorted(by: precedes)
+  }
+
+  func precedes(_ a: PulseProcess, _ b: PulseProcess) -> Bool {
+    if !pins.isEmpty {
+      let first = pins.contains(a.identity)
+      if first != pins.contains(b.identity) { return first }
     }
+    switch field {
+    case .name:
+      let result = a.name.localizedStandardCompare(b.name)
+      if result != .orderedSame {
+        return descending ? result == .orderedDescending : result == .orderedAscending
+      }
+    case .pid:
+      return descending ? a.id > b.id : a.id < b.id
+    case .cpu, .power:
+      let x = field == .cpu ? a.cpu : a.power
+      let y = field == .cpu ? b.cpu : b.power
+      if let x, let y, x != y { return descending ? x > y : x < y }
+      if (x == nil) != (y == nil) { return y == nil }
+    case .memory:
+      if a.bytes != b.bytes { return descending ? a.bytes > b.bytes : a.bytes < b.bytes }
+    }
+    if a.bytes != b.bytes { return a.bytes > b.bytes }
+    return a.id < b.id
   }
 }
 
@@ -208,11 +210,24 @@ struct PulseProcesses: Sendable {
   }
 
   private lazy var stream = PulseProcessStream()
+  private var watch = PulseSessionWatch()
   private var previous: [Int32: Reading] = [:]
   private var lastTime: UInt64 = 0
 
+  mutating func sessionUpdate() -> [PulseProcess]? {
+    guard watch.changed() else { return nil }
+    // Extra readings must not shorten the regular CPU and power delta window.
+    let baseline = previous
+    let time = lastTime
+    let rows = sample()
+    previous = baseline
+    lastTime = time
+    return rows
+  }
+
   mutating func sample() -> [PulseProcess] {
     let reader = stream
+    watch.beginSample()
     var apps = [Int32: String]()
     var bundles = [Int32: String]()
     var accessories = Set<Int32>()
@@ -227,6 +242,7 @@ struct PulseProcesses: Sendable {
     }
     let current = Self.readProcesses()
     let live = Self.protectedTasks(in: current, report: reader.current())
+    watch.track(logins: Set(live.parents.keys))
     return sample(
       current, apps: apps, now: mach_absolute_time(), bundles: bundles,
       accessories: accessories, appPaths: appPaths, protectedRows: live.rows,
@@ -242,12 +258,13 @@ struct PulseProcesses: Sendable {
     // vx-bot/NOTE: Discover a newly opened shell even before top has measured
     // its protected parent. Keep membership independent of memory availability.
     var checked = Set(rows.map(\.id))
-    for child in current.values where child.ownerID == getuid() {
+    let user = getuid()
+    for child in current.values where child.ownerID == user {
       let pid = child.parent
       guard pid > 1, current[pid] == nil, checked.insert(pid).inserted,
         let login = identify(pid), login.uid == 0, login.name == "login",
         let owner = login.sessionParent, let parent = current[owner],
-        parent.ownerID == getuid(), let started = login.parentStarted,
+        parent.ownerID == user, let started = login.parentStarted,
         started > 0, started == parent.startedMicros, started <= login.started
       else { continue }
       parents[pid] = owner

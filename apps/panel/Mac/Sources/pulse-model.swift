@@ -42,9 +42,9 @@ final class PulseModel: ObservableObject {
               guard tick > .now else { continue }
               try await Task.sleep(until: tick, clock: .continuous)
               guard ContinuousClock.now + .milliseconds(50) < next else { break }
-              let cpu = await sampler.readCPU()
+              let probe = await sampler.readProbe()
               try Task.checkCancellation()
-              self.refreshCPU(cpu)
+              self.refreshCPU(probe.cpu, sessions: probe.sessions)
             }
           }
           try await Task.sleep(until: next, clock: .continuous)
@@ -58,13 +58,14 @@ final class PulseModel: ObservableObject {
     frame = sample
   }
 
-  // A probe only needs to redraw when the health assessment changes. Publish
-  // the measured CPU, per-core bars and assessment as one consistent frame.
-  func refreshCPU(_ cpu: PulseSnapshot.CPU) {
+  // Publish session changes on the existing CPU ticks without advancing
+  // sensor history or starting another dashboard timer.
+  func refreshCPU(_ cpu: PulseSnapshot.CPU, sessions: [PulseProcess]? = nil) {
     guard var sample = frame else { return }
     let previous = sample.health
     sample.snapshot.cpu = cpu
-    if sample.health != previous { publish(sample) }
+    if let sessions { sample.processes = sessions }
+    if sessions != nil || sample.health != previous { publish(sample) }
   }
 
   func stop() {

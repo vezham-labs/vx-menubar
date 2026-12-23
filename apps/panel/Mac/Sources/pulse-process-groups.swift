@@ -28,9 +28,10 @@ struct PulseProcessGroups {
 
     // vx-bot/NOTE: A headless app can launch from another app without
     // registering with Workspace. Keep each exact install path separate.
+    let user = getuid()
     var services: [Executable: [Int32]] = [:]
     for (pid, record) in readings where apps[pid] == nil {
-      guard let uid = record.ownerID, uid == getuid(), let path = record.executable,
+      guard let uid = record.ownerID, uid == user, let path = record.executable,
         path.hasPrefix("/"), let boundary = path.range(of: ".app/Contents/"),
         path[boundary.upperBound...].hasPrefix("MacOS/")
       else { continue }
@@ -117,7 +118,6 @@ struct PulseProcessGroups {
       return root
     }
 
-    for (pid, session) in sessions { owners[pid] = appOwner(session.parent) }
     var tools = [Executable: [Int32]]()
     for (pid, reading) in readings {
       if let app = appOwner(pid) {
@@ -125,6 +125,11 @@ struct PulseProcessGroups {
       } else if let uid = reading.ownerID, let path = reading.executable, path.hasPrefix("/") {
         tools[Executable(uid: uid, path: path), default: []].append(pid)
       }
+    }
+    // vx-bot/NOTE: Sessions can share a host. Reuse its resolved app owner
+    // before unrelated tool instances are grouped by executable.
+    for (pid, session) in sessions where readings[session.parent] != nil {
+      owners[pid] = owners[session.parent]
     }
     for pids in tools.values where pids.count > 1 {
       // vx-bot/NOTE: Keep a stable representative for pinning and row selection.

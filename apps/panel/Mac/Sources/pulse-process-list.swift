@@ -1,5 +1,23 @@
 import SwiftUI
 
+extension PulseProcessOrder {
+  // vx-bot/NOTE: The compact menu needs just three or five rows. Keep the
+  // visible prefix ordered with the expanded list's exact pin and tie rules.
+  func compactRows(_ processes: [PulseProcess], limit: Int) -> [PulseProcess] {
+    guard limit > 0 else { return [] }
+    var result = [PulseProcess]()
+    for process in processes {
+      if result.count == limit {
+        guard precedes(process, result[limit - 1]) else { continue }
+        result.removeLast()
+      }
+      let index = result.firstIndex { precedes(process, $0) } ?? result.endIndex
+      result.insert(process, at: index)
+    }
+    return result
+  }
+}
+
 struct PulseProcessList: View {
   let processes: [PulseProcess]
   let visibleRows: Int
@@ -59,7 +77,10 @@ struct PulseProcessList: View {
   }
 
   @ViewBuilder private func list(_ rows: [PulseProcess]) -> some View {
-    let matches = order.rows(rows, search: search)
+    let matches =
+      expanded
+      ? order.rows(rows, search: search)
+      : order.compactRows(rows, limit: visibleRows)
     if expanded {
       searchField
       HStack(spacing: 5) {
@@ -83,7 +104,7 @@ struct PulseProcessList: View {
       .frame(height: min(216, CGFloat(matches.count) * 24))
       .scrollBounceBehavior(.basedOnSize)
     } else {
-      ForEach(matches.prefix(visibleRows), id: \.identity) { row($0) }
+      ForEach(matches, id: \.identity) { row($0) }
     }
     if search.isEmpty, let drain = PulseProcess.topDrain(in: rows) {
       Button {

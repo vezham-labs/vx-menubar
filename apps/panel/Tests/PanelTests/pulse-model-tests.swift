@@ -136,6 +136,67 @@ struct PulseModelTests {
         .summary == "0 · needs attention")
   }
 
+  @Test func sessionHintsIgnoreUnrelatedWorkAndHandleEqualCountReplacement() {
+    var watch = PulseSessionWatch()
+    var checks = [Int32]()
+    func verify(_ pid: Int32) -> Int32? {
+      checks.append(pid)
+      return pid == 30 ? pid : nil
+    }
+    func changed(_ ids: Set<Int32>) -> Bool {
+      watch.observe(ids, loginID: verify)
+    }
+    #expect(!changed([10, 20]))
+    #expect(!changed([20, 10]))
+    #expect(checks.isEmpty)
+    #expect(!changed([10, 21]))
+    #expect(checks == [21])
+    #expect(changed([10, 30]))
+    #expect(!changed([10, 30]))
+    watch.track(logins: [30])
+    #expect(changed([10]))
+    #expect(!changed([10]))
+    #expect(checks == [21, 30])
+  }
+
+  @Test func commandsInAnExistingSessionDoNotRequestExtraSamples() {
+    var watch = PulseSessionWatch()
+    watch.track(logins: [30])
+    let initial = watch.observe([30, 31]) { _ in nil }
+    #expect(!initial)
+    for command: Int32 in [40, 41, 42] {
+      let changed = watch.observe([30, 31, command]) { _ in 30 }
+      #expect(!changed)
+    }
+    // The next shell belongs to a different, previously unmeasured login.
+    let newSession = watch.observe([30, 31, 43]) { _ in 32 }
+    #expect(newSession)
+  }
+
+  @Test func sessionChangePublishesBetweenFramesWithoutAdvancingHistory() async throws {
+    let sample = Self.frame(.sample())
+    let model = PulseModel { sample }
+    model.start()
+    defer { model.stop() }
+    let until = ContinuousClock.now + .seconds(3)
+    while model.frame == nil && ContinuousClock.now < until {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let first = try #require(model.frame)
+    let history = model.history.memory
+    let cpu = try #require(first.snapshot.cpu)
+    let row = PulseProcess(id: 51, name: "Terminal", bytes: 1024, cpu: nil)
+    model.refreshCPU(cpu, sessions: [row])
+    #expect(model.frame?.processes == [row])
+    #expect(model.frame?.health == first.health)
+    #expect(model.history.memory == history)
+    model.refreshCPU(cpu)
+    #expect(model.frame?.processes == [row])
+    model.refreshCPU(cpu, sessions: [])
+    #expect(model.frame?.processes.isEmpty == true)
+    #expect(model.history.memory == history)
+  }
+
   @Test func cadenceResistsDriftAndSkipsMissedTicks() {
     var cadence = PulseCadence()
     let start = ContinuousClock.now

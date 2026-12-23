@@ -129,7 +129,7 @@ struct PulseFrame: Sendable {
   let speed: NetworkSpeed?
   let connection: String?
   let thermalState: String
-  let processes: [PulseProcess]
+  var processes: [PulseProcess]
   let activity: PulseActivity
 
   var sensors = PulseSensors()
@@ -216,11 +216,13 @@ actor PulseSampler {
   private var network = NetworkSpeedSampler()
   private var processes = PulseProcesses()
   private var sensors = PulseSensorReader()
+  private lazy var cameras = PulseActivity.cameraDiscovery()
 
   private lazy var native = PulseNativeSampler()
 
-  func readCPU() -> PulseSnapshot.CPU {
-    native.sampleCPU(.sample(includeDrives: false))
+  func readProbe() -> (cpu: PulseSnapshot.CPU, sessions: [PulseProcess]?) {
+    let cpu = native.sampleCPU(.sample(includeDrives: false))
+    return (cpu, processes.sessionUpdate())
   }
 
   func read() -> PulseFrame {
@@ -240,7 +242,7 @@ actor PulseSampler {
     return PulseFrame(
       snapshot: snapshot, gpu: usage, speed: network.sample(),
       connection: Self.connection(), thermalState: thermal, processes: processes.sample(),
-      activity: PulseActivity.read(), sensors: readings,
+      activity: PulseActivity.read(cameras: cameras), sensors: readings,
       lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
   }
 
