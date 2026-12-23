@@ -15,16 +15,22 @@ struct Turn {
   var stale = 0
   var ahead = 0
   var mixed = 0
+  var wrongSides = 0
 
   // The generated PDF alternates dark and light spreads, starting with a dark 2–3.
   mutating func checkSpread(left: Double, right: Double, page: Int, time: Double) {
     let light = (target / 2).isMultiple(of: 2)
     let leftReady = (left >= 128) == light
     let rightReady = (right >= 128) == light
-    if leftReady && rightReady && spreadTime == nil { spreadTime = time }
+    // Each right page in the generated test PDF has a brighter red channel.
+    // The 128 threshold alone accepts duplicated pages and swapped sides.
+    let correctOrder = (5...22).contains(right - left)
+    if leftReady && rightReady && correctOrder && spreadTime == nil { spreadTime = time }
     if page == target && labelTime == nil { labelTime = time }
     if leftReady != rightReady {
       mixed += 1
+    } else if !correctOrder {
+      wrongSides += 1
     } else if leftReady && page == start {
       stale += 1
     } else if !leftReady && page == target {
@@ -109,16 +115,20 @@ var failed = false
 for display in groups.keys.sorted() {
   let captures = groups[display, default: []].map(\.value)
   let wrong = captures.filter { $0.counterErrors > 0 }.count
+  let wrongFrames = captures.reduce(0) { $0 + $1.counterErrors }
+  let blankFrames = captures.reduce(0) { $0 + $1.whiteFrames }
   let blank = captures.filter { $0.whiteFrames > 0 }.count
   let unsettled = captures.filter { $0.last != $0.target }.count
   print(
     "\(display) — \(captures.count) turns, \(wrong) with flicker, "
       + "\(blank) with white pages, \(unsettled) with a wrong final label.")
+  print("Incorrect counter frames \(wrongFrames), white frames \(blankFrames).")
   if wrong + blank + unsettled > 0 { failed = true }
   if checkSync {
     let stale = captures.filter { $0.stale > 0 }
     let ahead = captures.filter { $0.ahead > 0 }.count
     let mixed = captures.filter { $0.mixed > 0 }.count
+    let wrongSides = captures.filter { $0.wrongSides > 0 }.count
     let delays = captures.compactMap { turn -> Double? in
       guard let spread = turn.spreadTime, let label = turn.labelTime else { return nil }
       return label - spread
@@ -126,7 +136,8 @@ for display in groups.keys.sorted() {
     let missed = captures.count - delays.count
     print(
       "\(display) — \(stale.count) turns with a stale label (\(stale.reduce(0) { $0 + $1.stale }) frames), "
-        + "\(ahead) with an early label, \(mixed) with mixed pages, \(missed) missing a destination."
+        + "\(ahead) with an early label, \(mixed) with mixed pages, "
+        + "\(wrongSides) with unexpected page colors, \(missed) missing a destination."
     )
     if let maximum = delays.last {
       let median = (delays[(delays.count - 1) / 2] + delays[delays.count / 2]) / 2
@@ -135,7 +146,7 @@ for display in groups.keys.sorted() {
         "Observed label lag in ms — median \(median.formatted(format)), max \(maximum.formatted(format))."
       )
     }
-    if stale.count + ahead + mixed + missed > 0 { failed = true }
+    if stale.count + ahead + mixed + wrongSides + missed > 0 { failed = true }
   }
 }
 exit(failed ? 1 : 0)
