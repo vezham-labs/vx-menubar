@@ -377,8 +377,19 @@ struct PulseProcessList: View {
     .help(pinned ? "Unpin" : "Pin to top")
   }
 
-  @ViewBuilder
+  // vx-bot/NOTE: SwiftUI constructs each row's context menu builder on every
+  // refresh. Let the menu request its contents before inspecting the process.
+  private struct ActionMenu<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
+  }
+
   private func actions(_ process: PulseProcess) -> some View {
+    ActionMenu { actionItems(process) }
+  }
+
+  @ViewBuilder
+  private func actionItems(_ process: PulseProcess) -> some View {
     Button("Why is this running?") {
       if selected == nil { selected = process.identity }
       error = nil

@@ -212,7 +212,26 @@ struct PulseHistory {
   }
 }
 
+// vx-bot/NOTE: Check routing on every frame. Resolving the localized name
+// enumerates all interfaces, so only repeat it periodically on a stable route.
+struct PulseInterfaceName {
+  private var cached: (device: String, name: String, expires: ContinuousClock.Instant)?
+
+  mutating func name(
+    for device: String?, at now: ContinuousClock.Instant = .now, resolve: (String) -> String?
+  ) -> String? {
+    if let cached, cached.device == device, now < cached.expires { return cached.name }
+    cached = nil
+    guard let device else { return nil }
+    if device.hasPrefix("utun") { return "Tunnel" }
+    guard let name = resolve(device), !name.isEmpty else { return device }
+    cached = (device, name, now + .seconds(60))
+    return name
+  }
+}
+
 actor PulseSampler {
+  private var interfaceName = PulseInterfaceName()
   private var network = NetworkSpeedSampler()
   private var processes = PulseProcesses()
   private var sensors = PulseSensorReader()
@@ -241,27 +260,27 @@ actor PulseSampler {
     let usage = snapshot.graphics?.usage.flatMap { (0...100).contains($0) ? $0 : nil }
     return PulseFrame(
       snapshot: snapshot, gpu: usage, speed: network.sample(),
-      connection: Self.connection(), thermalState: thermal, processes: processes.sample(),
+      connection: connection(), thermalState: thermal, processes: processes.sample(),
       activity: PulseActivity.read(cameras: cameras), sensors: readings,
       lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
   }
 
-  private static func connection() -> String? {
+  private func connection() -> String? {
     let routes = ["IPv4", "IPv6"].lazy.compactMap { family -> String? in
       let route =
         SCDynamicStoreCopyValue(nil, "State:/Network/Global/\(family)" as CFString)
         as? [String: Any]
       return route?["PrimaryInterface"] as? String
     }
-    guard let device = routes.first else { return nil }
-    if device.hasPrefix("utun") { return "Tunnel" }
-    let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? []
-    guard
-      let interface = interfaces.first(where: {
-        SCNetworkInterfaceGetBSDName($0) as String? == device
-      })
-    else { return device }
-    return SCNetworkInterfaceGetLocalizedDisplayName(interface) as String? ?? device
+    return interfaceName.name(for: routes.first) { device in
+      let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? []
+      guard
+        let interface = interfaces.first(where: {
+          SCNetworkInterfaceGetBSDName($0) as String? == device
+        })
+      else { return nil }
+      return SCNetworkInterfaceGetLocalizedDisplayName(interface) as String?
+    }
   }
 
   static func gpuUsage() -> Double? {

@@ -159,6 +159,24 @@ struct PulseModelTests {
     #expect(checks == [21, 30])
   }
 
+  @Test func firstAllocationIsRecheckedOnceEvenIfTheShellKeepsItsPID() {
+    var watch = PulseSessionWatch()
+    watch.track(logins: [10])
+    func probe(_ ids: Set<Int32>) -> Bool {
+      watch.observe(ids) { $0 == 20 ? 20 : nil }
+    }
+    #expect(!probe([10]))
+    #expect(probe([10, 20]))
+    watch.track(logins: [10, 20])
+    #expect(probe([10, 20]))
+    watch.track(logins: [10, 20])
+    #expect(!probe([10, 20]))
+    #expect(!probe([10, 20, 31]))
+    #expect(probe([10]))
+    watch.track(logins: [10])
+    #expect(!probe([10]))
+  }
+
   @Test func commandsInAnExistingSessionDoNotRequestExtraSamples() {
     var watch = PulseSessionWatch()
     watch.track(logins: [30])

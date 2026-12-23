@@ -7,6 +7,8 @@ struct PulseSessionWatch: Sendable {
   private var buffer = [Int32](repeating: 0, count: 1024)
   private var previous: Set<Int32>?
   private var sessions = Set<Int32>()
+  private var started = false
+  private var followUp = false
 
   // Record the PID set before enumeration. A launch during the full scan
   // must still be eligible for detection on the following CPU tick.
@@ -14,7 +16,13 @@ struct PulseSessionWatch: Sendable {
     if let ids = current() { previous = ids }
   }
 
-  mutating func track(logins: Set<Int32>) { sessions = logins }
+  mutating func track(logins: Set<Int32>) {
+    // The first reading can land between login and the shell's first allocation.
+    // Take just one more reading on the next tick, even if no PID changed.
+    followUp = started && !logins.isSubset(of: sessions)
+    sessions = logins
+    started = true
+  }
 
   mutating func changed() -> Bool {
     guard let ids = current() else { return false }
@@ -23,6 +31,10 @@ struct PulseSessionWatch: Sendable {
 
   mutating func observe(_ ids: Set<Int32>, loginID: (Int32) -> Int32?) -> Bool {
     defer { previous = ids }
+    if followUp {
+      followUp = false
+      return true
+    }
     guard let previous, ids != previous else { return false }
     if sessions.contains(where: { previous.contains($0) && !ids.contains($0) }) { return true }
     return ids.contains { pid in

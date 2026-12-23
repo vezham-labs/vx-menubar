@@ -36,9 +36,9 @@ final class PulseProcessStream: Sendable {
       "-stats", "pid,uid,mem,cpu",
     ]
     process.environment = ["LC_ALL": "C"]
-    // Sampling is user-visible while the menu is open. Utility priority
-    // keeps up with the one-second interval without competing with UI work.
-    process.qualityOfService = .utility
+    // Use the system default for the visible reader. The pipe handler and
+    // parsing task stay at utility priority.
+    process.qualityOfService = .default
     process.standardInput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     let pipe = Pipe()
