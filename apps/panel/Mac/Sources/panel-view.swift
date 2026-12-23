@@ -65,7 +65,12 @@ struct PanelView: View {
           } else if showsEdges || model.options.footer != .hidden {
             HStack(spacing: 10) {
               if showsEdges { SwitchEdgeMenu(link: link) }
-              if model.options.footer != .hidden { footer }
+              if model.options.footer != .hidden {
+                if !connectedMacs.contains(where: { $0.id == link.targetMac }) {
+                  CleanMenu(compact: showsEdges && model.options.footer == .text)
+                }
+                footer
+              }
             }.padding(.top, 4)
           }
         }

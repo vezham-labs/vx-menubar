@@ -42,6 +42,18 @@ Each screen has its own **Display** control and independent brightness slider. C
 - **Software (Overlay)** is the fallback for virtual or mirrored displays and for unavailable or conflicting gamma controls. The click-through shade can darken screenshots and shared screens. Choose **Remove dimming** to clear it. Hardware brightness stays preferred when available.
 - **Sound** controls the current Mac audio output when macOS exposes volume or mute. On a monitor with its own volume control, Panel remembers the audible level when you mute. If the monitor lacks a mute command, Panel can use zero volume where supported.
 
+## Clean
+
+Choose **This Mac** if you’re viewing a connected device. With the settings button visible, **Clean** appears in the footer. Look for the sparkles icon beside **Switch Edge** when space is limited.
+
+Panel uses the separately installed [Mole CLI](https://github.com/tw93/Mole) on this Mac. Install it with `brew install mole` if needed. Panel checks `/opt/homebrew/bin/mole`, `/usr/local/bin/mole` and `~/.local/bin/mole` in Terminal. Mole Desktop is optional.
+
+- **Preview Cleanup in Terminal…** runs `mole clean --dry-run`. Review the list before deciding. A failed preview stops the workflow. Press Return to cancel.
+- Typing **CLEAN** after a successful preview runs `mole clean`. Mole scans again and can find different items, particularly if granted administrator access. It deletes files permanently and can empty this Mac’s Trash. Run `mole clean --whitelist` in Terminal to manage protected items before previewing.
+- **Open Mole CLI…** opens Mole’s interactive menu directly. Its own commands and confirmations apply.
+
+Panel never schedules cleanup or forwards these actions over Link. Mole runs in Terminal and handles its own output and permission prompts.
+
 ## Preferences
 
 Choose **Panel Settings → Preferences…**. Settings apply to this Mac. Each display has its own calibration, dimming threshold and visibility settings.
