@@ -20,8 +20,18 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   var power: Double?
   var start: UInt64 = 0
   var category: Category = .process
-  var helpers = 0
   var bundleID: String?
+  var members: [PulseProcess] = []
+  var helpers: Int { max(0, members.count - 1) }
+  var isExecutableGroup: Bool { !members.isEmpty && category != .app }
+  var individualRows: [PulseProcess] { members.isEmpty ? [self] : members }
+
+  static func topDrain(in rows: [Self]) -> Self? {
+    rows.filter { ($0.power ?? 0) > 0 }.max { a, b in
+      a.power == b.power ? a.id > b.id : (a.power ?? 0) < (b.power ?? 0)
+    }
+  }
+
   var identity: Identity { Identity(pid: id, start: start) }
 
   var highCPU: Bool { (cpu ?? 0) >= 40 }
@@ -31,12 +41,20 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
       return "High CPU use. Check for work still in progress before stopping anything."
     }
     if (power ?? 0) >= 35 {
-      return "A large share of measured energy came from this process during the last sample."
+      return
+        "This task used a large share of measured energy. Pause unneeded work if this continues."
+    }
+    if bytes >= 2_147_483_648 {
+      return "This task holds over 2 GB. Close unused windows or tabs if memory pressure is high."
     }
     return nil
   }
 
   var explanation: String {
+    if isExecutableGroup {
+      return
+        "These processes run the same executable under the same user. Choose a PID to inspect one."
+    }
     if category != .app {
       switch name {
       case "WindowServer":
@@ -53,6 +71,11 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
         return "Synchronizes iCloud data. Transfers can increase disk and network use."
       case "coreaudiod": return "Routes audio between apps and sound devices."
       case "launchd": return "Starts and supervises background services for macOS."
+      case "powerd": return "Manages sleep, wake and energy settings."
+      case "fseventsd": return "Tracks changes to files for macOS and apps."
+      case "kernel_task": return "Handles work in the macOS kernel, including thermal management."
+      case "softwareupdated": return "Checks for and prepares software updates."
+      case "runningboardd": return "Manages app lifetimes and background activity."
       case "trustd": return "Checks certificate trust for macOS and apps."
       default: break
       }
@@ -150,14 +173,9 @@ struct PulseProcesses: Sendable {
     let user: UInt64
     let system: UInt64
     var energy: UInt64 = 0
-    var systemOwned = false
-  }
-
-  private struct Total {
-    var count = 0
-    var bytes: UInt64 = 0
-    var cpu: Double?
-    var energy: Double?
+    var ownerID: uid_t?
+    var executable: String?
+    var systemOwned: Bool { ownerID.map { $0 != getuid() || $0 == 0 } ?? false }
   }
 
   private var previous: [Int32: Reading] = [:]
@@ -167,80 +185,73 @@ struct PulseProcesses: Sendable {
     var apps = [Int32: String]()
     var bundles = [Int32: String]()
     var accessories = Set<Int32>()
+    var appPaths = [Int32: String]()
     for app in NSWorkspace.shared.runningApplications where app.activationPolicy != .prohibited {
       guard let name = app.localizedName, !name.isEmpty else { continue }
       let pid = app.processIdentifier
       apps[pid] = name
       bundles[pid] = app.bundleIdentifier
       if app.activationPolicy == .accessory { accessories.insert(pid) }
+      if app.activationPolicy == .regular { appPaths[pid] = app.bundleURL?.path }
     }
     return sample(
       Self.readProcesses(), apps: apps, now: mach_absolute_time(), bundles: bundles,
-      accessories: accessories)
+      accessories: accessories, appPaths: appPaths)
   }
 
   mutating func sample(
     _ current: [Int32: Reading], apps: [Int32: String], now: UInt64,
-    bundles: [Int32: String] = [:], accessories: Set<Int32> = []
+    bundles: [Int32: String] = [:], accessories: Set<Int32> = [],
+    appPaths: [Int32: String] = [:]
   ) -> [PulseProcess] {
     defer {
       previous = current
       lastTime = now
     }
-    // vx-bot/NOTE: Group registered helper apps only when both their process
-    // ancestry and bundle ID tie them to the parent. A name alone can collide.
-    func owner(of pid: Int32) -> Int32 {
-      var root: Int32?
-      var ancestor = pid
-      for _ in 0..<32 {
-        if apps[ancestor] != nil {
-          if let root, let bundle = bundles[root], let parent = bundles[ancestor],
-            bundle.hasPrefix(parent + ".")
-          {
-            return ancestor
-          }
-          if root == nil { root = ancestor }
-          if !accessories.contains(ancestor) { break }
-        }
-        guard let child = current[ancestor], child.parent > 1,
-          let parent = current[child.parent], parent.start <= child.start
-        else { break }
-        ancestor = child.parent
-      }
-      return root ?? pid
-    }
-
-    var totals = [Int32: Total]()
+    let groups = PulseProcessGroups(
+      readings: current, apps: apps, bundles: bundles, accessories: accessories, appPaths: appPaths)
+    var rows = [Int32: [PulseProcess]]()
     var measuredEnergy = 0.0
     for (pid, process) in current {
-      let root = owner(of: pid)
-      var total = totals[root] ?? Total()
-      defer { totals[root] = total }
-      total.count += 1
-      total.bytes += process.bytes
+      let name = apps[pid] ?? process.name
+      guard !name.isEmpty else { continue }
+      var cpu: Double?
+      var energy: Double?
       // vx-bot/NOTE: Take deltas before grouping so exiting helpers and
       // recycled PIDs cannot subtract time from other processes.
-      guard now > lastTime, let old = previous[pid], old.start == process.start else { continue }
-      if process.user >= old.user, process.system >= old.system {
-        let ticks = Double(process.user - old.user) + Double(process.system - old.system)
-        total.cpu = (total.cpu ?? 0) + ticks * 100 / Double(now - lastTime)
+      if now > lastTime, let old = previous[pid], old.start == process.start {
+        if process.user >= old.user, process.system >= old.system {
+          let ticks = Double(process.user - old.user) + Double(process.system - old.system)
+          cpu = ticks * 100 / Double(now - lastTime)
+        }
+        if process.energy >= old.energy {
+          let delta = Double(process.energy - old.energy)
+          measuredEnergy += delta
+          energy = delta
+        }
       }
-      if process.energy >= old.energy {
-        let delta = Double(process.energy - old.energy)
-        measuredEnergy += delta
-        total.energy = (total.energy ?? 0) + delta
-      }
-    }
-    return totals.compactMap { pid, total in
-      guard let process = current[pid] else { return nil }
-      let name = apps[pid] ?? process.name
-      guard !name.isEmpty else { return nil }
-      let power = measuredEnergy > 0 ? total.energy.map { 100 * $0 / measuredEnergy } : nil
-      return PulseProcess(
-        id: pid, name: name, bytes: total.bytes, cpu: total.cpu, power: power,
-        start: process.start,
+      let row = PulseProcess(
+        id: pid, name: name, bytes: process.bytes, cpu: cpu, power: energy, start: process.start,
         category: apps[pid] != nil ? .app : process.systemOwned ? .system : .process,
-        helpers: total.count - 1, bundleID: bundles[pid])
+        bundleID: bundles[pid])
+      rows[groups.owner(of: pid), default: []].append(row)
+    }
+    return rows.compactMap { owner, entries in
+      var members = entries
+      for index in members.indices {
+        let energy = members[index].power
+        members[index].power = measuredEnergy > 0 ? energy.map { 100 * $0 / measuredEnergy } : nil
+      }
+      guard members.count > 1 else { return members.first }
+      members.sort { $0.id < $1.id }
+      let root = members.first { $0.id == owner } ?? members[0]
+      let cpu = members.compactMap(\.cpu)
+      let power = members.compactMap(\.power)
+      return PulseProcess(
+        id: root.id, name: root.name, bytes: members.reduce(0) { $0 + $1.bytes },
+        cpu: cpu.isEmpty ? nil : cpu.reduce(0, +),
+        power: power.isEmpty ? nil : power.reduce(0, +),
+        start: root.start, category: root.category, bundleID: root.bundleID, members: members)
     }
   }
 
@@ -283,7 +294,8 @@ struct PulseProcesses: Sendable {
       readings[pid] = Reading(
         parent: Int32(clamping: info.pbi_ppid), name: fallback, start: usage.ri_proc_start_abstime,
         bytes: usage.ri_phys_footprint, user: usage.ri_user_time, system: usage.ri_system_time,
-        energy: usage.ri_energy_nj, systemOwned: info.pbi_uid != getuid() || info.pbi_uid == 0)
+        energy: usage.ri_energy_nj, ownerID: info.pbi_uid,
+        executable: PulseProcessControl.path(pid))
     }
     return readings
   }

@@ -15,6 +15,8 @@ enum PulseMetric: String, CaseIterable, Codable, Sendable {
   case disk = "Free disk space"
   case usedDisk = "Disk space used"
   case temperature = "CPU temperature"
+  case systemPower = "System power"
+  case fanSpeed = "Fan speed (RPM)"
   case battery = "Battery level"
   case batteryTime = "Battery time remaining"
   case watts = "Battery power"
@@ -33,7 +35,7 @@ enum PulseMetric: String, CaseIterable, Codable, Sendable {
     switch self {
     case .none, .processor: 1
     case .memory, .gpu: 2
-    case .swap, .pressure, .temperature: 4
+    case .swap, .pressure, .temperature, .systemPower, .fanSpeed: 4
     case .battery, .batteryTime, .watts, .charging, .chargingPower: 8
     case .disk, .usedDisk, .accessory: 32
     }
@@ -55,6 +57,8 @@ struct PulseMenuSample: Sendable {
   var chargingPower: Double?
   var charging: String?
   var accessory: Int?
+  var systemWatts: Double?
+  var fanRPM: Int?
 
   func title(_ metric: PulseMetric) -> String {
     func percent(_ v: Double?) -> String { v.map { String(format: "%.0f%%", $0) } ?? "—" }
@@ -69,6 +73,8 @@ struct PulseMenuSample: Sendable {
     case .disk: return "Free " + (disk.map(PulseFormat.storage) ?? "—")
     case .usedDisk: return "Used " + (usedDisk.map(PulseFormat.storage) ?? "—")
     case .temperature: return "CPU " + (temperature.map { String(format: "%.0f°C", $0) } ?? "—")
+    case .systemPower: return "Sys " + (systemWatts.map { String(format: "%.1f W", $0) } ?? "—")
+    case .fanSpeed: return "Fan " + (fanRPM.map { "\($0) RPM" } ?? "—")
     case .battery: return "Bat " + (battery.map { "\($0)%" } ?? "—")
     case .batteryTime: return batteryTime ?? "Time —"
     case .watts: return "Bat " + (watts.map { String(format: "%.1f W", $0) } ?? "—")

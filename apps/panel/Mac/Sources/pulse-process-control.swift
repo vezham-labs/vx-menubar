@@ -36,7 +36,7 @@ struct PulseProcessControl: Sendable, Equatable {
   // the user confirms. Check the executable, owner and start time again on submit.
   static func inspect(_ process: PulseProcess) -> Self? {
     let pid = process.id
-    guard pid > 1, pid != getpid(), process.start > 0,
+    guard !process.isExecutableGroup, pid > 1, pid != getpid(), process.start > 0,
       process.category != .system, let info = PulseProcesses.info(pid),
       getuid() != 0, info.pbi_uid == getuid(), info.pbi_ruid == getuid(),
       info.pbi_svuid == getuid(),
@@ -104,7 +104,7 @@ struct PulseProcessControl: Sendable, Equatable {
     return Darwin.kill(identity.pid, action == .force ? SIGKILL : SIGTERM) == 0
   }
 
-  private static func path(_ pid: Int32) -> String? {
+  static func path(_ pid: Int32) -> String? {
     var bytes = [UInt8](repeating: 0, count: Int(4 * MAXPATHLEN))
     let length = bytes.withUnsafeMutableBytes {
       proc_pidpath(pid, $0.baseAddress, UInt32($0.count))

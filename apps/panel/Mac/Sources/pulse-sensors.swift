@@ -18,6 +18,24 @@ struct PulseSensors: Sendable {
   var adapterWatts: Int?
   var chargeLimit: Int?
 
+  static func systemPower() -> Double? {
+    let service = IOServiceGetMatchingService(
+      kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+    guard service != IO_OBJECT_NULL else { return PulseSMC.systemPower() }
+    defer { IOObjectRelease(service) }
+    let telemetry =
+      IORegistryEntryCreateCFProperty(
+        service, "PowerTelemetryData" as CFString, kCFAllocatorDefault, 0
+      )?.takeRetainedValue() as? [String: Any]
+    return systemPower(milliwatts: telemetry?["SystemLoad"] as? NSNumber) ?? PulseSMC.systemPower()
+  }
+
+  static func systemPower(milliwatts: NSNumber?) -> Double? {
+    milliwatts.map { $0.doubleValue / 1000 }.flatMap {
+      (0...1000).contains($0) ? $0 : nil
+    }
+  }
+
   mutating func updateBattery(millivolts: NSNumber?, milliamps: NSNumber?, milliwatts: NSNumber?) {
     // vx-bot/NOTE: On discharge the registry can wrap negative mA as an unsigned integer.
     batteryVolts = millivolts.map { $0.doubleValue / 1000 }.flatMap {
@@ -26,9 +44,7 @@ struct PulseSensors: Sendable {
     batteryAmps = milliamps.map { Double($0.int32Value) / 1000 }.flatMap {
       abs($0) < 100 ? $0 : nil
     }
-    systemWatts = milliwatts.map { $0.doubleValue / 1000 }.flatMap {
-      (0...1000).contains($0) ? $0 : nil
-    }
+    systemWatts = Self.systemPower(milliwatts: milliwatts)
   }
 }
 
@@ -47,7 +63,10 @@ struct PulseSensorReader: Sendable {
     }
     let battery = IOServiceGetMatchingService(
       kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
-    guard battery != IO_OBJECT_NULL else { return result }
+    guard battery != IO_OBJECT_NULL else {
+      result.systemWatts = PulseSMC.systemPower()
+      return result
+    }
     defer { IOObjectRelease(battery) }
     func value(_ name: String) -> Any? {
       IORegistryEntryCreateCFProperty(battery, name as CFString, kCFAllocatorDefault, 0)?
@@ -65,6 +84,7 @@ struct PulseSensorReader: Sendable {
       millivolts: value("Voltage") as? NSNumber,
       milliamps: (value("InstantAmperage") ?? value("Amperage")) as? NSNumber,
       milliwatts: telemetry?["SystemLoad"] as? NSNumber)
+    if result.systemWatts == nil { result.systemWatts = PulseSMC.systemPower() }
     return result
   }
 

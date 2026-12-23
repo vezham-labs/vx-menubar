@@ -1,5 +1,21 @@
 import SwiftUI
 
+extension PulseSnapshot.Battery {
+  func overview(limit: Int?, adapter: Int?) -> String {
+    var items = [String]()
+    if let capacity, (1...100).contains(capacity) {
+      let qualifier = capacityIsEstimate ? "est. " : ""
+      items.append("\(qualifier)\(capacity)% health")
+    }
+    if let cycles = cycleCount, cycles >= 0 {
+      items.append("\(cycles.formatted()) " + (cycles == 1 ? "cycle" : "cycles"))
+    }
+    if let limit { items.append("\(limit)% limit") }
+    if let adapter { items.append("\(adapter) W adapter") }
+    return items.joined(separator: " · ")
+  }
+}
+
 struct PulseBattery: View {
   let battery: PulseSnapshot.Battery
   let percent: Double
@@ -16,7 +32,8 @@ struct PulseBattery: View {
   }
   private var summary: String {
     let time = battery.estimate(to: frame.sensors.chargeLimit) ?? battery.timeEstimate
-    return [battery.stateLabel, time, frame.lowPower ? "low power" : nil]
+    let power = frame.batteryWatts.flatMap { $0 >= 0.05 ? String(format: "%.1f W", $0) : nil }
+    return [battery.stateLabel, power, time, frame.lowPower ? "low power" : nil]
       .compactMap { $0 }.joined(separator: " · ")
   }
 
@@ -25,28 +42,32 @@ struct PulseBattery: View {
       Button {
         expanded.toggle()
       } label: {
-        HStack(spacing: 8) {
-          VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-              Image(
-                systemName: charging
-                  ? "battery.100percent.bolt" : "battery.\(Int((level / 25).rounded()) * 25)percent"
-              )
-              .symbolRenderingMode(.monochrome)
-              Text("Battery").fontWeight(.semibold)
-              Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                .foregroundStyle(.secondary).font(.caption2)
-            }
-            if !summary.isEmpty {
-              Text(summary).font(.caption).lineLimit(1).minimumScaleFactor(0.85)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(spacing: 6) {
+            Image(
+              systemName: charging
+                ? "battery.100percent.bolt" : "battery.\(Int((level / 25).rounded()) * 25)percent"
+            )
+            .symbolRenderingMode(.monochrome)
+            Text("Battery").fontWeight(.semibold)
+            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+              .foregroundStyle(.secondary).font(.caption2)
+            Spacer(minLength: 0)
+            Text(String(format: "%.0f%%", level))
+              .font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit()
+              .layoutPriority(1)
           }
-          Spacer(minLength: 0)
-          Text(String(format: "%.0f%%", level))
-            .font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit()
-            .layoutPriority(1)
+          if !summary.isEmpty {
+            Text(summary).font(.caption).lineLimit(1).minimumScaleFactor(0.85)
+          }
+          let overview = battery.overview(
+            limit: frame.sensors.chargeLimit, adapter: frame.sensors.adapterWatts)
+          if !expanded && !overview.isEmpty {
+            Text(overview).font(.caption).foregroundStyle(.secondary)
+              .lineLimit(2).minimumScaleFactor(0.9).fixedSize(horizontal: false, vertical: true)
+          }
         }
-        .padding(.horizontal, 15).frame(height: 64)
+        .padding(.horizontal, 15).padding(.vertical, 10)
         .contentShape(PanelView.cardShape)
         .background {
           GeometryReader { proxy in
@@ -102,6 +123,17 @@ struct PulseBattery: View {
         if history.power.count > 1, history.power.contains(where: { $0 >= 0.05 }) {
           PulseTrend(series: history.power, color: color, autoscale: true)
             .frame(height: 20).help("Recent battery power")
+        }
+      }
+      if let settings = URL(
+        string: "x-apple.systempreferences:com.apple.Battery-Settings.extension")
+      {
+        HStack {
+          Text("charge protection").foregroundStyle(.secondary)
+          Spacer()
+          Button("Battery Settings…") { NSWorkspace.shared.open(settings) }
+            .buttonStyle(.glass).controlSize(.small)
+            .help("Manage optimized charging and supported charge limits in macOS")
         }
       }
       if let limit = frame.sensors.chargeLimit, battery.estimate(to: limit) != nil,

@@ -5,45 +5,41 @@ struct PulseProcessList: View {
   let visibleRows: Int
   @State private var expanded = false
   @State private var search = ""
+  @State private var individual = false
+  @State private var selectedMember: PulseProcess.Identity?
   @State private var order = PulseProcessOrder()
   @State private var selected: PulseProcess.Identity?
   @State private var request: PulseProcessControl.Request?
   @State private var error: String?
 
+  private static let cpuHelp =
+    "100% is one CPU core. A process using several cores can exceed 100%."
   private static let powerHelp =
     "Share of the process energy measured during the last update. A dash means no reading is available."
 
+  private var byPID: Bool {
+    expanded && (individual || !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+  }
+
+  private var rows: [PulseProcess] {
+    byPID ? frame.processes.flatMap(\.individualRows) : frame.processes
+  }
+
   var body: some View {
-    let matches = order.rows(frame.processes, search: search)
+    let rows = rows
     VStack(spacing: 6) {
-      header
-      if expanded {
-        searchField
-        HStack(spacing: 5) {
-          sortButton(.name)
-          Spacer(minLength: 0)
-          sortButton(.pid)
-          sortButton(.memory)
-          sortButton(.cpu)
-          sortButton(.power)
+      if let selected {
+        if let group = rows.first(where: { $0.identity == selected }),
+          let process = focus(in: group)
+        {
+          details(process, group: group)
+        } else {
+          Text("This process is no longer in the list.").foregroundStyle(.secondary)
+          Button("Back to processes", action: closeDetails)
         }
-      }
-      if matches.isEmpty {
-        Text(frame.processes.isEmpty ? "No process data available" : "No matching processes")
-          .foregroundStyle(.secondary)
-      } else if expanded {
-        ScrollView {
-          LazyVStack(spacing: 2) {
-            ForEach(matches, id: \.identity) { row($0) }
-          }
-        }
-        .frame(height: min(216, CGFloat(matches.count) * 24))
-        .scrollBounceBehavior(.basedOnSize)
       } else {
-        ForEach(matches.prefix(visibleRows), id: \.identity) { row($0) }
-      }
-      if let selected, let process = matches.first(where: { $0.identity == selected }) {
-        details(process)
+        header(count: rows.count)
+        list(rows)
       }
       if let error { Text(error).font(.caption).fixedSize(horizontal: false, vertical: true) }
     }
@@ -62,7 +58,51 @@ struct PulseProcessList: View {
     }
   }
 
-  private var header: some View {
+  @ViewBuilder private func list(_ rows: [PulseProcess]) -> some View {
+    let matches = order.rows(rows, search: search)
+    if expanded {
+      searchField
+      HStack(spacing: 5) {
+        sortButton(.name)
+        Spacer(minLength: 0)
+        sortButton(.pid)
+        sortButton(.memory)
+        sortButton(.cpu)
+        sortButton(.power)
+      }
+    }
+    if matches.isEmpty {
+      Text(rows.isEmpty ? "No process data available" : "No matching processes")
+        .foregroundStyle(.secondary)
+    } else if expanded {
+      ScrollView {
+        LazyVStack(spacing: 2) {
+          ForEach(matches, id: \.identity) { row($0) }
+        }
+      }
+      .frame(height: min(216, CGFloat(matches.count) * 24))
+      .scrollBounceBehavior(.basedOnSize)
+    } else {
+      ForEach(matches.prefix(visibleRows), id: \.identity) { row($0) }
+    }
+    if search.isEmpty, let drain = PulseProcess.topDrain(in: rows) {
+      Button {
+        selected = drain.identity
+      } label: {
+        HStack(spacing: 5) {
+          Label("Top drain", systemImage: "bolt.fill").foregroundStyle(.secondary)
+          Spacer(minLength: 0)
+          Text(drain.name).lineLimit(1)
+          Text(power(drain)).fontWeight(.medium)
+        }.contentShape(Rectangle())
+      }
+      .font(.caption).buttonStyle(.plain)
+      .help(Self.powerHelp)
+      .accessibilityHint("Inspect the largest share of sampled process energy")
+    }
+  }
+
+  private func header(count: Int) -> some View {
     HStack(spacing: 5) {
       Button {
         expanded.toggle()
@@ -72,7 +112,7 @@ struct PulseProcessList: View {
         if !expanded && order.field != .cpu && order.field != .memory { order.sort(by: .memory) }
       } label: {
         HStack(spacing: 4) {
-          Text(expanded ? "Processes (\(frame.processes.count))" : "Top Processes")
+          Text(expanded ? "Processes (\(count))" : "Top Processes")
           Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2)
         }
         .contentShape(Rectangle())
@@ -81,7 +121,18 @@ struct PulseProcessList: View {
       Button(action: openMonitor) { Image(systemName: "arrow.up.right.square") }
         .accessibilityLabel("Open Activity Monitor").help("Open Activity Monitor")
       Spacer(minLength: 0)
-      if !expanded {
+      if expanded {
+        Button {
+          individual.toggle()
+        } label: {
+          Label(byPID ? "By PID" : "Grouped", systemImage: byPID ? "list.bullet" : "square.stack")
+        }
+        .disabled(!search.isEmpty)
+        .help(
+          search.isEmpty
+            ? "Switch between grouped apps and individual processes"
+            : "Search includes all individual PIDs")
+      } else {
         sortButton(.memory)
         sortButton(.cpu)
         Color.clear.frame(width: 14, height: 1)
@@ -140,7 +191,8 @@ struct PulseProcessList: View {
     .foregroundStyle(active ? .primary : .secondary)
     .accessibilityLabel("Sort by " + field.rawValue)
     .accessibilityValue(active ? (order.descending ? "Descending" : "Ascending") : "")
-    .help(field == .power ? Self.powerHelp : "Sort by " + field.rawValue)
+    .help(
+      field == .power ? Self.powerHelp : field == .cpu ? Self.cpuHelp : "Sort by " + field.rawValue)
   }
 
   private func row(_ process: PulseProcess) -> some View {
@@ -160,17 +212,17 @@ struct PulseProcessList: View {
 
   private func reading(_ process: PulseProcess) -> some View {
     let pinned = order.pins.contains(process.identity)
-    let showing = process.identity == selected
     return Button {
-      selected = showing ? nil : process.identity
+      selected = process.identity
       error = nil
     } label: {
       HStack(spacing: 5) {
         ProcessIcon(process: process, pinned: pinned)
         Text(process.name).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
         if expanded {
-          Text(String(process.id)).foregroundStyle(.secondary).frame(
-            width: width(.pid), alignment: .trailing)
+          Text(process.isExecutableGroup ? "×\(process.members.count)" : String(process.id))
+            .foregroundStyle(.secondary).frame(
+              width: width(.pid), alignment: .trailing)
         }
         Text(PulseFormat.memory(process.bytes)).frame(width: width(.memory), alignment: .trailing)
         Text(process.cpu.map { String(format: "%.1f", $0) } ?? "—")
@@ -182,20 +234,36 @@ struct PulseProcessList: View {
       .font(.system(size: expanded ? 11 : 12))
       .lineLimit(1).minimumScaleFactor(0.8)
       .frame(height: expanded ? 22 : 18)
-      .background { if showing { RoundedRectangle(cornerRadius: 5).fill(.quaternary) } }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .contextMenu { actions(process) }
-    .help("\(process.name) · PID \(String(process.id))")
+    .help(
+      process.isExecutableGroup
+        ? "\(process.name) · \(process.members.count) processes"
+        : "\(process.name) · PID \(String(process.id))"
+    )
     .accessibilityHint("Show details and actions")
   }
 
-  private func details(_ process: PulseProcess) -> some View {
-    let target = PulseProcessControl.inspect(process)
-    return VStack(alignment: .leading, spacing: 5) {
-      Divider()
+  private func closeDetails() {
+    selected = nil
+    selectedMember = nil
+    error = nil
+  }
+
+  private func focus(in group: PulseProcess) -> PulseProcess? {
+    guard let selectedMember else { return group }
+    return group.individualRows.first { $0.identity == selectedMember }
+  }
+
+  private func details(_ process: PulseProcess, group: PulseProcess) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
+        Button(action: closeDetails) {
+          Image(systemName: "chevron.left")
+        }.accessibilityLabel("Back to processes")
+        ProcessIcon(process: process, pinned: order.pins.contains(process.identity))
         Text(process.name).fontWeight(.semibold).lineLimit(2)
         Spacer(minLength: 0)
         pinButton(process).labelStyle(.iconOnly)
@@ -205,21 +273,31 @@ struct PulseProcessList: View {
           Image(systemName: "ellipsis.circle")
         }
         .menuIndicator(.hidden).fixedSize().accessibilityLabel("Process actions")
-        Button {
-          selected = nil
-        } label: {
-          Image(systemName: "xmark")
-        }
-        .accessibilityLabel("Close process details")
       }.buttonStyle(.plain)
-      Text("\(process.category.rawValue) · PID \(String(process.id))")
-      Text("Power share \(power(process))").help(Self.powerHelp)
-      if let parent = target?.parent { Text("Parent · " + parent) }
+      if !group.members.isEmpty {
+        Picker("Inspect", selection: $selectedMember) {
+          Text("All \(group.members.count) processes").tag(PulseProcess.Identity?.none)
+          ForEach(group.members, id: \.identity) { member in
+            Text("\(member.name) · \(String(member.id))").tag(Optional(member.identity))
+          }
+        }.controlSize(.small)
+      }
+      HStack {
+        Text(PulseFormat.memory(process.bytes))
+        Spacer()
+        Text(process.cpu.map { String(format: "%.1f%% CPU", $0) } ?? "— CPU").help(Self.cpuHelp)
+        Spacer()
+        Text("Power \(power(process))").help(Self.powerHelp)
+      }.fontWeight(.medium)
       Text(process.explanation).foregroundStyle(.secondary)
       if let advice = process.recommendation { Text(advice).fontWeight(.medium) }
-      if target == nil {
-        Label("Protected or unavailable", systemImage: "lock")
-          .foregroundStyle(.secondary)
+      if !process.isExecutableGroup {
+        Divider()
+        PulseProcessInspector(process: process).id(process.identity)
+        if PulseProcessControl.inspect(process) == nil {
+          Label("Protected or unavailable", systemImage: "lock")
+            .foregroundStyle(.secondary)
+        }
       }
     }
     .font(.caption).fixedSize(horizontal: false, vertical: true)
@@ -242,12 +320,12 @@ struct PulseProcessList: View {
   @ViewBuilder
   private func actions(_ process: PulseProcess) -> some View {
     Button("Why is this running?") {
-      selected = process.identity
+      if selected == nil { selected = process.identity }
       error = nil
     }
     pinButton(process)
     Button("Copy Name") { copy(process.name) }
-    Button("Copy PID") { copy(String(process.id)) }
+    if !process.isExecutableGroup { Button("Copy PID") { copy(String(process.id)) } }
     Divider()
     if process.bundleID != nil {
       Button("Show in Finder") {
@@ -280,7 +358,10 @@ struct PulseProcessList: View {
   }
 
   private func submit(_ request: PulseProcessControl.Request) {
-    guard let process = frame.processes.first(where: { $0.identity == request.target.identity }),
+    guard
+      let process = frame.processes.flatMap(\.individualRows).first(where: {
+        $0.identity == request.target.identity
+      }),
       request.target.execute(request.action, process: process)
     else {
       error =

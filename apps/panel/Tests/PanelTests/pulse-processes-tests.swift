@@ -18,19 +18,22 @@ struct PulseProcessesTests {
     let first = sampler.sample(
       [10: reading(5), 11: reading(10, parent: 10), 12: reading(0, parent: 11)],
       apps: apps, now: 100)
-    #expect(
-      first == [
-        PulseProcess(
-          id: 10, name: "Editor", bytes: 300, cpu: nil, start: 5, category: .app, helpers: 2)
-      ])
+    #expect(first.count == 1)
+    #expect(first.first?.id == 10)
+    #expect(first.first?.name == "Editor")
+    #expect(first.first?.category == .app)
+    #expect(first.first?.helpers == 2)
+    #expect(first.first?.bytes == 300)
+    #expect(first.first?.cpu == nil)
+    #expect(first.first?.members.map(\.id) == [10, 11, 12])
     let second = sampler.sample(
       [10: reading(85, system: 10), 11: reading(65, parent: 10), 12: reading(5, parent: 11)],
       apps: apps, now: 200)
-    #expect(
-      second == [
-        PulseProcess(
-          id: 10, name: "Editor", bytes: 300, cpu: 150, start: 5, category: .app, helpers: 2)
-      ])
+    #expect(second.count == 1)
+    #expect(second.first?.identity == first.first?.identity)
+    #expect(second.first?.bytes == 300)
+    #expect(second.first?.cpu == 150)
+    #expect(second.first?.members.compactMap(\.cpu) == [90, 55, 5])
   }
 
   @Test func nearestAppOwnsItsHelpersAndStandaloneProcessesStaySeparate() {
@@ -45,7 +48,11 @@ struct PulseProcessesTests {
       rows.sorted { $0.id < $1.id } == [
         PulseProcess(id: 10, name: "Terminal", bytes: 100, cpu: nil, start: 5, category: .app),
         PulseProcess(
-          id: 11, name: "Editor", bytes: 200, cpu: nil, start: 5, category: .app, helpers: 1),
+          id: 11, name: "Editor", bytes: 200, cpu: nil, start: 5, category: .app,
+          members: [
+            PulseProcess(id: 11, name: "Editor", bytes: 100, cpu: nil, start: 5, category: .app),
+            PulseProcess(id: 12, name: "worker", bytes: 100, cpu: nil, start: 5),
+          ]),
         PulseProcess(id: 13, name: "worker", bytes: 100, cpu: nil, start: 5),
         PulseProcess(id: 14, name: "worker", bytes: 100, cpu: nil, start: 2),
       ])

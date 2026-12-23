@@ -1,4 +1,5 @@
 import Foundation
+import IOKit
 import IOKit.ps
 
 struct PulseNativeBattery: Sendable {
@@ -15,12 +16,36 @@ struct PulseNativeBattery: Sendable {
           as? [String: Any], keys[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
         keys[kIOPSIsPresentKey] as? Bool != false
       else { continue }
+      let data = value("BatteryData") as? [String: Any]
+      let temperature = centidegrees(
+        direct: value("Temperature") as? Double, battery: data, pack: packData())
       return Self(
-        keys: keys, data: value("BatteryData") as? [String: Any],
-        cycles: value("CycleCount") as? Int, centidegrees: value("Temperature") as? Double,
+        keys: keys, data: data,
+        cycles: value("CycleCount") as? Int, centidegrees: temperature,
         reportedCapacity: PulseBatteryCapacity.current())
     }
     return nil
+  }
+
+  // vx-bot/NOTE: Some Macs publish live temperature only on the battery pack.
+  // Do not substitute its lifetime average or temperature at last shutdown.
+  private static func packData() -> [String: Any]? {
+    let pack = IOServiceGetMatchingService(
+      kIOMainPortDefault, IOServiceMatching("AppleSmartBatteryPack"))
+    guard pack != IO_OBJECT_NULL else { return nil }
+    defer { IOObjectRelease(pack) }
+    return IORegistryEntryCreateCFProperty(pack, "BatteryData" as CFString, kCFAllocatorDefault, 0)?
+      .takeRetainedValue() as? [String: Any]
+  }
+
+  static func centidegrees(
+    direct: Double?, battery: [String: Any]?, pack: @autoclosure () -> [String: Any]?
+  ) -> Double? {
+    func valid(_ value: Double?) -> Double? {
+      value.flatMap { (100...10000).contains($0) ? $0 : nil }
+    }
+    return valid(direct) ?? valid(battery?["Temperature"] as? Double)
+      ?? valid(pack()?["Temperature"] as? Double)
   }
 
   init?(

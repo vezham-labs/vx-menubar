@@ -59,7 +59,8 @@ struct PulseProcessControlTests {
     #expect(high.explanation.contains("displays"))
     #expect(high.highCPU)
     #expect(high.recommendation?.contains("CPU") == true)
-    var helper = PulseProcess(id: 101, name: "Editor", bytes: 1, cpu: 3, category: .app, helpers: 2)
+    var helper = PulseProcess(
+      id: 101, name: "Editor", bytes: 1, cpu: 3, category: .app, members: [high, high, high])
     #expect(helper.explanation.contains("2 helper processes"))
     #expect(!helper.highCPU)
     #expect(helper.recommendation == nil)

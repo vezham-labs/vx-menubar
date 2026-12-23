@@ -32,6 +32,8 @@ struct PulseMenuSampler {
     }
     if due(.gpu, at: tick) { sample.gpu = PulseSampler.gpuUsage() }
     if due(.temperature, at: tick) { sample.temperature = thermometer?.read() }
+    if due(.fanSpeed, at: tick) { sample.fanRPM = PulseSMC.fastestFan() }
+    if due(.systemPower, at: tick) { sample.systemWatts = PulseSensors.systemPower() }
     if due(.disk, at: tick) || due(.usedDisk, at: tick) {
       let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [
         .volumeAvailableCapacityKey, .volumeTotalCapacityKey,
