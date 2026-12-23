@@ -29,6 +29,10 @@ final class PanelModel: ObservableObject {
   let shortcuts: ShortcutModel
   var openPreferences: () -> Void = {}
   private let defaults: UserDefaults
+  private static let speedKey = "panel.showNetworkSpeed"
+  @Published var showNetworkSpeed: Bool {
+    didSet { defaults.set(showNetworkSpeed, forKey: Self.speedKey) }
+  }
   private let preferences: Preferences<PanelOptions>
   private var shouldRestore = false
   private var waitingForMenu = false
@@ -52,6 +56,7 @@ final class PanelModel: ObservableObject {
   let hud = LevelHUD()
   init(defaults: UserDefaults = .standard, launch: Bool = false) {
     self.defaults = defaults
+    showNetworkSpeed = defaults.object(forKey: Self.speedKey) as? Bool ?? true
     link = LinkModel(defaults: defaults)
     shortcuts = ShortcutModel(defaults: defaults)
     preferences = Preferences(defaults: defaults, key: "panel.options")

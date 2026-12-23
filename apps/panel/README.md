@@ -69,6 +69,12 @@ Before enabling **Write only**, verify that the monitor accepts the command but 
 
 Custom shortcuts and optional F14/F15 brightness keys work independently of the **Media Keys** switch. Use **Record** to assign a shortcut, Escape to cancel or Delete to clear it. Dedicated built-in and external brightness shortcuts override the general target.
 
+### Network speed
+
+Panel shows download (↓) and upload (↑) beside its menu bar icon. Turn this off in **Preferences → Menu → Show network speed in the menu bar**. Hiding the icon also stops sampling.
+
+The numbers show bytes per second on this Mac’s primary network interface, including local transfers. Panel samples macOS counters about once a second without sending test traffic. A dash means Panel is waiting for a measurement, for example after a connection change or wake. These rates measure current activity and can be zero on a fast connection.
+
 ### Menu
 
 Show the menu bar icon always, only with external displays, only when sliders are available, or hide it. The icon stays visible during Link sessions. Set the settings button to text, an icon, or hidden. Right-click the menu bar icon or open Panel again from Finder to return to Preferences.

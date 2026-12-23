@@ -21,6 +21,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   private let model = PanelModel(launch: true)
   private var preferencesWindow: NSWindow?
   private var item: NSStatusItem?
+  private var networkSpeed: NetworkSpeedDisplay?
   private var state: AnyCancellable?
   private var visibility: AnyCancellable?
   private var window: ControlWindow?
@@ -39,6 +40,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     self.item = item
     guard let button = item.button else { return }
+    networkSpeed = NetworkSpeedDisplay(button: button)
     button.target = self
     button.action = #selector(togglePanel)
     button.sendAction(on: [.leftMouseDown, .rightMouseDown])
@@ -70,6 +72,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
       window != nil || model.menuIconVisible || !model.link.attention.isEmpty
       || model.link.pausedAll
     if item.isVisible != visible { item.isVisible = visible }
+    networkSpeed?.setEnabled(visible && model.showNetworkSpeed)
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
@@ -96,6 +99,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    networkSpeed?.setEnabled(false)
     model.link.shutdown()
     model.shortcuts.deactivate()
     for screen in model.screens { screen.stop() }
