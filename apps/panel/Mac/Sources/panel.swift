@@ -56,8 +56,13 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     networkSpeed?.onCPU = { [weak self] load in
       guard let self else { return }
       lastCPU = load
-      if let owner = self.item?.button, pulseSymbol.superview != nil {
-        pulseSymbol.show(on: owner, load: load)
+      if let owner = self.item?.button, pulseSymbol.superview != nil,
+        let character = model.pulseOptions.menuCharacter, let load,
+        model.pulseOptions.animateIcon && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      {
+        pulseSymbol.show(
+          on: owner, character: character, reversed: model.pulseOptions.reverseIcon == true,
+          playing: true, load: load)
       }
     }
     motionSettings = NSWorkspace.shared.notificationCenter.publisher(
@@ -106,15 +111,18 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     let help = model.showNetworkSpeed ? title + "\nDownload on top, upload below" : title
     if item.button?.toolTip != help { item.button?.toolTip = help }
     let icon = options.showIcon || (options.metrics.isEmpty && !model.showNetworkSpeed)
+    let character = visible && icon && !attention && !cup ? options.menuCharacter : nil
     let animate =
-      visible && options.animateIcon && icon && !attention && !cup
+      character != nil && options.animateIcon
       && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    if animate, let button = item.button {
-      pulseSymbol.show(on: button, load: lastCPU)
+    if let character, let button = item.button {
+      pulseSymbol.show(
+        on: button, character: character, reversed: options.reverseIcon == true,
+        playing: animate, load: lastCPU)
     } else {
       pulseSymbol.hide()
     }
-    if !attention && !animate {
+    if !attention && character == nil {
       let name =
         cup
         ? "cup.and.saucer.fill"

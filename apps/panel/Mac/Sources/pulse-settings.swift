@@ -33,6 +33,8 @@ struct PulseOptions: Codable, Equatable {
   private var slots = Array(repeating: PulseMetric.none, count: PulseMetric.limit)
   var metrics: [PulseMetric] { PulseMetric.selected(slots) }
   var animateIcon = false
+  var menuCharacter: PulseCharacter?
+  var reverseIcon: Bool?
 
   func metric(at index: Int) -> PulseMetric {
     slots.indices.contains(index) ? slots[index] : .none
@@ -81,7 +83,7 @@ struct PulseSettings: View {
           "Choose up to four different readings. Network speeds stay stacked. A dash means a sensor is unavailable. Accessory battery shows the lowest reported Bluetooth level."
         ).supporting()
         Toggle("Show Panel icon beside readings", isOn: $model.pulseOptions.showIcon)
-        Toggle("Animate icon with CPU usage", isOn: $model.pulseOptions.animateIcon)
+        PulseCharacterSettings(options: $model.pulseOptions)
           .disabled(
             !model.pulseOptions.showIcon
               && (!model.pulseOptions.metrics.isEmpty || model.showNetworkSpeed))
@@ -112,11 +114,11 @@ struct PulseSettings: View {
         Toggle("Show a coffee cup while active", isOn: $model.pulseOptions.showCup)
         if model.pulseOptions.mode == .desk {
           Text(
-            "Connect power, an external display, keyboard and mouse. macOS controls lid sleep. Awake stops if power or the display disconnects, or the Mac gets too hot."
+            "Connect power, an external display, keyboard and mouse. macOS controls lid sleep. Awake pauses if power or the display disconnects or the Mac overheats. It resumes when all three conditions recover."
           ).supporting()
         } else {
           Text(
-            "Applies the next time you start Awake. Closing the lid, manual sleep and low battery can still put the Mac to sleep."
+            "Awake pauses at 10% battery or under serious thermal pressure and resumes when power and temperature recover. Closing the lid or choosing Sleep still works."
           ).supporting()
         }
       }
@@ -125,7 +127,7 @@ struct PulseSettings: View {
           ForEach(CleaningDuration.allCases, id: \.self) { Text($0.title).tag($0) }
         }
         Text(
-          "Cover all displays for cleaning. Hold the onscreen control to exit, or press Esc to finish immediately. Panel uses existing Accessibility access to suppress brightness and volume keys."
+          "Cover all displays for cleaning. Hold the onscreen control to exit, or press Esc to finish immediately. With Accessibility access, Panel suppresses media, Fn and Dictation keys when macOS delivers them."
         ).supporting()
       }
     }

@@ -1,10 +1,100 @@
 import AppKit
-import Symbols
+import SwiftUI
+
+enum PulseCharacter: String, CaseIterable, Codable {
+  case waveform = "Waveform"
+  case hare = "Hare"
+  case bird = "Bird"
+  case runner = "Runner"
+  case fan = "Fan"
+
+  var symbol: String {
+    switch self {
+    case .waveform: "waveform"
+    case .hare: "hare.fill"
+    case .bird: "bird.fill"
+    case .runner: "figure.run"
+    case .fan: "fanblades.fill"
+    }
+  }
+}
+
+private struct PulseGlyph: View, Equatable {
+  let character: PulseCharacter
+  let reversed: Bool
+  let speed: Double?
+
+  var body: some View {
+    let options = SymbolEffectOptions.repeating.speed(speed ?? 1)
+    let glyph = Image(systemName: character.symbol).resizable().scaledToFit()
+    Group {
+      switch character {
+      case .waveform:
+        glyph.symbolEffect(.variableColor.iterative, options: options, isActive: speed != nil)
+      case .fan:
+        glyph.symbolEffect(.rotate, options: options, isActive: speed != nil)
+      case .hare, .bird, .runner:
+        glyph.symbolEffect(.wiggle.forward, options: options, isActive: speed != nil)
+      }
+    }
+    .scaleEffect(x: reversed ? -1 : 1, y: 1)
+    .symbolRenderingMode(.monochrome)
+    .frame(width: 18, height: 16)
+    .accessibilityHidden(true)
+  }
+}
+
+struct PulseCharacterSettings: View {
+  @Binding var options: PulseOptions
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    Picker(
+      "Menu bar icon",
+      selection: Binding(
+        get: { options.menuCharacter },
+        set: {
+          options.menuCharacter = $0
+          options.animateIcon = $0 != nil
+        })
+    ) {
+      Label("Panel / Link", systemImage: "slider.vertical.3").tag(PulseCharacter?.none)
+      ForEach(PulseCharacter.allCases, id: \.self) { icon in
+        Label(icon.rawValue, systemImage: icon.symbol).tag(Optional(icon))
+      }
+    }
+    if let icon = options.menuCharacter {
+      HStack {
+        PulseGlyph(
+          character: icon, reversed: options.reverseIcon == true,
+          speed: options.animateIcon && !reduceMotion ? 1 : nil)
+        Text(icon.rawValue)
+        Spacer()
+        Button {
+          options.reverseIcon = options.reverseIcon != true
+        } label: {
+          Image(systemName: "arrow.left.and.right")
+        }.accessibilityLabel("Flip direction").help("Flip direction")
+        Button {
+          options.animateIcon.toggle()
+        } label: {
+          Label(
+            options.animateIcon ? "Pause" : "Play",
+            systemImage: options.animateIcon ? "pause.fill" : "play.fill")
+        }.disabled(reduceMotion)
+      }.buttonStyle(.glass).controlSize(.small)
+      Text(
+        reduceMotion
+          ? "Reduce Motion keeps the icon still." : "The icon moves faster as CPU usage rises."
+      ).supporting()
+    }
+  }
+}
 
 // vx-bot/NOTE: Keep the status button itself responsible for input, layout and accessibility.
 @MainActor
-final class PulseSymbol: NSImageView {
-  private var speed: Double?
+final class PulseSymbol: NSView {
+  private var host: NSHostingView<PulseGlyph>?
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -18,11 +108,20 @@ final class PulseSymbol: NSImageView {
     }
   }
 
-  func show(on button: NSStatusBarButton, load: Double?) {
+  func show(
+    on button: NSStatusBarButton, character: PulseCharacter, reversed: Bool,
+    playing: Bool, load: Double?
+  ) {
+    let glyph = PulseGlyph(
+      character: character, reversed: reversed, speed: playing ? Self.cadence(load) : nil)
     if superview == nil {
       setAccessibilityElement(false)
-      image = NSImage(systemSymbolName: "waveform", accessibilityDescription: nil)
-      imageScaling = .scaleProportionallyUpOrDown
+      let view = NSHostingView(rootView: glyph)
+      view.frame = bounds
+      view.autoresizingMask = [.width, .height]
+      view.sizingOptions = []
+      addSubview(view)
+      host = view
       translatesAutoresizingMaskIntoConstraints = false
       button.addSubview(self)
       NSLayoutConstraint.activate([
@@ -37,17 +136,12 @@ final class PulseSymbol: NSImageView {
       spacer.accessibilityDescription = "Panel Pulse"
       button.image = spacer
     }
-    let next = Self.cadence(load)
-    guard next != speed else { return }
-    speed = next
-    removeAllSymbolEffects(animated: false)
-    addSymbolEffect(.variableColor.iterative, options: .repeating.speed(next))
+    if host?.rootView != glyph { host?.rootView = glyph }
   }
 
   func hide() {
-    guard superview != nil else { return }
-    removeAllSymbolEffects(animated: false)
+    host?.removeFromSuperview()
+    host = nil
     removeFromSuperview()
-    speed = nil
   }
 }
