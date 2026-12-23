@@ -163,7 +163,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   func applicationWillTerminate(_ notification: Notification) {
     model.lag.shutdown()
     model.alerts.shutdown()
-    model.cleaner.stop(restore: false)
+    model.cleaner.stop(.quit, restore: false)
     model.pulse.tools.shutdown()
     networkSpeed?.setEnabled(false)
     model.link.shutdown()

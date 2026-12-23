@@ -57,6 +57,27 @@ struct PulseOptionTests {
         == "\tCPU 11%\t↓ 500 B/s\n\tRAM 67%\t↑ 100 B/s")
   }
 
+  @Test func screenNotificationsOnlyEndCleaningWhenCoverageChanges() {
+    let air = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let dell = CGRect(x: 1440, y: 0, width: 2560, height: 1440)
+    let layout: [CGDirectDisplayID: CGRect] = [1: air, 2: dell]
+    #expect(!PulseScreen.layoutChanged(from: layout, to: [2: dell, 1: air]))
+    #expect(PulseScreen.layoutChanged(from: layout, to: [1: air]))
+    #expect(PulseScreen.layoutChanged(from: layout, to: [1: air, 2: dell.offsetBy(dx: 0, dy: 1)]))
+    #expect(PulseScreen.layoutChanged(from: layout, to: [1: air, 3: dell]))
+    #expect(PulseScreen.layoutChanged(from: [:], to: [:]))
+  }
+
+  @Test func cleaningCountdownRoundsUpAndStopsAtTheDeadline() {
+    let start = ContinuousClock.now
+    let end = start + .seconds(CleaningDuration.minute.rawValue)
+    #expect(PulseScreen.secondsLeft(until: end, now: start) == 60)
+    #expect(PulseScreen.secondsLeft(until: end, now: start + .seconds(32)) == 28)
+    #expect(PulseScreen.secondsLeft(until: end, now: end - .milliseconds(5)) == 1)
+    #expect(PulseScreen.secondsLeft(until: end, now: end) == 0)
+    #expect(PulseScreen.secondsLeft(until: end, now: end + .seconds(1)) == 0)
+  }
+
   @Test func cleaningLeavesPowerAndPlaybackKeysAlone() {
     #expect([0, 1, 2, 3, 7, 21, 22, 23].allSatisfy(PulseScreen.blocks))
     #expect([6, 10, 16, 17, 18].allSatisfy { !PulseScreen.blocks($0) })
