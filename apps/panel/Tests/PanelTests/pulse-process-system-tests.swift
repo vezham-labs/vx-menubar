@@ -7,37 +7,38 @@ struct PulseProcessSystemTests {
   private typealias Sample = PulseProcessSystem
   private let task = Sample.Identity(uid: 88, name: "WindowServer", started: 1_234_567)
 
-  private func decode(_ body: String, includeCPU: Bool = true) throws -> Sample {
+  private func decode(_ body: String, includeRates: Bool = true) throws -> Sample {
     try #require(
       Sample.decode(
-        Data(("Processes: 685 total\nPID UID    MEM  %CPU\n" + body).utf8),
-        started: Date(timeIntervalSince1970: 20), includeCPU: includeCPU
+        Data(("Processes: 685 total\nPID UID    MEM  %CPU POWER\n" + body).utf8),
+        started: Date(timeIntervalSince1970: 20), includeRates: includeRates
       ) { _ in task })
   }
 
   @Test func firstReportProvidesMemoryAndSuppressesUnreliableCPU() throws {
     let sample = try decode(
       """
-      431 88 844M 34.7
-      431 88 900M 0.0
-      452 88 1.25G 8.3
-      454 88 48K 0.0
-      455 88 N/A 8.5
-      457 88 NaNM 8.5
-      458 88 -2G 8.5
-      459 88 24M 8.5 extra
-      460 88 0B 0.0
-      0 88 53M 2.2
-      1 88 2M 1.0
-      461 501 7G 40.0
-      462 0 1G 6.0
-      """, includeCPU: false)
+      431 88 844M 34.7 0.1
+      431 88 900M 0.0 0.1
+      452 88 1.25G 8.3 0.1
+      454 88 48K 0.0 0.1
+      455 88 N/A 8.5 0.1
+      457 88 NaNM 8.5 0.1
+      458 88 -2G 8.5 0.1
+      459 88 24M 8.5 extra 0.1
+      460 88 0B 0.0 0.1
+      0 88 53M 2.2 0.1
+      1 88 2M 1.0 0.1
+      461 501 7G 40.0 0.1
+      462 0 1G 6.0 0.1
+      """, includeRates: false)
     let rows = sample.rows(excluding: [:]) { _ in task }
     #expect(rows.map(\.id) == [431, 452, 454])
     #expect(rows.map(\.bytes) == [844 * 1_048_576, 1_342_177_280, 49_152])
     #expect(
       rows.allSatisfy {
         $0.isSystemSnapshot && $0.category == .system && $0.cpu == nil && $0.power == nil
+          && $0.powerScore == nil
       })
     #expect(rows.allSatisfy { PulseProcessControl.inspect($0) == nil })
     #expect(PulseProcess.topDrain(in: rows) == nil)
@@ -45,29 +46,30 @@ struct PulseProcessSystemTests {
 
   @Test func headerRequiresNumericColumnsInTheReportedOrder() {
     for header in [
-      "PID UID MEM", "PID MEM UID %CPU", "PID UID MEM CPU", "PID UID MEM %CPU COMMAND",
+      "PID UID MEM", "PID UID MEM %CPU", "PID MEM UID %CPU POWER", "PID UID MEM CPU POWER",
+      "PID UID MEM %CPU COMMAND",
     ] {
-      #expect(Sample.parse(Data(header.utf8), started: .now, includeCPU: true) == nil)
+      #expect(Sample.parse(Data(header.utf8), started: .now, includeRates: true) == nil)
     }
   }
 
   @Test func numericColumnsAcceptPaddingAndMarkersWithoutAcceptingMalformedFields() throws {
     let report =
-      "ignored\n\tPID  UID\tMEM\t%CPU  \r\n"
-      + "  123\t88  0.125M+\t12.75 \r\n"
-      + "124 88 4B- 0.03125\n"
-      + "125 88 1K 3.2.1\n"
-      + "126 88 1K .\n"
-      + "127 88 1..2M 0.0\n"
-      + "128 88 2e1M 0.0\n"
-      + "129 88 4M 1.0 extra\n"
-      + "999999999999999999999999 88 1K 1.0\n"
-      + "130 999999999999999999999999 1K 1.0\n"
-      + "131 88 1000000T 0.0\n"
-      + "132 88 1K 1.0000000000000001"
+      "ignored\n\tPID  UID\tMEM\t%CPU  POWER  \r\n"
+      + "  123\t88  0.125M+\t12.75 12.8 \r\n"
+      + "124 88 4B- 0.03125 0.0\n"
+      + "125 88 1K 3.2.1 0.0\n"
+      + "126 88 1K . 0.0\n"
+      + "127 88 1..2M 0.0 0.0\n"
+      + "128 88 2e1M 0.0 0.0\n"
+      + "129 88 4M 1.0 extra 0.0\n"
+      + "999999999999999999999999 88 1K 1.0 0.0\n"
+      + "130 999999999999999999999999 1K 1.0 0.0\n"
+      + "131 88 1000000T 0.0 0.0\n"
+      + "132 88 1K 1.0000000000000001 0.0"
     var lookedUp: [Int32] = []
     let sample = try #require(
-      Sample.decode(Data(report.utf8), started: .now, includeCPU: true) { pid in
+      Sample.decode(Data(report.utf8), started: .now, includeRates: true) { pid in
         lookedUp.append(pid)
         return task
       })
@@ -77,11 +79,11 @@ struct PulseProcessSystemTests {
   }
 
   @Test func skippedUserRowsStillDetermineSystemRank() throws {
-    let users = (1...31).map { "\($0 + 100) 501 1M 0" }.joined(separator: "\n")
-    let report = "PID UID MEM %CPU\n\(users)\n  \t\n450 88 1M 0\n451 88 1M 0"
+    let users = (1...31).map { "\($0 + 100) 501 1M 0 0" }.joined(separator: "\n")
+    let report = "PID UID MEM %CPU POWER\n\(users)\n  \t\n450 88 1M 0 0\n451 88 1M 0 0"
     var lookedUp: [Int32] = []
     let sample = try #require(
-      Sample.decode(Data(report.utf8), started: .now, includeCPU: false) { pid in
+      Sample.decode(Data(report.utf8), started: .now, includeRates: false) { pid in
         lookedUp.append(pid)
         return task
       })
@@ -127,22 +129,23 @@ struct PulseProcessSystemTests {
   @Test func changeMarkersPreserveTheCurrentFootprintAndMeasuredCPU() throws {
     let sample = try decode(
       """
-      431 88 844M- 34.7
-      432 88 1.25G+ 0.0
-      433 88 2577K 86.2
-      434 88 2577K++ 1.7
-      435 88 8M+- 1.8
+      431 88 844M- 34.7 34.9
+      432 88 1.25G+ 0.0 0.1
+      433 88 2577K 86.2 86.7
+      434 88 2577K++ 1.7 0.1
+      435 88 8M+- 1.8 0.1
       """)
     let rows = sample.rows(excluding: [:]) { _ in task }
     #expect(rows.map(\.id) == [431, 432, 433])
     #expect(rows.map(\.bytes) == [844 * 1_048_576, 1_342_177_280, 2577 * 1024])
     #expect(rows.compactMap(\.cpu) == [34.7, 0.0, 86.2])
+    #expect(rows.compactMap(\.powerScore) == [34.9, 0.1, 86.7])
     #expect(rows.allSatisfy { $0.power == nil && PulseProcessControl.inspect($0) == nil })
   }
 
   @Test func invalidCPUIsUnavailableAndDoesNotRemoveMemory() throws {
     for invalid in ["N/A", "-1.0", "NaN", "infinity", "999999.0", "1,5", "3.4+"] {
-      let sample = try decode("431 88 844M \(invalid)")
+      let sample = try decode("431 88 844M \(invalid) 0.2")
       let row = try #require(sample.rows(excluding: [:]) { _ in task }.first)
       #expect(row.cpu == nil)
       #expect(row.bytes == 844 * 1_048_576)
@@ -150,7 +153,7 @@ struct PulseProcessSystemTests {
   }
 
   @Test func nativeReadingsTakePrecedenceAndExpiredOrRecycledRowsDisappear() throws {
-    let sample = try decode("431 88 844M 34.7")
+    let sample = try decode("431 88 844M 34.7 35.1")
     let native = PulseProcesses.Reading(
       parent: 1, name: "WindowServer", start: 33, bytes: 2, user: 0, system: 0)
     #expect(sample.rows(excluding: [431: native]) { _ in task }.isEmpty)
@@ -165,8 +168,9 @@ struct PulseProcessSystemTests {
         == 1)
     #expect(sample.rows(excluding: [:], now: sample.sampled + .seconds(4)) { _ in task }.isEmpty)
     let replaced = Sample.decode(
-      Data("PID UID MEM %CPU\n431 88 844M 34.7".utf8), started: Date(timeIntervalSince1970: 1),
-      includeCPU: true
+      Data("PID UID MEM %CPU POWER\n431 88 844M 34.7 35.1".utf8),
+      started: Date(timeIntervalSince1970: 1),
+      includeRates: true
     ) { _ in task }
     #expect(replaced?.entries.isEmpty == true)
   }
@@ -196,11 +200,12 @@ struct PulseProcessSystemTests {
   }
 
   @Test func onlyValidatedSessionsExtendTheFirst32MemoryRows() throws {
-    let first = (200..<232).map { "\($0) 88 48M 0.0" }
+    let first = (200..<232).map { "\($0) 88 48M 0.0 0.0" }
     let rest = [
-      "440 88 24M 0.0", "441 0 14M 0.0", "442 0 2600K+ 1.5", "443 502 100K 0.0", "444 0 31K 0.0",
+      "440 88 24M 0.0 0.1", "441 0 14M 0.0 0.1", "442 0 2600K+ 1.5 0.1", "443 502 100K 0.0 0.1",
+      "444 0 31K 0.0 0.1",
     ]
-    let report = (["PID UID MEM %CPU"] + first + rest).joined(separator: "\n")
+    let report = (["PID UID MEM %CPU POWER"] + first + rest).joined(separator: "\n")
     let session = Sample.Identity(
       uid: 0, name: "login", started: 40, sessionParent: 20, parentStarted: 30)
     func identify(_ pid: Int32) -> Sample.Identity? {
@@ -210,7 +215,7 @@ struct PulseProcessSystemTests {
       return task
     }
     let sample = try #require(
-      Sample.decode(Data(report.utf8), started: .now, includeCPU: true, identify: identify))
+      Sample.decode(Data(report.utf8), started: .now, includeRates: true, identify: identify))
     let rows = sample.rows(excluding: [:], identify: identify)
     #expect(rows.count == 33)
     #expect(rows.first { $0.id == 442 }?.cpu == 1.5)

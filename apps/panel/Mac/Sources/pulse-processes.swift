@@ -18,6 +18,8 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   let bytes: UInt64
   let cpu: Double?
   var power: Double?
+  var powerScore: Double?
+  var partialPowerScore = false
   var start: UInt64 = 0
   var category: Category = .process
   var bundleID: String?
@@ -55,6 +57,11 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
     rows.lazy.filter { ($0.power ?? 0) > 0 }.max { a, b in
       a.power == b.power ? a.id > b.id : (a.power ?? 0) < (b.power ?? 0)
     }
+  }
+
+  var scoreText: String {
+    guard let powerScore, powerScore.isFinite, powerScore >= 0 else { return "—" }
+    return (partialPowerScore ? "≥" : "") + String(format: "%.1f", powerScore)
   }
 
   var identity: Identity { Identity(pid: id, start: start) }
@@ -164,7 +171,8 @@ struct PulseProcessOrder {
     case pid = "PID"
     case memory = "Memory"
     case cpu = "% CPU"
-    case power = "Power"
+    case power = "Share"
+    case powerScore = "Power"
   }
 
   private(set) var field: Field
@@ -209,9 +217,11 @@ struct PulseProcessOrder {
       }
     case .pid:
       return descending ? a.id > b.id : a.id < b.id
-    case .cpu, .power:
-      let x = field == .cpu ? a.cpu : a.power
-      let y = field == .cpu ? b.cpu : b.power
+    case .cpu, .power, .powerScore:
+      let key: KeyPath<PulseProcess, Double?> =
+        field == .cpu ? \.cpu : field == .powerScore ? \.powerScore : \.power
+      let x = a[keyPath: key]
+      let y = b[keyPath: key]
       if let x, let y, x != y { return descending ? x > y : x < y }
       if (x == nil) != (y == nil) { return y == nil }
     case .memory:
@@ -276,7 +286,7 @@ struct PulseProcesses: Sendable {
     var rows = sample(
       current, apps: apps, now: mach_absolute_time(), bundles: bundles,
       accessories: accessories, appPaths: appPaths, protectedRows: live.rows,
-      sessionParents: live.parents)
+      sessionParents: live.parents, report: report)
     activity.update(&rows, readings: current, at: .now, systemSampledAt: report?.sampled)
     return rows
   }
@@ -312,7 +322,7 @@ struct PulseProcesses: Sendable {
     _ current: [Int32: Reading], apps: [Int32: String], now: UInt64,
     bundles: [Int32: String] = [:], accessories: Set<Int32> = [],
     appPaths: [Int32: String] = [:], protectedRows: [PulseProcess] = [],
-    sessionParents: [Int32: Int32] = [:]
+    sessionParents: [Int32: Int32] = [:], report: PulseProcessSystem? = nil
   ) -> [PulseProcess] {
     defer {
       previous = current
@@ -337,6 +347,7 @@ struct PulseProcesses: Sendable {
       readings: current, apps: apps, bundles: bundles, accessories: accessories, appPaths: appPaths,
       sessions: sessions)
     var rows = [Int32: [PulseProcess]]()
+    let scoreTime = ContinuousClock.now
     var measuredEnergy = 0.0
     for (pid, process) in current {
       let name = apps[pid] ?? process.name
@@ -359,7 +370,8 @@ struct PulseProcesses: Sendable {
         }
       }
       let row = PulseProcess(
-        id: pid, name: name, bytes: process.bytes, cpu: cpu, power: energy, start: process.start,
+        id: pid, name: name, bytes: process.bytes, cpu: cpu, power: energy,
+        powerScore: report?.score(for: pid, reading: process, now: scoreTime), start: process.start,
         category: apps[pid] != nil ? .app : process.systemOwned ? .system : .process,
         bundleID: bundles[pid])
       rows[groups.owner(of: pid), default: []].append(row)
@@ -382,12 +394,15 @@ struct PulseProcesses: Sendable {
       let root = members.first { $0.id == owner } ?? members[0]
       let cpu = members.compactMap(\.cpu)
       let power = members.compactMap(\.power)
+      let scores = members.compactMap(\.powerScore)
       let serviceURL = groups.serviceURLs[root.id]
       return PulseProcess(
         id: root.id, name: serviceURL?.deletingPathExtension().lastPathComponent ?? root.name,
         bytes: members.reduce(0) { $0 + $1.bytes },
         cpu: cpu.isEmpty ? nil : cpu.reduce(0, +),
         power: power.isEmpty ? nil : power.reduce(0, +),
+        powerScore: scores.isEmpty ? nil : scores.reduce(0, +),
+        partialPowerScore: !scores.isEmpty && scores.count < members.count,
         start: root.start, category: root.category, bundleID: root.bundleID, members: members,
         serviceURL: serviceURL, memoryPending: members.contains(where: \.memoryPending))
     }

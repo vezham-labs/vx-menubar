@@ -95,7 +95,7 @@ struct PulseProcessSessionTests {
     #expect(first.memberBreakdown.first(where: { $0.name == "login" })?.memoryPending == true)
     let frame = try #require(
       PulseProcessSystem.decode(
-        Data("PID UID MEM %CPU\n30 0 2M+ 0.1\n".utf8), started: .now, includeCPU: true,
+        Data("PID UID MEM %CPU POWER\n30 0 2M+ 0.1 0.2\n".utf8), started: .now, includeRates: true,
         identify: identify))
     let measured = PulseProcesses.protectedTasks(in: inputs, report: frame, identify: identify)
     let next = try #require(

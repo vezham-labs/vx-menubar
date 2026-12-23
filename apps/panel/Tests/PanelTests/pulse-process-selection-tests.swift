@@ -10,10 +10,11 @@ struct PulseProcessSelectionTests {
         PulseProcess(
           id: Int32(id), name: "Worker \(id % 4)", bytes: UInt64(id % 5),
           cpu: id.isMultiple(of: 3) ? nil : Double(id % 6),
-          power: id.isMultiple(of: 2) ? nil : Double(id % 3), start: UInt64(id)))
+          power: id.isMultiple(of: 2) ? nil : Double(id % 3),
+          powerScore: id.isMultiple(of: 4) ? nil : Double(id % 7), start: UInt64(id)))
     }
 
-    for field in [PulseProcessOrder.Field.memory, .cpu, .power, .pid, .name] {
+    for field in [PulseProcessOrder.Field.memory, .cpu, .power, .powerScore, .pid, .name] {
       var order = PulseProcessOrder(field: field)
       for pinned in [false, true] {
         if pinned {

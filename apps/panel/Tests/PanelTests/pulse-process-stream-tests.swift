@@ -4,9 +4,9 @@ import Testing
 @testable import Panel
 
 struct PulseProcessStreamTests {
-  private let header = "PID    UID   MEM    %CPU\n"
-  private let first = "431    88    844M   3.2\n"
-  private let second = "452    0     48K    0.0\n"
+  private let header = "PID    UID   MEM    %CPU   POWER\n"
+  private let first = "431    88    844M   3.2    3.4\n"
+  private let second = "452    0     48K    0.0    0.0\n"
 
   private func summary(_ count: Int) -> String {
     "Processes: \(count) total, 1 running, \(count - 1) sleeping, 3022 threads\n"
@@ -71,6 +71,7 @@ struct PulseProcessStreamTests {
       header,
       summary(1),
       summary(1) + "PID UID MEM\n",
+      summary(1) + "PID UID MEM %CPU\n",
       summary(1) + "PID UID %CPU MEM\n",
     ]
     for prefix in invalid {

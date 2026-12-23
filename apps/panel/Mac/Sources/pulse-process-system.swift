@@ -84,23 +84,40 @@ struct PulseProcessSystem: Sendable {
     let identity: Identity
     let bytes: UInt64
     let cpu: Double?
+    let powerScore: Double?
   }
 
   let entries: [Entry]
   let sampled: ContinuousClock.Instant
+  private let intervalStart: Double
+  private let user: uid_t
+  private let scores: [Int32: Double]
 
-  static func parse(_ data: Data, started: Date, includeCPU: Bool) -> Self? {
-    decode(data, started: started, includeCPU: includeCPU, identify: Identity.reader())
+  // vx-bot/NOTE: Only join a score to a current process of the same user
+  // that already existed before this interval. PIDs alone can be recycled.
+  func score(
+    for pid: Int32, reading: PulseProcesses.Reading, now: ContinuousClock.Instant = .now
+  ) -> Double? {
+    guard now >= sampled, now - sampled < .seconds(4), reading.ownerID == user,
+      let started = reading.startedMicros, started > 0, Double(started) < intervalStart
+    else { return nil }
+    return scores[pid]
+  }
+
+  static func parse(_ data: Data, started: Date, includeRates: Bool) -> Self? {
+    decode(data, started: started, includeRates: includeRates, identify: Identity.reader())
   }
 
   static func decode(
-    _ data: Data, started: Date, includeCPU: Bool, identify: (Int32) -> Identity?
+    _ data: Data, started: Date, includeRates: Bool, user: uid_t = getuid(),
+    identify: (Int32) -> Identity?
   ) -> Self? {
     let sampled = ContinuousClock.now
     let before = started.timeIntervalSince1970 * 1_000_000
     let maximum = Double(ProcessInfo.processInfo.processorCount) * 100
     return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Self? in
       var entries: [Entry] = []
+      var scores: [Int32: Double] = [:]
       var seen: Set<Int32> = []
       var readingRows = false
       var rank = 0
@@ -113,32 +130,44 @@ struct PulseProcessSystem: Sendable {
             && fields.next()?.elementsEqual("UID".utf8) == true
             && fields.next()?.elementsEqual("MEM".utf8) == true
             && fields.next()?.elementsEqual("%CPU".utf8) == true
+            && fields.next()?.elementsEqual("POWER".utf8) == true
             && fields.next() == nil
           continue
         }
 
-        // vx-bot/NOTE: The original rank includes tasks belonging to the user.
-        // Reject those by UID before parsing their remaining numeric fields.
         let top = rank < 32
         rank += 1
-        guard let owner = fields.next(), let uid = integer(owner), uid < 500, top || uid == 0,
+        guard let owner = fields.next(), let uid = integer(owner),
           let pid = integer(first), pid > 1,
-          let memory = fields.next(), let cpuField = fields.next(), fields.next() == nil,
+          let memory = fields.next(), let cpuField = fields.next(),
+          let powerField = fields.next(), fields.next() == nil
+        else { continue }
+
+        // vx-bot/NOTE: A first report has no interval for POWER or CPU.
+        // Keep top's index distinct from the energy share computed from rusage.
+        let score = includeRates ? decimal(powerField) : nil
+        if uid == user, user != 0 {
+          if let score, scores[pid] == nil { scores[pid] = score }
+          continue
+        }
+        guard uid < 500, top || uid == 0,
           let size = footprint(memory), size > 0, seen.insert(pid).inserted,
           let identity = identify(pid), identity.uid == uid_t(uid),
           top || (identity.sessionParent != nil && identity.name == "login"),
           identity.started > 0, Double(identity.started) < before
         else { continue }
 
-        // vx-bot/NOTE: The initial CPU column has no preceding interval.
-        // Unavailable CPU never invalidates the measured physical footprint.
+        // Invalid activity readings never remove a measured physical footprint.
         var cpu: Double?
-        if includeCPU, let usage = decimal(cpuField), (0...maximum).contains(usage) {
+        if includeRates, let usage = decimal(cpuField), (0...maximum).contains(usage) {
           cpu = usage
         }
-        entries.append(Entry(pid: pid, identity: identity, bytes: size, cpu: cpu))
+        entries.append(
+          Entry(pid: pid, identity: identity, bytes: size, cpu: cpu, powerScore: score))
       }
-      return readingRows ? Self(entries: entries, sampled: sampled) : nil
+      guard readingRows else { return nil }
+      return Self(
+        entries: entries, sampled: sampled, intervalStart: before, user: user, scores: scores)
     }
   }
 
@@ -238,7 +267,8 @@ struct PulseProcessSystem: Sendable {
       guard current[entry.pid] == nil, identify(entry.pid) == entry.identity else { return nil }
       return PulseProcess(
         id: entry.pid, name: entry.identity.name, bytes: entry.bytes, cpu: entry.cpu,
-        start: entry.identity.started, category: .system, isSystemSnapshot: true)
+        powerScore: entry.powerScore, start: entry.identity.started, category: .system,
+        isSystemSnapshot: true)
     }
   }
 }

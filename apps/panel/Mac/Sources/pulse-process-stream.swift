@@ -3,7 +3,7 @@ import Foundation
 import Synchronization
 
 // vx-bot/NOTE: One reader belongs to one open Pulse menu. Reusing macOS top
-// amortizes its first sample and lets memory and CPU share a measurement.
+// amortizes its first sample and shares a sample across memory, CPU and power.
 final class PulseProcessStream: Sendable {
   private final class Storage: Sendable {
     let latest = Mutex<PulseProcessSystem?>(nil)
@@ -33,7 +33,7 @@ final class PulseProcessStream: Sendable {
     process.executableURL = URL(filePath: "/usr/bin/top")
     process.arguments = [
       "-F", "-R", "-l", "0", "-s", "1", "-n", String(Frames.limit), "-o", "mem",
-      "-stats", "pid,uid,mem,cpu",
+      "-stats", "pid,uid,mem,cpu,power",
     ]
     process.environment = ["LC_ALL": "C"]
     // Sampling is user-visible while the menu is open. Utility priority
@@ -79,18 +79,19 @@ final class PulseProcessStream: Sendable {
     }
 
     var frames = Frames()
-    var includeCPU = false
+    var includeRates = false
     for await chunk in chunks {
       try Task.checkCancellation()
       for data in frames.append(chunk) {
         let received = Date.now
-        guard let report = PulseProcessSystem.parse(data, started: started, includeCPU: includeCPU)
+        guard
+          let report = PulseProcessSystem.parse(data, started: started, includeRates: includeRates)
         else { continue }
         storage.latest.withLock { $0 = report }
         // Only accept processes already alive before the measurement.
         started = received
         timeout.schedule(deadline: .now() + .seconds(5))
-        includeCPU = true
+        includeRates = true
       }
     }
   }
@@ -145,7 +146,7 @@ final class PulseProcessStream: Sendable {
         report.append(line)
         if !readingRows {
           let fields = String(decoding: line, as: UTF8.self).split(whereSeparator: \.isWhitespace)
-          readingRows = fields == ["PID", "UID", "MEM", "%CPU"]
+          readingRows = fields == ["PID", "UID", "MEM", "%CPU", "POWER"]
         } else if line.contains(where: { $0 > 32 }) {
           remaining -= 1
           if remaining == 0 {

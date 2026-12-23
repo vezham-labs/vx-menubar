@@ -21,7 +21,8 @@ extension PulseProcessOrder {
 struct PulseProcessList: View {
   let processes: [PulseProcess]
   let visibleRows: Int
-  @State private var expanded = false
+  let dashboard: Bool
+  @State private var expanded: Bool
   @State private var search = ""
   @State private var individual = false
   @State private var selectedMember: PulseProcess.Identity?
@@ -30,6 +31,15 @@ struct PulseProcessList: View {
   @State private var request: PulseProcessControl.Request?
   @State private var error: String?
 
+  init(processes: [PulseProcess], visibleRows: Int, dashboard: Bool = false) {
+    self.processes = processes
+    self.visibleRows = visibleRows
+    self.dashboard = dashboard
+    _expanded = State(initialValue: dashboard)
+  }
+
+  private static let scoreHelp =
+    "macOS top power score. Higher means more activity. A ≥ marks an incomplete group total. A dash means no reading."
   private static let cpuHelp =
     "100% is one CPU core. A process using several cores can exceed 100%."
   private static let powerHelp =
@@ -82,14 +92,18 @@ struct PulseProcessList: View {
       ? order.rows(rows, search: search)
       : order.compactRows(rows, limit: visibleRows)
     if expanded {
-      searchField
+      if !dashboard { searchField }
       HStack(spacing: 5) {
         sortButton(.name)
         Spacer(minLength: 0)
         sortButton(.pid)
         sortButton(.memory)
         sortButton(.cpu)
-        sortButton(.power)
+        sortButton(.powerScore)
+        if dashboard {
+          sortButton(.power)
+          Color.clear.frame(width: 18, height: 1)
+        }
       }
     }
     if matches.isEmpty {
@@ -101,7 +115,10 @@ struct PulseProcessList: View {
           ForEach(matches, id: \.identity) { row($0) }
         }
       }
-      .frame(height: min(216, CGFloat(matches.count) * 24))
+      .frame(
+        height: dashboard
+          ? CGFloat(max(1, visibleRows)) * 28 : min(216, CGFloat(matches.count) * 24)
+      )
       .scrollBounceBehavior(.basedOnSize)
     } else {
       ForEach(matches, id: \.identity) { row($0) }
@@ -126,24 +143,29 @@ struct PulseProcessList: View {
 
   private func header(count: Int) -> some View {
     HStack(spacing: 5) {
-      Button {
-        expanded.toggle()
-        search = ""
-        selected = nil
-        error = nil
-        if !expanded && order.field != .cpu && order.field != .memory { order.sort(by: .memory) }
-      } label: {
-        HStack(spacing: 4) {
-          Text(expanded ? "Processes (\(count))" : "Top Processes")
-          Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2)
+      if dashboard {
+        Text("Processes (\(count))").font(.headline)
+      } else {
+        Button {
+          expanded.toggle()
+          search = ""
+          selected = nil
+          error = nil
+          if !expanded && order.field != .cpu && order.field != .memory { order.sort(by: .memory) }
+        } label: {
+          HStack(spacing: 4) {
+            Text(expanded ? "Processes (\(count))" : "Top Processes")
+            Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2)
+          }
+          .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
+        .help(expanded ? "Show top processes" : "Show all processes")
       }
-      .help(expanded ? "Show top processes" : "Show all processes")
       Button(action: openMonitor) { Image(systemName: "arrow.up.right.square") }
         .accessibilityLabel("Open Activity Monitor").help("Open Activity Monitor")
       Spacer(minLength: 0)
       if expanded {
+        if dashboard { searchField.frame(maxWidth: 240) }
         Button {
           individual.toggle()
         } label: {
@@ -186,10 +208,10 @@ struct PulseProcessList: View {
   private func width(_ field: PulseProcessOrder.Field) -> CGFloat? {
     switch field {
     case .name: nil
-    case .pid: 36
-    case .memory: expanded ? 59 : 72
-    case .cpu: expanded ? 43 : 62
-    case .power: 48
+    case .pid: dashboard ? 58 : 36
+    case .memory: dashboard ? 90 : (expanded ? 59 : 72)
+    case .cpu: dashboard ? 128 : (expanded ? 63 : 72)
+    case .power, .powerScore: dashboard ? 78 : 48
     }
   }
 
@@ -209,12 +231,15 @@ struct PulseProcessList: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .font(.system(size: expanded ? 10.5 : 11.5, weight: .semibold))
+    .font(.system(size: expanded && !dashboard ? 10.5 : 11.5, weight: .semibold))
     .foregroundStyle(active ? .primary : .secondary)
-    .accessibilityLabel("Sort by " + field.rawValue)
+    .accessibilityLabel(field == .powerScore ? "Sort by power score" : "Sort by " + field.rawValue)
     .accessibilityValue(active ? (order.descending ? "Descending" : "Ascending") : "")
     .help(
-      field == .power ? Self.powerHelp : field == .cpu ? Self.cpuHelp : "Sort by " + field.rawValue)
+      field == .powerScore
+        ? Self.scoreHelp
+        : field == .power
+          ? Self.powerHelp : field == .cpu ? Self.cpuHelp : "Sort by " + field.rawValue)
   }
 
   @ViewBuilder
@@ -226,13 +251,14 @@ struct PulseProcessList: View {
       } label: {
         HStack(spacing: 4) {
           readings(process)
-          if !expanded {
-            Image(systemName: "lock").foregroundStyle(.secondary).frame(width: 14)
+          if !expanded || dashboard {
+            Image(systemName: "lock").foregroundStyle(.secondary).frame(width: dashboard ? 19 : 14)
           }
         }
       }
       .buttonStyle(.plain)
-      .help("Read-only system details · PID \(process.id). Power is unavailable.")
+      .contextMenu { actions(process) }
+      .help("Read-only system details · PID \(process.id) · Power score \(process.scoreText)")
       .accessibilityHint("Show read-only system details")
     } else {
       HStack(spacing: 4) {
@@ -250,11 +276,11 @@ struct PulseProcessList: View {
             : "\(process.name) · PID \(String(process.id))"
         )
         .accessibilityHint("Show details and actions")
-        if !expanded {
+        if !expanded || dashboard {
           Menu {
             actions(process)
           } label: {
-            Image(systemName: "ellipsis").frame(width: 14, height: 18)
+            Image(systemName: "ellipsis").frame(width: dashboard ? 19 : 14, height: 18)
           }
           .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
           .accessibilityLabel("Actions for " + process.name)
@@ -278,18 +304,40 @@ struct PulseProcessList: View {
       }
       Text(PulseFormat.memory(process.bytes, pending: process.memoryPending)).frame(
         width: width(.memory), alignment: .trailing)
+      cpuReading(process)
+      if expanded {
+        Text(process.scoreText)
+          .frame(width: width(.powerScore), alignment: .trailing)
+          .accessibilityLabel("Power score \(process.scoreText)")
+        if dashboard {
+          Text(power(process)).frame(width: width(.power), alignment: .trailing)
+            .accessibilityLabel("Energy share \(power(process))")
+        }
+      }
+    }
+    .font(.system(size: dashboard ? 13 : (expanded ? 11 : 12)))
+    .lineLimit(1).minimumScaleFactor(0.8)
+    .frame(height: dashboard ? 26 : (expanded ? 22 : 18))
+    .contentShape(Rectangle())
+  }
+
+  private func cpuReading(_ process: PulseProcess) -> some View {
+    let tint: Color = (process.cpu ?? 0) >= 80 ? .red : (process.highCPU ? .orange : .secondary)
+    return HStack(spacing: 4) {
+      if let cpu = process.cpu {
+        ProgressView(value: min(max(cpu, 0), 100), total: 100)
+          .progressViewStyle(.linear).controlSize(.small).tint(tint)
+          .frame(maxWidth: .infinity).accessibilityHidden(true)
+      }
       Text(
         process.cpu.map { String(format: "%.1f", $0) } ?? (process.isSystemSnapshot ? "n/a" : "—")
       )
-      .foregroundStyle(process.highCPU ? Color.orange : .primary)
+      .foregroundStyle(process.highCPU ? tint : Color.primary)
       .fontWeight(process.highCPU ? .semibold : .regular)
-      .frame(width: width(.cpu), alignment: .trailing)
-      if expanded { Text(power(process)).frame(width: width(.power), alignment: .trailing) }
+      .frame(width: dashboard ? 55 : (expanded ? 39 : 43), alignment: .trailing)
     }
-    .font(.system(size: expanded ? 11 : 12))
-    .lineLimit(1).minimumScaleFactor(0.8)
-    .frame(height: expanded ? 22 : 18)
-    .contentShape(Rectangle())
+    .frame(width: width(.cpu), alignment: .trailing)
+    .help(Self.cpuHelp)
   }
 
   private func closeDetails() {
@@ -337,10 +385,17 @@ struct PulseProcessList: View {
         Spacer()
         Text(process.cpu.map { String(format: "%.1f%% CPU", $0) } ?? "— CPU").help(Self.cpuHelp)
         Spacer()
-        Text("Power \(power(process))").help(Self.powerHelp)
+        Text("Power \(process.scoreText)").help(Self.scoreHelp)
       }.fontWeight(.medium)
+      if process.power != nil {
+        Text("Measured energy share \(power(process))").foregroundStyle(.secondary).help(
+          Self.powerHelp)
+      }
+      if process.partialPowerScore {
+        Text("Power score includes measured processes only.").foregroundStyle(.secondary)
+      }
       if process.isSystemSnapshot {
-        Text("PID \(String(process.id)) · read only · power unavailable").foregroundStyle(
+        Text("PID \(String(process.id)) · read only").foregroundStyle(
           .secondary)
         if process.memoryPending {
           Text("Waiting for a memory reading.").foregroundStyle(.secondary)
