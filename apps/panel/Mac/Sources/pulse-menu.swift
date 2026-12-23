@@ -12,6 +12,7 @@ enum PulseMetric: String, CaseIterable, Codable, Sendable {
   case battery = "Battery level"
   case watts = "Battery power"
   case charging = "Charging status"
+  case chargingPower = "Charging power"
   case accessory = "Accessory battery"
 
   static let limit = 4
@@ -26,7 +27,7 @@ enum PulseMetric: String, CaseIterable, Codable, Sendable {
     case .none, .processor: 1
     case .memory, .gpu: 2
     case .swap, .pressure, .temperature: 4
-    case .battery, .watts, .charging: 8
+    case .battery, .watts, .charging, .chargingPower: 8
     case .disk, .accessory: 32
     }
   }
@@ -42,6 +43,7 @@ struct PulseMenuSample: Sendable {
   var temperature: Double?
   var battery: Int?
   var watts: Double?
+  var chargingPower: Double?
   var charging: String?
   var accessory: Int?
 
@@ -60,6 +62,7 @@ struct PulseMenuSample: Sendable {
     case .battery: return "Bat " + (battery.map { "\($0)%" } ?? "—")
     case .watts: return "Bat " + (watts.map { String(format: "%.1f W", $0) } ?? "—")
     case .charging: return charging ?? "Charge —"
+    case .chargingPower: return "In " + (chargingPower.map { String(format: "%.1f W", $0) } ?? "—")
     case .accessory: return "BT " + (accessory.map { "\($0)%" } ?? "—")
     }
   }

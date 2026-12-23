@@ -1,5 +1,6 @@
 import Foundation
 import IOKit
+import IOKit.ps
 import Synchronization
 
 struct PulseSensors: Sendable {
@@ -10,6 +11,7 @@ struct PulseSensors: Sendable {
   var batteryVolts: Double?
   var batteryAmps: Double?
   var systemWatts: Double?
+  var adapterWatts: Int?
 
   mutating func updateBattery(millivolts: NSNumber?, milliamps: NSNumber?, milliwatts: NSNumber?) {
     // vx-bot/NOTE: On discharge the registry can wrap negative mA as an unsigned integer.
@@ -45,6 +47,11 @@ struct PulseSensorReader: Sendable {
     func value(_ name: String) -> Any? {
       IORegistryEntryCreateCFProperty(battery, name as CFString, kCFAllocatorDefault, 0)?
         .takeRetainedValue()
+    }
+    if let adapter = IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any],
+      let watts = adapter[kIOPSPowerAdapterWattsKey] as? Int, (1...1000).contains(watts)
+    {
+      result.adapterWatts = watts
     }
     let telemetry = value("PowerTelemetryData") as? [String: Any]
     result.updateBattery(

@@ -44,14 +44,15 @@ Each screen has its own **Display** control and independent brightness slider. C
 
 ## Pulse
 
-Choose **This Mac → Pulse** in the menu bar to see local health, CPU and GPU activity, memory pressure, startup disk space, network throughput, thermal status and battery details. Hover over the health score to see Mole’s explanation. Choose **Memory** or **% CPU** to sort the top three processes. Click **Top Processes** to open Activity Monitor.
+Open **This Mac → Pulse** in the menu bar. In **Preferences → Pulse**, choose what left and right clicks open, live readings, Awake duration and alert preferences. Option-click always opens Panel controls. Assign global shortcuts for Pulse, Awake and Clean Screen under **Keyboard**.
 
-Pulse starts one `mole status --watch --interval 2s` stream while open and stops it on exit. Install [Mole CLI](https://github.com/tw93/Mole#installation) separately. Mole Desktop is optional. The CLI score can differ from the desktop app. macOS supplies GPU counters where available, per-app CPU and memory, the active network route and thermal state. The temperature label identifies the available sensor. Pulse drops unavailable readings and keeps up to 30 samples in memory. Local readings stay on this Mac.
+Panel starts one `mole status --watch --interval 2s` stream on this Mac while Pulse is open. Install [Mole CLI](https://github.com/tw93/Mole#installation) separately. Mole Desktop is optional. Click the Pulse heading for the CLI health explanation, core frequencies, swap, disk rates and power readings. Hardware support varies. The native sensor reader uses undocumented, read-only macOS interfaces for some readings. See [Pulse verification and limits](PULSE.md) before distributing a build.
 
-- **Awake** prevents idle sleep. **Screen** also keeps the display awake. Both remain active when you close the menu and reset when switched off or when Panel quits.
-- Camera and microphone icons indicate reported device activity. Hover for details. Panel does not record audio or video.
-- The eject menu lists removable local volumes. Selecting a volume asks macOS to eject it. The sparkles button opens **Clean**.
-- Open recent activity to request up to 20 CLI sessions. The CLI history is separate from the lifetime totals in Mole Desktop.
+- **Top Processes** expands into a searchable list. Click a column to sort, a row for details or its actions menu to pin, copy, reveal or request a normal quit. Power shows a relative share of measured process energy.
+- **Awake** keeps tasks or the display awake. **Screen** covers the displays for cleaning and pauses Panel’s input relay until the timer expires or you press Escape. Existing Accessibility access lets Panel also block brightness and volume keys.
+- **Low Lag** offers a 15-minute pause of peer-to-peer Wi-Fi on an unlinked Mac. It requires confirmation and administrator approval. This can interrupt AirDrop, Universal Control and other nearby services. Choose **Stop** to end it early.
+- Enable alerts individually for camera or microphone activity, low Bluetooth battery and low storage. Panel reads activity metadata without recording video or audio.
+- The eject menu lists removable local volumes. The sparkles button opens **Clean**. **Recent Mole sessions** loads up to 20 CLI sessions on demand and updates verified maintenance counts.
 
 ## Clean
 

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PulseProcessList: View {
   let frame: PulseFrame
+  let visibleRows: Int
   @State private var expanded = false
   @State private var search = ""
   @State private var order = PulseProcessOrder()
@@ -39,7 +40,7 @@ struct PulseProcessList: View {
         .frame(height: min(216, CGFloat(matches.count) * 24))
         .scrollBounceBehavior(.basedOnSize)
       } else {
-        ForEach(matches.prefix(3), id: \.identity) { row($0) }
+        ForEach(matches.prefix(visibleRows), id: \.identity) { row($0) }
       }
       if let selected, let process = matches.first(where: { $0.identity == selected }) {
         details(process)
@@ -77,7 +78,7 @@ struct PulseProcessList: View {
         }
         .contentShape(Rectangle())
       }
-      .help(expanded ? "Show the top three processes" : "Show all processes")
+      .help(expanded ? "Show top processes" : "Show all processes")
       Button(action: openMonitor) { Image(systemName: "arrow.up.right.square") }
         .accessibilityLabel("Open Activity Monitor").help("Open Activity Monitor")
       Spacer(minLength: 0)

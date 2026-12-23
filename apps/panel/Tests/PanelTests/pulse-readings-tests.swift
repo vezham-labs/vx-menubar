@@ -45,6 +45,19 @@ struct PulseReadingsTests {
     #expect(reading.snapshot.diskIo?.writeRate == 1.2)
   }
 
+  @Test func timeEstimateRespectsBatteryDirection() throws {
+    func label(_ state: String, _ time: String) -> String? {
+      let line = #"{"cpu":{"usage":5},"batteries":[{"status":"\#(state)","time_left":"\#(time)"}]}"#
+      return PulseSnapshot.decode(line)?.batteries?.first?.timeEstimate
+    }
+    #expect(label("charging", "2:12") == "2:12 to full")
+    #expect(label("discharging", "0:18") == "0:18 left")
+    #expect(label("charging", "3:95") == nil)
+    #expect(label("charged", "0:00") == nil)
+    let sample = PulseMenuSample(watts: 3.1, chargingPower: 0)
+    #expect(sample.title(.chargingPower) == "In 0.0 W")
+  }
+
   @Test func invalidWorkloadsAreNotConsideredIdle() {
     #expect(PulseFrame.workload(nil) == nil)
     #expect(PulseFrame.workload(-1) == nil)

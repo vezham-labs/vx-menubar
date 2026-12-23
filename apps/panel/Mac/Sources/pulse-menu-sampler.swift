@@ -40,7 +40,9 @@ struct PulseMenuSampler {
     if due(.accessory, at: tick) {
       sample.accessory = PulseAlertReader.batteryLevels()?.values.min()
     }
-    if due(.battery, at: tick) || due(.watts, at: tick) || due(.charging, at: tick) {
+    if due(.battery, at: tick) || due(.watts, at: tick) || due(.charging, at: tick)
+      || due(.chargingPower, at: tick)
+    {
       updateBattery()
     }
     return sample
@@ -58,6 +60,7 @@ struct PulseMenuSampler {
   private mutating func updateBattery() {
     sample.battery = nil
     sample.watts = nil
+    sample.chargingPower = nil
     sample.charging = nil
     let service = IOServiceGetMatchingService(
       kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
@@ -72,12 +75,17 @@ struct PulseMenuSampler {
     {
       sample.battery = level
     }
-    if fields.contains(.watts) {
+    if fields.contains(.watts) || fields.contains(.chargingPower) {
       var sensors = PulseSensors()
       sensors.updateBattery(
         millivolts: value("Voltage"), milliamps: value("InstantAmperage") ?? value("Amperage"),
         milliwatts: nil)
-      if let v = sensors.batteryVolts, let a = sensors.batteryAmps { sample.watts = abs(v * a) }
+      if let v = sensors.batteryVolts, let a = sensors.batteryAmps {
+        sample.watts = abs(v * a)
+        if fields.contains(.chargingPower), let charging = value("IsCharging")?.boolValue {
+          sample.chargingPower = charging ? max(0, v * a) : 0
+        }
+      }
     }
     if fields.contains(.charging), let plugged = value("ExternalConnected")?.boolValue,
       let charging = value("IsCharging")?.boolValue

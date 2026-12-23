@@ -52,7 +52,7 @@ struct PulseView: View {
             if let battery = frame.snapshot.batteries?.first, let percent = battery.percent {
               batteryCard(battery, percent, frame)
             }
-            PulseProcessList(frame: frame)
+            PulseProcessList(frame: frame, visibleRows: availableHeight >= 826 ? 5 : 3)
           } else {
             HStack {
               ProgressView().controlSize(.small)
@@ -118,7 +118,7 @@ struct PulseView: View {
   {
     let cycles = battery.cycleCount.map { "\($0) cycles" }
     let health = battery.capacity.flatMap { $0 > 0 ? "\($0)% health" : nil }
-    let time = battery.timeLeft.flatMap { $0.contains(":") ? $0 + " left" : nil }
+    let time = battery.timeEstimate
     let watts = frame.batteryWatts.flatMap { $0 != 0 ? String(format: "%.1f W", abs($0)) : nil }
     let status = [battery.status?.capitalized, watts, time, frame.lowPower ? "Low Power" : nil]
       .compactMap { $0 }.joined(
@@ -138,8 +138,14 @@ struct PulseView: View {
         }
       }.font(.system(size: 11.5))
       Spacer(minLength: 0)
-      Text(String(format: "%.0f%%", percent))
-        .font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit()
+      VStack(alignment: .trailing, spacing: 3) {
+        Text(String(format: "%.0f%%", percent))
+          .font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit()
+        if let adapter = frame.sensors.adapterWatts {
+          Label("\(adapter) W", systemImage: "bolt.fill")
+            .font(.caption).help("Connected power adapter rating")
+        }
+      }.layoutPriority(1)
     }
     .lineLimit(1).minimumScaleFactor(0.8)
     .help(battery.health ?? "Battery").accessibilityElement(children: .combine)

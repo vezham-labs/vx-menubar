@@ -53,6 +53,14 @@ struct PulseSnapshot: Decodable, Sendable {
     let cycleCount: Int?
     let capacity: Int?
     let health: String?
+    var timeEstimate: String? {
+      guard let timeLeft, timeLeft.wholeMatch(of: /[0-9]+:[0-5][0-9]/) != nil else { return nil }
+      switch status?.lowercased() {
+      case "charging": return timeLeft + " to full"
+      case "discharging": return timeLeft + " left"
+      default: return nil
+      }
+    }
   }
 
   let uptime: String?
