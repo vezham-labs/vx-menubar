@@ -18,7 +18,7 @@ struct MenuSettings: View {
         }
         if model.options.menuIcon != .always || model.options.footer == .hidden {
           Text(
-            "Right-click the menu bar icon or open Panel again from Finder to return to Preferences. The icon stays visible during Link sessions."
+            "Open Panel from Finder to return to Preferences. The icon stays visible during Link sessions."
           ).supporting()
           Button("Quit Panel") { NSApp.terminate(nil) }
         }

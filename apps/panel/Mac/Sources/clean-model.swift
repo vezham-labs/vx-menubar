@@ -33,6 +33,7 @@ struct MoleInstallation: Sendable, Equatable {
 
 @MainActor
 final class CleanModel: ObservableObject {
+  var onFinished: (MoleReport.Summary) -> Void = { _ in }
   enum Phase: Equatable {
     case idle, missing, scanning, cleaning, stopping
     case reviewed(MoleReport.Summary)
@@ -153,6 +154,7 @@ final class CleanModel: ObservableObject {
         phase = .reviewed(summary)
       } else {
         phase = .finished(summary)
+        onFinished(summary)
       }
     }
   }

@@ -14,7 +14,11 @@ struct PanelView: View {
   @State private var localView: LocalView?
   let availableHeight: CGFloat
 
-  init(model: PanelModel, availableHeight: CGFloat, footerSizeChanged: @escaping (CGSize) -> Void) {
+  init(
+    model: PanelModel, availableHeight: CGFloat, startPulse: Bool = false,
+    footerSizeChanged: @escaping (CGSize) -> Void
+  ) {
+    _localView = State(initialValue: startPulse ? .pulse : nil)
     self.model = model
     self.availableHeight = availableHeight
     link = model.link
@@ -37,7 +41,9 @@ struct PanelView: View {
         if model.showLink {
           LinkView(link: model.link)
         } else if localView == .pulse {
-          PulseView(pulse: model.pulse, availableHeight: availableHeight) { localView = .clean }
+          PulseView(pulse: model.pulse, model: model, availableHeight: availableHeight) {
+            localView = .clean
+          }
         } else if localView == .clean {
           CleanView(clean: model.clean)
         } else {

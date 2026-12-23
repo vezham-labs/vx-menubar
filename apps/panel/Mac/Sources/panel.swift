@@ -11,6 +11,7 @@ struct PanelApp: App {
       .commands {
         CommandGroup(after: .toolbar) {
           Button("Show Panel") { controller.showPanel() }
+          Button("Show Pulse") { controller.showPulse() }
         }
       }
   }
@@ -27,9 +28,12 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   private var window: ControlWindow?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    model.alerts.start()
     model.link.start()
     model.link.restoreMediaKeys()
     model.shortcuts.activate()
+    model.togglePulse = { [weak self] in self?.showPulse() }
+    model.closeMenu = { [weak self] in self?.window?.close() }
     model.openPreferences = { [weak self] in self?.showPreferences() }
     model.link.presentTransfer = { [weak self] in
       guard let self else { return }
@@ -60,9 +64,11 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     let changes = model.$screens.map { screens in
       Publishers.MergeMany(screens.map(\.objectWillChange))
     }.switchToLatest()
-    visibility = model.objectWillChange.merge(with: model.link.objectWillChange, changes)
-      .receive(on: RunLoop.main)
-      .sink { [weak self] in self?.updateVisibility() }
+    visibility = model.objectWillChange.merge(
+      with: model.link.objectWillChange, changes, model.pulse.tools.objectWillChange
+    )
+    .receive(on: RunLoop.main)
+    .sink { [weak self] in self?.updateVisibility() }
     updateVisibility()
   }
 
@@ -72,7 +78,22 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
       window != nil || model.menuIconVisible || !model.link.attention.isEmpty
       || model.link.pausedAll
     if item.isVisible != visible { item.isVisible = visible }
-    networkSpeed?.setEnabled(visible && model.showNetworkSpeed)
+    let options = model.pulseOptions
+    let cup = model.pulse.tools.enabled && options.showCup
+    let attention = !model.link.attention.isEmpty
+    if !attention {
+      let name =
+        cup
+        ? "cup.and.saucer.fill"
+        : (model.link.state == .idle ? "slider.vertical.3" : "link.circle.fill")
+      if item.button?.image?.accessibilityDescription != (cup ? "Panel Awake" : "Panel") {
+        item.button?.image = NSImage(
+          systemSymbolName: name, accessibilityDescription: cup ? "Panel Awake" : "Panel")
+      }
+    }
+    networkSpeed?.setEnabled(
+      visible && model.showNetworkSpeed,
+      metric: visible ? options.metric : .none, icon: options.showIcon || attention || cup)
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
@@ -111,6 +132,8 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    model.alerts.shutdown()
+    model.cleaner.stop(restore: false)
     model.pulse.tools.shutdown()
     networkSpeed?.setEnabled(false)
     model.link.shutdown()
@@ -125,10 +148,29 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     presentControls()
   }
 
-  @objc private func togglePanel() {
-    if NSApp.currentEvent?.type == .rightMouseDown {
-      showPreferences()
+  func showPulse() {
+    if model.pulse.job != nil, let window {
+      window.close()
       return
+    }
+    window?.close()
+    item?.isVisible = true
+    model.showLink = false
+    presentControls(startPulse: true)
+  }
+
+  @objc private func togglePanel() {
+    let right = NSApp.currentEvent?.type == .rightMouseDown
+    let action = right ? model.pulseOptions.right : model.pulseOptions.left
+    if model.link.attention.isEmpty && !NSEvent.modifierFlags.contains(.option) {
+      if action == .preferences {
+        showPreferences()
+        return
+      }
+      if action == .pulse {
+        showPulse()
+        return
+      }
     }
     if let window {
       window.close()
@@ -144,9 +186,10 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     presentControls()
   }
 
-  private func presentControls() {
+  private func presentControls(startPulse: Bool = false) {
     guard let anchor = item?.button?.window, let screen = anchor.screen else { return }
-    let panel = ControlWindow(model: model, anchor: anchor.frame, screen: screen)
+    let panel = ControlWindow(
+      model: model, anchor: anchor.frame, screen: screen, startPulse: startPulse)
     window = panel
     panel.delegate = self
     item?.button?.highlight(true)
@@ -179,7 +222,7 @@ final class ControlWindow: NSPanel {
   override var canBecomeKey: Bool { true }
   override func cancelOperation(_ sender: Any?) { close() }
 
-  init(model: PanelModel, anchor: NSRect, screen: NSScreen) {
+  init(model: PanelModel, anchor: NSRect, screen: NSScreen, startPulse: Bool = false) {
     super.init(
       contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered, defer: false)
@@ -192,7 +235,8 @@ final class ControlWindow: NSPanel {
     collectionBehavior = [.transient, .fullScreenAuxiliary, .moveToActiveSpace]
     let bounds = screen.frame
     let room = max(180, anchor.minY - bounds.minY - 76)
-    let content = PanelView(model: model, availableHeight: room) { [weak self] size in
+    let content = PanelView(model: model, availableHeight: room, startPulse: startPulse) {
+      [weak self] size in
       guard let self, footerSize != size else { return }
       footerSize = size
       menuBackground.layout(around: controls.frame, footer: size)

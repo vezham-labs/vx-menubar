@@ -4,6 +4,8 @@ import AppKit
 final class NetworkSpeedDisplay {
   private weak var button: NSStatusBarButton?
   private var sampling: Task<Void, Never>?
+  private var currentMetric: PulseMetric = .none
+  private var currentSpeed = false
 
   init(button: NSStatusBarButton) {
     self.button = button
@@ -11,18 +13,24 @@ final class NetworkSpeedDisplay {
 
   deinit { sampling?.cancel() }
 
-  func setEnabled(_ enabled: Bool) {
-    guard enabled != (sampling != nil) else { return }
-    if enabled {
-      button?.imagePosition = .imageLeading
+  func setEnabled(_ enabled: Bool, metric: PulseMetric = .none, icon: Bool = true) {
+    let active = enabled || metric != .none
+    button?.imagePosition = active ? (icon ? .imageLeading : .noImage) : .imageOnly
+    guard currentSpeed != enabled || currentMetric != metric else { return }
+    currentSpeed = enabled
+    currentMetric = metric
+    sampling?.cancel()
+    if active {
       button?.cell?.usesSingleLineMode = false
       button?.cell?.wraps = true
-      show(nil)
+      show(nil, sample: nil)
       sampling = Task.detached(priority: .utility) { [weak self] in
         var sampler = NetworkSpeedSampler()
+        var metrics = PulseMenuSampler()
         while !Task.isCancelled {
-          let speed = sampler.sample()
-          await self?.show(speed)
+          let speed = enabled ? sampler.sample() : nil
+          let sample = metric == .none ? nil : metrics.sample()
+          await self?.show(speed, sample: sample)
           try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(100))
         }
       }
@@ -35,14 +43,12 @@ final class NetworkSpeedDisplay {
     }
   }
 
-  private func show(_ speed: NetworkSpeed?) {
+  private func show(_ speed: NetworkSpeed?, sample: PulseMenuSample?) {
     guard !Task.isCancelled, let button else { return }
-    let title = Self.title(for: speed)
+    let title = Self.readings(sample, metric: currentMetric, speed: speed, withSpeed: currentSpeed)
     guard button.title != title.string else { return }
     button.attributedTitle = title
-    button.setAccessibilityValue(
-      speed.map { "Download \($0.downloadText), upload \($0.uploadText)" }
-        ?? "Network speed unavailable")
+    button.setAccessibilityValue(title.string.replacingOccurrences(of: "\n", with: ", "))
   }
 
   static func title(for speed: NetworkSpeed?) -> NSAttributedString {

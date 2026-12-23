@@ -34,13 +34,33 @@ final class PulseTools: ObservableObject {
   }
 
   isolated deinit {
+    timer?.cancel()
     for id in held.values { _ = release(id) }
   }
 
   func toggleAwake() { toggle(.mac) }
   func toggleScreen() { toggle(.display) }
 
+  private var timer: Task<Void, Never>?
+  @Published private(set) var deadline: Date?
+  var enabled: Bool { awake || screen }
+
+  func begin(_ mode: AwakeMode, duration: AwakeDuration) {
+    shutdown()
+    guard !enabled else { return }
+    toggle(mode == .display ? .display : .mac)
+    guard enabled, duration != .untilOff else { return }
+    deadline = Date().addingTimeInterval(Double(duration.rawValue * 60))
+    timer = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(duration.rawValue * 60))
+      if !Task.isCancelled { self?.shutdown() }
+    }
+  }
+
   func shutdown() {
+    timer?.cancel()
+    timer = nil
+    deadline = nil
     error = nil
     stop(.display)
     stop(.mac)

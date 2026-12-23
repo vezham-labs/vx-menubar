@@ -23,7 +23,23 @@ extension PanelModel {
   }
 
   func handleShortcut(_ action: ShortcutAction) {
+    if cleaner.active {
+      if action == .cleanScreen { cleaner.stop() }
+      return
+    }
     guard link.state != .controlling else { return }
+    if action == .showPulse {
+      togglePulse()
+      return
+    }
+    if action == .toggleAwake {
+      toggleAwake()
+      return
+    }
+    if action == .cleanScreen {
+      toggleCleaning()
+      return
+    }
     _ = adjust(action, pressed: true, remote: false, physicalKey: false, reverseFine: false)
   }
 

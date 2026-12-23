@@ -17,6 +17,7 @@ enum PulseFormat {
 
 struct PulseView: View {
   @ObservedObject var pulse: PulseModel
+  let model: PanelModel
   let availableHeight: CGFloat
   let clean: () -> Void
   @State private var height: CGFloat = 200
@@ -36,15 +37,16 @@ struct PulseView: View {
           if let battery = frame.snapshot.batteries?.first, let percent = battery.percent {
             batteryCard(battery, percent, frame.snapshot.thermal?.batteryPower)
           }
-          PulseProcessesView(frame: frame)
+          PulseProcessList(frame: frame)
         } else {
           HStack {
             ProgressView().controlSize(.small)
             Text("Reading this Mac…").font(.callout)
           }.panelCard()
         }
-        PulseActions(tools: pulse.tools, activity: pulse.frame?.activity, clean: clean)
-        if pulse.frame != nil { PulseRecentActivity() }
+        PulseActions(
+          tools: pulse.tools, model: model, activity: pulse.frame?.activity, clean: clean)
+        if pulse.frame != nil { PulseRecentActivity(totals: model.totals) }
       }
       .onGeometryChange(for: CGFloat.self) {
         $0.size.height
@@ -121,67 +123,9 @@ struct PulseView: View {
   }
 }
 
-private struct PulseProcessesView: View {
-  let frame: PulseFrame
-  @State private var byCPU = false
-
-  var body: some View {
-    VStack(spacing: 6) {
-      HStack(spacing: 8) {
-        Button(action: openMonitor) {
-          Label("Top Processes", systemImage: "arrow.up.right.square")
-        }.help("Open Activity Monitor")
-        Spacer(minLength: 0)
-        sortButton("Memory", byCPU: false, width: 72)
-        sortButton("% CPU", byCPU: true, width: 62)
-      }
-      .font(.system(size: 11.5, weight: .semibold)).buttonStyle(.plain)
-      if frame.processes.isEmpty {
-        Text("No process data available").foregroundStyle(.secondary)
-      } else {
-        ForEach(frame.topProcesses(byCPU: byCPU)) { process in
-          HStack(spacing: 8) {
-            Text(process.name).lineLimit(1).truncationMode(.tail)
-            Spacer(minLength: 0)
-            Text(PulseFormat.memory(process.bytes)).frame(width: 72, alignment: .trailing)
-            Text(process.cpu.map { String(format: "%.1f", $0) } ?? "—")
-              .frame(width: 62, alignment: .trailing)
-          }
-          .accessibilityElement(children: .combine)
-          .help("\(process.name) · PID \(process.id)")
-        }
-      }
-    }
-    .font(.system(size: 12)).monospacedDigit()
-    .padding(.horizontal, 14).padding(.vertical, 12)
-    .panelGlass(in: PanelView.cardShape, interactive: false)
-  }
-
-  private func sortButton(_ title: String, byCPU sort: Bool, width: CGFloat) -> some View {
-    Button {
-      byCPU = sort
-    } label: {
-      HStack(spacing: 3) {
-        if byCPU == sort { Image(systemName: "chevron.down").font(.system(size: 9)) }
-        Text(title)
-      }.frame(width: width, alignment: .trailing).contentShape(Rectangle())
-    }
-    .foregroundStyle(byCPU == sort ? .primary : .secondary)
-    .accessibilityLabel("Sort by " + title)
-    .accessibilityAddTraits(byCPU == sort ? .isSelected : [])
-  }
-
-  private func openMonitor() {
-    if let url = NSWorkspace.shared.urlForApplication(
-      withBundleIdentifier: "com.apple.ActivityMonitor")
-    {
-      NSWorkspace.shared.open(url)
-    }
-  }
-}
-
 private struct PulseActions: View {
   @ObservedObject var tools: PulseTools
+  let model: PanelModel
   let activity: PulseActivity?
   let clean: () -> Void
 
@@ -191,18 +135,21 @@ private struct PulseActions: View {
         indicator("Camera", "camera", activity?.camera, .green)
         indicator("Microphone", "mic", activity?.microphone, .orange)
         Spacer(minLength: 0)
-        Button(action: tools.toggleAwake) {
-          Label("Awake", systemImage: tools.awake ? "cup.and.saucer.fill" : "cup.and.saucer")
+        Button(action: model.toggleAwake) {
+          Label("Awake", systemImage: tools.enabled ? "cup.and.saucer.fill" : "cup.and.saucer")
         }
-        .foregroundStyle(tools.awake ? Color.accentColor : .primary)
-        .accessibilityValue(tools.awake ? "On" : "Off")
-        .help("Keep this Mac awake until switched off or Panel quits")
-        Button(action: tools.toggleScreen) {
-          Label("Screen", systemImage: "display")
+        .foregroundStyle(tools.enabled ? Color.accentColor : .primary)
+        .accessibilityValue(tools.enabled ? "On" : "Off")
+        .help(
+          tools.deadline.map { "Awake until " + $0.formatted(date: .omitted, time: .shortened) }
+            ?? (tools.enabled
+              ? "Turn off Awake"
+              : model.pulseOptions.mode.rawValue + " · " + model.pulseOptions.duration.title))
+        Button(action: model.toggleCleaning) {
+          Label("Screen", systemImage: "paintbrush")
         }
-        .foregroundStyle(tools.screen ? Color.accentColor : .primary)
-        .accessibilityValue(tools.screen ? "On" : "Off")
-        .help("Keep the display awake until switched off or Panel quits")
+        .accessibilityLabel("Clean Screen")
+        .help("Clean Screen for " + model.pulseOptions.cleaning.title + " · Esc to exit")
         PulseDrives()
         Button(action: clean) { Image(systemName: "sparkles") }
           .accessibilityLabel("Clean this Mac").help("Review cleanup")

@@ -13,6 +13,8 @@ struct PanelSettings: View {
         .tabItem { Label("Displays", systemImage: "display.2") }
       KeyboardSettings(shortcuts: model.shortcuts)
         .tabItem { Label("Keyboard", systemImage: "keyboard") }
+      PulseSettings(model: model)
+        .tabItem { Label("Pulse", systemImage: "waveform.path.ecg") }
       MenuSettings(model: model)
         .tabItem { Label("Menu", systemImage: "slider.horizontal.3") }
     }

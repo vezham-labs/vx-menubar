@@ -6,8 +6,14 @@ enum ShortcutAction: String, CaseIterable, Codable {
   case volumeDown, volumeUp, mute
   case builtInDown, builtInUp, externalDown, externalUp
 
+  case showPulse, toggleAwake, cleanScreen
+
+  var isPulse: Bool { self == .showPulse || self == .toggleAwake || self == .cleanScreen }
   var title: String {
     switch self {
+    case .showPulse: "Show or hide Pulse"
+    case .toggleAwake: "Toggle Awake"
+    case .cleanScreen: "Start or finish Clean Screen"
     case .brightnessDown: "Decrease brightness"
     case .brightnessUp: "Increase brightness"
     case .contrastDown: "Decrease contrast"
@@ -55,7 +61,7 @@ struct ShortcutConfiguration: Codable, Equatable {
   ]
 
   func enabled(_ action: ShortcutAction) -> Bool {
-    (action.isVolume ? volume : brightness).usesShortcuts
+    action.isPulse || (action.isVolume ? volume : brightness).usesShortcuts
   }
 
   var assigned: [ShortcutKey: ShortcutAction] {
@@ -231,7 +237,7 @@ final class ShortcutModel: ObservableObject {
     releaseKey()
     held = key
     perform(action)
-    guard action != .mute, NSEvent.keyRepeatInterval > 0 else { return }
+    guard !action.isPulse, action != .mute, NSEvent.keyRepeatInterval > 0 else { return }
     repeating = Task { [weak self] in
       try? await Task.sleep(for: .seconds(max(0.2, NSEvent.keyRepeatDelay)))
       // vx-bot/NOTE: A lost release during sleep must never leave brightness changing indefinitely.

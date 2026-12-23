@@ -1,0 +1,73 @@
+import AppKit
+import IOKit.pwr_mgt
+import Testing
+
+@testable import Panel
+
+@MainActor
+struct PulseOptionTests {
+  @Test func awakeTimerReleasesPreviousAssertionAndCanBeCancelled() {
+    var created: UInt32 = 0
+    var released: [UInt32] = []
+    let tools = PulseTools(
+      create: { _, _ in
+        created += 1
+        return created
+      },
+      release: {
+        released.append($0)
+        return kIOReturnSuccess
+      })
+    tools.begin(.display, duration: .quarter)
+    #expect(tools.screen && tools.enabled)
+    #expect((tools.deadline?.timeIntervalSinceNow ?? 0) > 890)
+    tools.begin(.system, duration: .untilOff)
+    #expect(tools.awake && !tools.screen && tools.deadline == nil)
+    #expect(released == [1])
+    tools.shutdown()
+    tools.shutdown()
+    #expect(!tools.enabled && released == [1, 2])
+  }
+
+  @Test func failedSleepAssertionDoesNotStartTimer() {
+    let tools = PulseTools(create: { _, _ in nil })
+    tools.begin(.display, duration: .half)
+    #expect(!tools.enabled && tools.deadline == nil && tools.error != nil)
+  }
+
+  @Test func cpuTicksNeedAValidDelta() {
+    var sampler = PulseMenuSampler()
+    #expect(sampler.update(busy: 10, idle: 20) == nil)
+    #expect(sampler.update(busy: 20, idle: 50) == 25)
+    #expect(sampler.update(busy: 20, idle: 50) == nil)
+    #expect(sampler.update(busy: 0, idle: 0) == nil)
+  }
+
+  @Test func menuReadingsCanShareTwoRows() {
+    let sample = PulseMenuSample(cpu: 11, memory: 67)
+    let speed = NetworkSpeed(download: 500, upload: 100)
+    #expect(
+      NetworkSpeedDisplay.readings(sample, metric: .processor, speed: nil, withSpeed: false).string
+        == "CPU 11%")
+    #expect(
+      NetworkSpeedDisplay.readings(sample, metric: .both, speed: speed, withSpeed: true).string
+        == "CPU 11%\t↓ 500 B/s\nRAM 67%\t↑ 100 B/s")
+  }
+
+  @Test func cleaningLeavesPowerAndPlaybackKeysAlone() {
+    #expect([0, 1, 2, 3, 7, 21, 22, 23].allSatisfy(PulseScreen.blocks))
+    #expect([6, 10, 16, 17, 18].allSatisfy { !PulseScreen.blocks($0) })
+  }
+
+  @Test func shortcutsAndPreferencesOperateIndependently() throws {
+    let actions = ShortcutConfiguration(brightness: .off, volume: .off)
+    #expect(
+      ShortcutAction.allCases.filter(actions.enabled) == [.showPulse, .toggleAwake, .cleanScreen])
+    var options = PulseOptions()
+    options.right = .pulse
+    options.duration = .two
+    options.mode = .system
+    let loaded = try JSONDecoder().decode(PulseOptions.self, from: JSONEncoder().encode(options))
+    #expect(loaded == options)
+  }
+}

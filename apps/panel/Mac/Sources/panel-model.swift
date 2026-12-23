@@ -25,8 +25,38 @@ final class PanelModel: ObservableObject {
   private var subscriptions: [NSObjectProtocol] = []
   private var suspensions = Set<Notification.Name>()
 
+  let totals: PulseTotals
   let clean = CleanModel()
   let pulse = PulseModel()
+  let cleaner = PulseScreen()
+  let alerts = PulseAlerts()
+  var togglePulse: () -> Void = {}
+  var closeMenu: () -> Void = {}
+  private let pulsePreferences: Preferences<PulseOptions>
+  @Published var pulseOptions: PulseOptions {
+    didSet { pulsePreferences.write(pulseOptions) }
+  }
+
+  func toggleAwake() {
+    if pulse.tools.enabled {
+      pulse.tools.shutdown()
+    } else {
+      pulse.tools.begin(pulseOptions.mode, duration: pulseOptions.duration)
+    }
+  }
+
+  func toggleCleaning() {
+    if cleaner.active {
+      cleaner.stop()
+      return
+    }
+    guard link.controllingID == nil, link.receivingID == nil else {
+      error = "Return control to this Mac before starting Clean Screen."
+      return
+    }
+    closeMenu()
+    cleaner.start(for: pulseOptions.cleaning)
+  }
   let link: LinkModel
   let shortcuts: ShortcutModel
   var openPreferences: () -> Void = {}
@@ -58,12 +88,16 @@ final class PanelModel: ObservableObject {
   let hud = LevelHUD()
   init(defaults: UserDefaults = .standard, launch: Bool = false) {
     self.defaults = defaults
+    totals = PulseTotals(defaults: defaults)
+    pulsePreferences = Preferences(defaults: defaults, key: "pulse.options")
+    pulseOptions = pulsePreferences.read(or: PulseOptions())
     showNetworkSpeed = defaults.object(forKey: Self.speedKey) as? Bool ?? true
     link = LinkModel(defaults: defaults)
     shortcuts = ShortcutModel(defaults: defaults)
     preferences = Preferences(defaults: defaults, key: "panel.options")
     options = preferences.read(or: PanelOptions())
     shouldRestore = launch && options.startup == .restore
+    clean.onFinished = { [weak self] in self?.totals.recordClean($0) }
     shortcuts.perform = { [weak self] action in self?.handleShortcut(action) }
     link.recordingShortcut = { [weak self] in self?.shortcuts.recording != nil }
     link.canMirror = { [weak self] in
