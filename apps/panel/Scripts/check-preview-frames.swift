@@ -5,6 +5,7 @@ import TabularData
 struct Turn {
   let start: Int
   let target: Int
+  var frameCount = 0
   var last: Int?
   var reached = false
   var elapsed = -1.0
@@ -42,6 +43,7 @@ struct Turn {
     if page != target && (page != start || reached) { counterErrors += 1 }
     if white { whiteFrames += 1 }
     if page == target { reached = true }
+    frameCount += 1
     last = page
     elapsed = time
   }
@@ -52,13 +54,157 @@ func invalid(_ reason: String) -> Never {
   exit(2)
 }
 
+// The generated 28-page fixture uses page labels 10...27 in the recorded runs.
+// Each window appearance has its own reference images and distinguishing pixels.
+struct TitleCrops {
+  struct Crop {
+    let width: Int
+    let height: Int
+    let pixels: [UInt8]
+
+    init(_ file: URL) {
+      // The recorder emits a fixed P5 header. Do not trim binary pixel data.
+      guard let data = try? Data(contentsOf: file) else {
+        invalid("Missing \(file.lastPathComponent)")
+      }
+      let parts = data.split(separator: 10, maxSplits: 3, omittingEmptySubsequences: false)
+      guard parts.count == 4, parts[0].elementsEqual("P5".utf8), parts[2].elementsEqual("255".utf8)
+      else { invalid("Bad PGM header in \(file.lastPathComponent)") }
+      let size = String(decoding: parts[1], as: UTF8.self).split(separator: " ")
+      guard size.count == 2, let w = Int(size[0]), let h = Int(size[1]), w > 0, h > 0,
+        parts[3].count / w == h, parts[3].count % w == 0
+      else { invalid("Bad PGM dimensions in \(file.lastPathComponent)") }
+      width = w
+      height = h
+      pixels = Array(parts[3])
+    }
+
+    func matchesSize(_ other: Crop) -> Bool {
+      width == other.width && height == other.height
+    }
+  }
+
+  struct Appearance {
+    let images: [Crop]
+    let mask: [Int]
+
+    init(_ images: [Crop]) {
+      let mask = images[0].pixels.indices.filter { i in
+        var low = UInt8.max
+        var high = UInt8.min
+        for image in images {
+          low = min(low, image.pixels[i])
+          high = max(high, image.pixels[i])
+        }
+        return high - low > 35
+      }
+      guard mask.count > 20 else { invalid("Title references do not distinguish page numbers") }
+      self.images = images
+      self.mask = mask
+    }
+
+    func error(_ sample: Crop, _ offset: Int) -> Double {
+      let reference = images[offset].pixels
+      var difference = 0
+      for i in mask { difference += abs(Int(sample.pixels[i]) - Int(reference[i])) }
+      return Double(difference) / Double(mask.count)
+    }
+  }
+
+  let folder: URL
+  let appearances: [Appearance]
+  private var files: Set<String>
+  private(set) var counts: [Int]
+  static let pages = 10...27
+
+  init(folder: URL) {
+    self.folder = folder
+    guard let entries = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
+    else { invalid("Cannot list title crops") }
+    var names = Set(entries.filter { $0.hasSuffix(".pgm") })
+    var groups = [Appearance]()
+    for prefix in ["ref", "active"] {
+      if prefix == "active", !names.contains(where: { $0.hasPrefix("active-") }) { continue }
+      let samples = Self.pages.map { n in
+        let name = "\(prefix)-\(n).pgm"
+        names.remove(name)
+        return Crop(folder.appendingPathComponent(name))
+      }
+      let first = groups.first?.images[0] ?? samples[0]
+      guard samples.allSatisfy({ first.matchesSize($0) }) else {
+        invalid("Inconsistent reference sizes")
+      }
+      groups.append(Appearance(samples))
+    }
+    appearances = groups
+    counts = Array(repeating: 0, count: groups.count)
+    files = names
+    for group in groups {
+      for (index, image) in group.images.enumerated() {
+        guard match(image)?.page == Self.pages.lowerBound + index else {
+          invalid("Ambiguous title references")
+        }
+      }
+    }
+  }
+
+  // Rank distinct page numbers, so bright and dim versions of one number
+  // cannot compete with each other for the confidence margin.
+  private func match(_ sample: Crop) -> (page: Int, group: Int)? {
+    var best = Double.infinity
+    var second = Double.infinity
+    var winner: (Int, Int)?
+    for (i, page) in Self.pages.enumerated() {
+      let scores = appearances.map { $0.error(sample, i) }
+      let group = scores.count == 2 && scores[1] < scores[0] ? 1 : 0
+      let score = scores[group]
+      if score < best {
+        second = best
+        best = score
+        winner = (page, group)
+      } else {
+        second = min(second, score)
+      }
+    }
+    return best < 1 && second - best > 1 ? winner : nil
+  }
+
+  mutating func read(trial: String, frame: Int, annotated: String?) -> Int {
+    guard let number = Int(trial), number >= 0, String(number) == trial else {
+      invalid("Bad trial identifier")
+    }
+    let name = "\(number)-\(frame).pgm"
+    guard files.remove(name) != nil else { invalid("Missing or reused crop \(name)") }
+    let sample = Crop(folder.appendingPathComponent(name))
+    guard sample.matchesSize(appearances[0].images[0]), let result = match(sample) else {
+      invalid("Unrecognized title in \(name)")
+    }
+    if let annotated, !annotated.isEmpty, Int(annotated) != result.page {
+      invalid("Annotated title disagrees with \(name)")
+    }
+    counts[result.group] += 1
+    return result.page
+  }
+
+  func report() {
+    guard files.isEmpty else { invalid("Title folder contains \(files.count) unused crops") }
+    print(
+      "Verified \(counts[0]) reference and \(counts.dropFirst().first ?? 0) alternate title matches."
+    )
+  }
+}
+
 let args = CommandLine.arguments
-let checkSync = args.count == 3 && args[2] == "--check-spread-sync"
+let useCrops = args.count == 5 && args[3] == "--title-crops"
+let checkSync = (args.count == 3 || useCrops) && args[2] == "--check-spread-sync"
 guard args.count == 2 || checkSync else {
-  print("Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync]")
+  print(
+    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync [--title-crops directory]]"
+  )
   exit(2)
 }
-let file = URL(fileURLWithPath: CommandLine.arguments[1])
+let file = URL(fileURLWithPath: args[1])
+var titles = useCrops ? TitleCrops(folder: URL(fileURLWithPath: args[4])) : nil
 let keys = ["Display", "Scenario", "Version", "Trial", "Gesture"]
 let measures = [
   "Page at start", "Page expected", "Elapsed ms", "Title match", "Left white %", "Right white %",
@@ -84,13 +230,18 @@ for (index, row) in frames.rows.enumerated() {
   func page(_ field: String) -> Int? { (row[field] as? String).flatMap(Int.init) }
   guard key.count == keys.count, !key.contains(""),
     let start = page("Page at start"), let target = page("Page expected"),
-    let label = page("Title match"), min(start, target, label) > 0, start != target,
+    min(start, target) > 0, start != target,
     let ms = number("Elapsed ms"), ms.isFinite, ms >= 0,
     let left = number("Left white %"), let right = number("Right white %"),
     (0...100).contains(left), (0...100).contains(right)
   else { invalid("Invalid sample or unrecognized title at row \(index + 2)") }
 
   var turn = turns[key] ?? Turn(start: start, target: target)
+  let measured = titles?.read(
+    trial: key[3], frame: turn.frameCount, annotated: row["Title match"] as? String)
+  guard let label = measured ?? page("Title match"), label > 0 else {
+    invalid("Unrecognized title at row \(index + 2)")
+  }
   guard turn.start == start, turn.target == target, ms > turn.elapsed,
     turn.last != nil || label == start
   else { invalid("Inconsistent turn or missing starting frame at row \(index + 2)") }
@@ -108,6 +259,7 @@ for (index, row) in frames.rows.enumerated() {
   turns[key] = turn
 }
 
+titles?.report()
 let groups = Dictionary(grouping: turns, by: { $0.key[0] })
 let gap = largestGap.formatted(.number.precision(.fractionLength(1)))
 print("\(frames.rows.count) samples in \(turns.count) turns. Longest gap \(gap) ms.")

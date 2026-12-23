@@ -109,6 +109,13 @@ Display,Scenario,Version,Trial,Gesture,Page at start,Page expected,Elapsed ms,Ti
 
 The first five fields identify a turn. Give each reversal or cancellation leg a distinct key. Include the starting label, then use increasing display timestamps relative to the turn start. Leave an unreadable title empty. The checker exits with 2 for invalid data or a missing start, 1 for an unexpected counter, a return to the old number, a white page or an incorrect final number, and 0 for a clean sample sequence. Check page colors separately. Sampling gaps can hide brief changes.
 
+To verify the page numbers independently from saved title crops, run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sync --title-crops crops`. This mode is for the 28-page color fixture with recorded selections from 10 through 27. Use one directory per display and recording.
+
+- Save unmodified, equal-sized 8-bit grayscale PGM crops in binary P5 format with a three-line header. Use the same title region and color channel for samples and references.
+- Supply settled titles `ref-10.pgm` through `ref-27.pgm`. If the window changed focus, supply the other appearance as `active-10.pgm` through `active-27.pgm`. Capture the focused appearance separately and use the dimmed titles as the first set.
+- Name frames `<trial>-<frame>.pgm` using the unique numeric trial from the CSV and zero-based sample order within that trial. Keep the `Title match` column. Leave the value empty for an unreadable title. The checker verifies every existing label against its crop and rejects corrupt, ambiguous, reused or unaccounted-for samples.
+- Exit 2 means the recording could not be verified. Exit 1 means the samples include a defect. The tool reads only the recorded files and leaves Preview alone.
+
 On 19 December 2026 we tested the eight forward turns from 10 to 26 in a generated 28-page PDF on each display. These turns all require a counter correction in Panel. We compared generated scrolls through the local receiver with direct requests for the intended page in Preview. For four direct requests on each display, we first brought both destination thumbnails into view for at least a second and confirmed the original page was still selected.
 
 | Display | Receiver turns with flicker | Receiver turns with white pages | Direct turns with white pages, thumbnails prepared | Direct turns with white pages, no preparation |
@@ -123,6 +130,23 @@ On 20 December 2026 we tried three more ways to reach the intended page in the g
 We also tested selecting thumbnails through `AXSelectedChildren`. Selecting one thumbnail flashed white on two of eight forward turns. Selecting both and then restoring just the intended thumbnail kept both pages visible across 2,473 samples on the Air and Dell. The counter went straight to the target on all 32 forward turns. On every backward turn it briefly showed the lower number, such as 24 on the way from 27 to 25, regardless of the order of the two thumbnails in the request. Of 32 backward captures, 31 included both endpoints. The other began with the wrong number, so it fails the starting-frame check. This approach also temporarily selects two pages. If focus changes before the correction, an edit could affect both. Panel does not use it.
 
 For the generated color test, append `Left red mean,Right red mean` to the CSV header. Record the average red channel (0–255) in each page's interior sample. Pages 2–3 start below 128 on both sides, pages 4–5 are at or above 128, and the pattern repeats. Use `swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sync` for turns of exactly two pages within this pattern. The check fails if the old number remains after both colors change, the new number appears before them, the pages disagree, or the destination is missing. In the generated PDF the right page is brighter by 5–22 red levels after display conversion. The checker enforces this range within each light or dark pair to detect duplicated or swapped pages. Use this option only with that fixture and verify the color range on each display. Counter errors and white frames are counted separately from stale or early labels. Lag is the first sampled time of the new number minus the first sampled time of the new pair of colors. Idle intervals between captured frames can affect this estimate.
+
+##### Preview menu commands and Link on 24 December 2026
+
+Preview exposed horizontal and vertical page actions on its scroll area. All eight attempts on fitted spreads returned `attributeUnsupported` and left the page unchanged. Preview listed individual pages in navigation order. The destination rectangles occupied the same positions as the visible ones.
+
+We then compared Preview’s Next Item and Previous Item commands with the receiver in `0cbaf8e`. Each display used a single Preview window and the same 28-page fixture. For a forward pass from 10 to 26 we used the menu, then Link for the backward pass from 27 to 11. For the second pass we reversed which method went first in each direction. Each Link turn used five 19-point changes at 18 ms intervals. We selected the menu commands through Accessibility. The test used local input and sampled the title and two interior patches with ScreenCaptureKit.
+
+| Display and method | Samples | Turns showing an adjacent number | Adjacent frames | Turns with white samples | White frames | Settled by last sample |
+| ------------------ | ------: | -------------------------------: | --------------: | -----------------------: | -----------: | ---------------------: |
+| Air, menu          |     337 |                             0/16 |               0 |                    14/16 |           14 |                  16/16 |
+| Air, Link          |     432 |                            11/16 |              27 |                     0/16 |            0 |                  16/16 |
+| Dell, menu         |     378 |                             0/16 |               0 |                    10/16 |           22 |                  15/16 |
+| Dell, Link         |     517 |                            14/16 |              41 |                     1/16 |            8 |                  16/16 |
+
+On 22 → 24 the Air menu recording showed the right page white once. The Dell menu recording ended with the title still on 22 and the right page white after 11 white samples. Preview subsequently reported 24 through Accessibility. On that turn Link showed 25 for four frames on the Air and three on the Dell. Neither Link recording showed white on 22 → 24. The maximum sample gap was 173.6 ms. Both methods failed the strict frame check. Panel continues to use targeted page actions.
+
+An earlier Air pass ended one Link turn on 18 when the expected page was 20. A direct request for 20 during reference collection also reported 18. We excluded that recording because reference collection failed. In the matched run the setup re-read the page by index and checked its window and index before requesting it. The earlier failure did not recur. Its cause remains uncertain.
 
 ##### Releasing during a Two Pages turn on 24 December 2026
 
