@@ -27,18 +27,18 @@ final class PulseModel: ObservableObject {
     job = Task { [weak self, read] in
       // vx-bot/NOTE: A fresh sampler prevents deltas across sleep or closed menus.
       let sampler = PulseSampler()
-      var first = true
+      var cadence = PulseCadence()
       while !Task.isCancelled {
-        let next = ContinuousClock.now + (first ? .milliseconds(350) : .seconds(1))
-        first = false
+        let start = ContinuousClock.now
         let sample: PulseFrame
         if let read { sample = await read() } else { sample = await sampler.read() }
         guard let self, !Task.isCancelled else { return }
         self.health = sample.health.map { ($0.summary, .now) }
         self.history.append(sample)
         self.frame = sample
+        let next = cadence.next(started: start, finished: .now)
         do {
-          try await Task.sleep(until: max(next, .now + .milliseconds(50)), clock: .continuous)
+          try await Task.sleep(until: next, clock: .continuous)
         } catch { return }
       }
     }
@@ -49,5 +49,22 @@ final class PulseModel: ObservableObject {
     job = nil
     frame = nil
     history = PulseHistory()
+  }
+}
+
+// Anchor refreshes to the previous deadline. Small scheduling delays then cancel
+// out, while a late wake or slow sample cannot trigger a burst of short readings.
+struct PulseCadence {
+  private var deadline: ContinuousClock.Instant?
+
+  mutating func next(
+    started: ContinuousClock.Instant, finished: ContinuousClock.Instant
+  ) -> ContinuousClock.Instant {
+    let target =
+      deadline.map { max($0 + .milliseconds(1200), started + .seconds(1)) }
+      ?? (started + .milliseconds(350))
+    let next = max(target, finished + .milliseconds(50))
+    deadline = next
+    return next
   }
 }

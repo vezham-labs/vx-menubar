@@ -15,6 +15,11 @@ struct PulseSnapshot: Sendable {
     let coreCount: Int?
     let eCoreCount: Int?
     let load1: Double?
+
+    var displayedUsage: Int? {
+      guard let usage, (0...100).contains(usage) else { return nil }
+      return Int(usage.rounded(.toNearestOrEven))
+    }
   }
   struct GPU: Sendable {
     let usage: Double?
@@ -198,8 +203,10 @@ actor PulseSampler {
   private lazy var native = PulseNativeSampler()
 
   func read() -> PulseFrame {
+    // Read CPU ticks before variable-cost sensor queries shift the sampling window.
+    let counters = PulseNativeCounters.sample()
     let readings = sensors.sample()
-    let snapshot = native.sample(sensors: readings)
+    let snapshot = native.sample(counters: counters, sensors: readings)
     let thermal: String
     switch ProcessInfo.processInfo.thermalState {
     case .nominal: thermal = "normal"

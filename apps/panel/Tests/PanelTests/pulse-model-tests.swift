@@ -114,15 +114,38 @@ struct PulseModelTests {
 
   @Test func scoreRespondsToLoadWithoutLosingTheOtherDeductions() {
     let battery = PulseSnapshot.Battery.sample("ac", cycles: 1000, capacity: 79)
-    for (load, score) in [(50, 50), (51, 40), (70, 40), (71, 35), (85, 35), (86, 30), (20, 50)] {
-      let result = PulseHealth(
-        .sample(cpu: Double(load), pressure: "warn", usedGB: 237, battery: battery))
+    let burst: [(Double, Int, Int)] = [
+      (50.4, 50, 50), (50.6, 51, 40), (70, 70, 40), (71, 71, 40), (79, 79, 40),
+      (84.4, 84, 40), (84.6, 85, 30), (91, 91, 30), (85, 85, 30),
+      (84, 84, 40), (51, 51, 40), (50, 50, 50), (20, 20, 50),
+    ]
+    for (load, displayed, score) in burst {
+      let frame = PulseSnapshot.sample(
+        cpu: load, pressure: "warn", usedGB: 237, battery: battery)
+      #expect(frame.cpu?.displayedUsage == displayed)
+      let result = PulseHealth(frame)
       #expect(result?.score == score)
+      let penalty = result?.factors.first { $0.name == "CPU load" }?.points ?? 0
+      #expect(penalty == 50 - score)
     }
     #expect(
       PulseHealth(
         .sample(cpu: 97, pressure: "critical", usedGB: 241, battery: battery, temperature: 96))?
         .summary == "0 · needs attention")
+  }
+
+  @Test func cadenceResistsDriftAndSkipsMissedTicks() {
+    var cadence = PulseCadence()
+    let start = ContinuousClock.now
+    func advance(_ began: Int, _ ended: Int) -> Duration {
+      cadence.next(started: start + .milliseconds(began), finished: start + .milliseconds(ended))
+        - start
+    }
+    #expect(advance(0, 120) == .milliseconds(350))
+    #expect(advance(371, 460) == .milliseconds(1550))
+    #expect(advance(1570, 1720) == .milliseconds(2750))
+    #expect(advance(2750, 4110) == .milliseconds(4160))
+    #expect(advance(9000, 9200) == .seconds(10))
   }
 
   @Test func singleSamplerStopsAndKeepsOnlyTheShortLabel() async throws {

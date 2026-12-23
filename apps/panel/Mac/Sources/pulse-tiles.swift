@@ -41,7 +41,7 @@ struct PulseTiles: View {
     return PulseTile(
       title: "CPU", icon: "cpu", tint: .mint,
       detail: positiveTemperature(frame.sensors.cpuTemperature ?? snapshot.thermal?.cpuTemp),
-      reading: percent(cpu?.usage), caption: caption
+      reading: cpu?.displayedUsage.map { "\($0)%" } ?? "—", caption: caption
     ) {
       HStack(alignment: .bottom, spacing: 3) {
         ForEach(Array((cpu?.perCore ?? []).prefix(32).enumerated()), id: \.offset) { i, value in

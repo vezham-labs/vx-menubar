@@ -5,8 +5,7 @@ import IOKit
 struct PulseNativeSampler: Sendable {
   private var previous: PulseNativeCounters?
 
-  mutating func sample(sensors: PulseSensors) -> PulseSnapshot {
-    let counters = PulseNativeCounters.sample()
+  mutating func sample(counters: PulseNativeCounters, sensors: PulseSensors) -> PulseSnapshot {
     defer { previous = counters }
     let usage = counters.cpuUsage(since: previous)
     let battery = sensors.battery

@@ -24,7 +24,7 @@ struct PulseHealth: Sendable, Equatable {
   }
 
   init?(_ sample: PulseSnapshot) {
-    guard let cpu = sample.cpu?.usage, (0...100).contains(cpu),
+    guard let cpu = sample.cpu?.displayedUsage,
       let memory = sample.memory, let pressure = memory.pressure,
       let disk = sample.startupDisk, disk.used <= disk.total
     else { return nil }
@@ -44,7 +44,8 @@ struct PulseHealth: Sendable, Equatable {
     case "normal": break
     default: return nil
     }
-    if cpu > 50 { add("CPU load", cpu > 85 ? 20 : cpu > 70 ? 15 : 10) }
+    // Use the number on the CPU tile so sub-percent jitter cannot change the score.
+    if cpu > 50 { add("CPU load", cpu >= 85 ? 20 : 10) }
     if let battery = sample.batteries?.first {
       if let cycles = battery.cycleCount, cycles >= 1000 { add("battery cycles", 10) }
       if let capacity = battery.capacity, (1..<80).contains(capacity) {
