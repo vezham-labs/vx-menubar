@@ -70,7 +70,8 @@ struct PulseMenuSample: Sendable {
 
 extension NetworkSpeedDisplay {
   static func readings(
-    _ sample: PulseMenuSample?, metrics: [PulseMetric], speed: NetworkSpeed?, withSpeed: Bool
+    _ sample: PulseMenuSample?, metrics: [PulseMetric], speed: NetworkSpeed?, withSpeed: Bool,
+    trailingIcon: Bool = false
   ) -> NSAttributedString {
     let selected = PulseMetric.selected(metrics)
     guard withSpeed || !selected.isEmpty else { return NSAttributedString(string: "") }
@@ -97,6 +98,12 @@ extension NetworkSpeedDisplay {
       for (row, metric) in pair.enumerated() {
         rows[row] += "\t" + readings.title(metric)
       }
+    }
+    if trailingIcon {
+      // vx-bot/NOTE: A final tab reserves room before the icon without moving the columns.
+      // The first row always reaches the last column, even with an odd number of metrics.
+      style.addTabStop(NSTextTab(textAlignment: .left, location: right + 4))
+      rows[0] += "\t"
     }
     if multi {
       style.minimumLineHeight = 10

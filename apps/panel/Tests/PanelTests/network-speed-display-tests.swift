@@ -20,6 +20,35 @@ import Testing
     }
   }
 
+  @Test func trailingIconAddsFourPointsWithoutChangingColumns() throws {
+    for metrics: [PulseMetric] in [
+      [], [.processor], [.processor, .memory], [.processor, .memory, .gpu],
+    ] {
+      for withSpeed in [false, true] where withSpeed || !metrics.isEmpty {
+        for speed in [nil, NetworkSpeed(download: 999_000_000, upload: 0)] {
+          func title(_ icon: Bool) -> NSAttributedString {
+            NetworkSpeedDisplay.readings(
+              .init(cpu: 99, memory: 91, gpu: 100), metrics: metrics, speed: speed,
+              withSpeed: withSpeed, trailingIcon: icon)
+          }
+          let plain = title(false)
+          let padded = title(true)
+          #expect(abs(padded.size().width - plain.size().width - 4) < 0.1)
+          #expect(padded.size().height == plain.size().height)
+          let before = try #require(
+            plain.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+          let after = try #require(
+            padded.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+          #expect(Array(after.tabStops.dropLast()) == before.tabStops)
+        }
+      }
+    }
+    #expect(
+      NetworkSpeedDisplay.readings(
+        nil, metrics: [], speed: nil, withSpeed: false, trailingIcon: true
+      ).length == 0)
+  }
+
   @Test func voiceOverNamesDirectionsAndKeepsOptionalMetrics() {
     let speed = NetworkSpeed(download: 1_200_000, upload: 325_000)
     #expect(

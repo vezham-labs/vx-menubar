@@ -8,6 +8,8 @@ final class NetworkSpeedDisplay {
   private var currentMetrics: [PulseMetric] = []
   private var animating = false
   private var currentSpeed = false
+  private var lastSpeed: NetworkSpeed?
+  private var lastSample: PulseMenuSample?
 
   init(button: NSStatusBarButton) {
     self.button = button
@@ -21,8 +23,11 @@ final class NetworkSpeedDisplay {
     let selected = PulseMetric.selected(metrics)
     let text = enabled || !selected.isEmpty
     let animate = animateIcon && (icon || !text)
-    button?.imagePosition = text ? (icon ? .imageTrailing : .noImage) : .imageOnly
+    let position: NSControl.ImagePosition = text ? (icon ? .imageTrailing : .noImage) : .imageOnly
+    let positionChanged = button?.imagePosition != position
+    if positionChanged { button?.imagePosition = position }
     guard currentSpeed != enabled || currentMetrics != selected || animating != animate else {
+      if positionChanged && text { render() }
       return
     }
     currentSpeed = enabled
@@ -30,11 +35,13 @@ final class NetworkSpeedDisplay {
     animating = animate
     sampling?.cancel()
     sampling = nil
+    lastSpeed = nil
+    lastSample = nil
     if !animate { onCPU?(nil) }
     if text {
       button?.cell?.usesSingleLineMode = false
       button?.cell?.wraps = true
-      show(nil, sample: nil)
+      render()
     } else {
       button?.title = ""
       button?.setAccessibilityValue(nil)
@@ -56,16 +63,24 @@ final class NetworkSpeedDisplay {
   }
 
   private func show(_ speed: NetworkSpeed?, sample: PulseMenuSample?) {
-    guard !Task.isCancelled, let button else { return }
+    guard !Task.isCancelled else { return }
     if animating { onCPU?(sample?.cpu) }
     guard currentSpeed || !currentMetrics.isEmpty else { return }
+    lastSpeed = speed
+    lastSample = sample
+    render()
+  }
+
+  private func render() {
+    guard let button else { return }
     let title = Self.readings(
-      sample, metrics: currentMetrics, speed: speed, withSpeed: currentSpeed)
+      lastSample, metrics: currentMetrics, speed: lastSpeed, withSpeed: currentSpeed,
+      trailingIcon: button.imagePosition == .imageTrailing)
     guard button.title != title.string else { return }
     button.attributedTitle = title
     button.setAccessibilityValue(
       Self.spokenReadings(
-        sample, metrics: currentMetrics, speed: speed, withSpeed: currentSpeed))
+        lastSample, metrics: currentMetrics, speed: lastSpeed, withSpeed: currentSpeed))
   }
 
   static func spokenReadings(
