@@ -51,7 +51,7 @@ The sixteen follow-up items below use macOS services, SwiftUI and AppKit. These 
 
 ### How to interpret the new readings
 
-- Pulse measures ordinary tasks directly and checks for verified login sessions on each dashboard refresh. While the menu is open, one native macOS `/usr/bin/top` reader requests PID, user ID, memory and CPU every second for up to 4,096 tasks. It keeps ordinary protected tasks only within the 32 largest rows. Smaller tasks qualify only for verified `/usr/bin/login` sessions. Closing Pulse stops the reader.
+- Pulse measures ordinary tasks directly. Between full dashboard refreshes, the existing 300 ms CPU checks compare the signed-in user’s real-UID process IDs. A new verified login or the loss of a tracked login triggers a process update without advancing sensor history or resetting the CPU and power measurement window. A first shell can reveal a login that had no visible child yet. A new session gets one follow-up reading to catch the first allocation even if the shell keeps the same PID. Commands inside an established session use the regular 1.2-second refresh. Full refreshes also cover missing or inconclusive change hints. While the menu is open, one native macOS `/usr/bin/top` reader requests PID, user ID, memory and CPU every second for up to 4,096 tasks. It keeps ordinary protected tasks only within the 32 largest rows. Smaller tasks qualify only for verified `/usr/bin/login` sessions. Closing Pulse stops the reader.
 - Pulse publishes complete reports only. The first interval has no CPU delta. Protected readings expire after four seconds and the reader restarts if it stalls. A new login can join its group before the first safe memory reading. A dash means the reading is unavailable and ≥ marks a subtotal of measured members. Pulse never estimates the missing bytes from another session.
 - Pulse checks the system executable, real and effective user, parent and creation times before joining a shell through a protected login process. It checks each protected PID again on refresh. Locked rows have no process controls or power estimates.
 - Servers that run outside the Dock can own their own process group. Pulse groups instances by exact executable path and user, then includes their verified descendants. Different install paths stay separate. The group shows the bundle icon and up to four process types by memory. The Inspect picker and **By PID** retain the individual rows.
@@ -78,7 +78,30 @@ The sixteen follow-up items below use macOS services, SwiftUI and AppKit. These 
 
 ## Air comparison
 
-### Process CPU cost on the Air
+### Login detection and CPU cost on the M1 Air
+
+The timing trials used the signed build immediately before returning the reader to utility priority. Pulse and Mole Desktop Status were open together with expanded process lists. Each of three temporary Terminal logins ran the same eight-second, 104 MiB workload. Time starts after the allocation and ends when the visible Terminal group reaches 100 MB. This excludes an early login row that only shows the shell. A ≥ marks a partial total while macOS measures protected tasks. Observations came from sequential accessibility reads, so they include polling and rendering delays.
+
+| Trial | Pulse first increase | Pulse complete total | Mole first increase | Pulse drop after exit |
+| ----- | -------------------: | -------------------: | ------------------: | --------------------: |
+| 1     |               0.14 s |               2.47 s |              0.38 s |                0.46 s |
+| 2     |               0.07 s |               2.24 s |              5.13 s |                0.34 s |
+| 3     |               0.34 s |               1.22 s |              2.86 s |                0.50 s |
+
+The median first increase fell from 1.09 seconds in the previous build to 0.14 seconds. This test measures the first visible memory increase for a Terminal login. It does not time a live Rex launch. The same verified login grouping handles both. No existing Rex sessions were changed.
+
+Each row compares CPU time across three 12-second intervals with both lists open after warm-up. The final build has two intervals from one opening and one from a second opening. Percentages refer to one CPU core. Count Panel's macOS `top` reader separately and include it in the total. Exclude intervals where either window closed or the reader changed. Brief child processes that start and stop between observations can be missed.
+
+| Build                                 | Panel | Reader |  Total | Mole Desktop |
+| ------------------------------------- | ----: | -----: | -----: | -----------: |
+| Before this pass                      | 6.05% |  5.36% | 11.41% |       28.76% |
+| Intermediate, default reader priority | 5.00% |  6.11% | 11.11% |       11.85% |
+| Repeat, default reader priority       | 5.00% |  6.05% | 11.05% |       22.88% |
+| Final, utility reader priority        | 4.74% |  5.77% | 10.51% |       22.04% |
+
+The final build keeps the reader at utility priority and still requests a report every second. Process action checks now run when menus need their contents. Camera discovery is reused and the primary network route is still queried at each full refresh. A stable interface's display name is rechecked after 60 seconds or a route change. The grouped Rex Server row showed 531 MB in both apps. These short observations depend on the current workload and scheduling.
+
+### Earlier process CPU cost on the Air
 
 With Pulse expanded and Mole Desktop’s Status window visible together, record cumulative CPU time for both apps and their running child processes after warm-up. Divide the change in CPU seconds by elapsed seconds. In each 36-second run below, the PIDs stayed stable across three 12-second intervals. Values are percentages of one CPU core. Panel totals include the native `top` reader. There was no separate persistent child in the Mole sample.
 
@@ -105,7 +128,7 @@ Pulse and Mole Desktop were open on the same M1 Air. To avoid disturbing existin
 
 Pulse dropped the test workload from its visible top rows within 0.20–0.74 seconds of exit. Both apps continued to show 531 MB for the main Rex Server group. Terminal totals differed. Mole grouped two additional launchd services, MTLCompilerService and SetStoreUpdateService, with Terminal. Pulse kept those services separate.
 
-The earlier build had one reader while Pulse was open and zero after each close. Its initial 187-second observation used 26.61 CPU seconds, about 14% of one core. The paired measurements above supersede that estimate for the current build. The menu bar sampler runs independently.
+The earlier build had one reader while Pulse was open and zero after each close. Its initial 187-second observation used 26.61 CPU seconds, about 14% of one core. The paired measurements above supersede that estimate. The menu bar sampler runs independently.
 
 ### Follow-up menu check
 
@@ -115,7 +138,7 @@ The two menus ranked ChatGPT, Dia, WindowServer, Vezham Ark and Rex Server in th
 
 The sampler returned 429 distinct PIDs across 429 individual rows. All 74 protected login tasks remained read-only. Regression tests cover duplicate counting, recycled PIDs, mismatched owners, unrelated executables and nested helpers.
 
-The live controls opened all three history views, grouped and individual process lists, a Top drain inspection with refresh, battery details and the verified SMART status. No cleanup, network switch, forced thermal condition, permission change or battery policy change was needed. The last full Nx pass ran 361 Panel tests, 23 Display Kit tests and 35 Link Kit tests.
+The live controls opened all three history views, grouped and individual process lists, a Top drain inspection with refresh, battery details and the verified SMART status. No cleanup, network switch, forced thermal condition, permission change or battery policy change was needed. The last full Nx pass ran 370 Panel tests, 23 Display Kit tests and 35 Link Kit tests.
 
 ### Earlier health checks
 
