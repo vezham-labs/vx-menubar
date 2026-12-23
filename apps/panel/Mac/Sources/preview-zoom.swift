@@ -131,8 +131,7 @@ actor PreviewPage {
       status == .noValue || status == .attributeUnsupported || (status == .success && bar == nil),
       value(scroll, kAXRoleAttribute) as? String == kAXScrollAreaRole,
       let bounds = frame(document), let viewport = frame(scroll),
-      Self.fits(document: bounds, viewport: viewport, at: point),
-      let first = pageFrame(document, 0)
+      Self.fits(document: bounds, viewport: viewport, at: point)
     else { return .scroll }
 
     // vx-bot/NOTE: Single Page and Two Pages may also have a vertical bar.
@@ -145,9 +144,11 @@ actor PreviewPage {
       guard
         status == .noValue || status == .attributeUnsupported
           || (status == .success && vertical == nil)
-      else { return .page }
-      return spreadNavigation(in: document, viewport: viewport) ?? .fittedPage
+      else { return pageFrame(document, 0) == nil ? .scroll : .page }
+      if let spread = spreadNavigation(in: document, viewport: viewport) { return spread }
+      return pageFrame(document, 0) == nil ? .scroll : .fittedPage
     }
+    guard let first = pageFrame(document, 0) else { return .scroll }
     guard let second = pageFrame(document, 1), second.minY >= first.maxY - 1,
       let vertical = element(scroll, kAXVerticalScrollBarAttribute)
     else { return .page }
@@ -273,22 +274,52 @@ actor PreviewPage {
   // vx-bot/NOTE: Either member of a pair can be current. Preview exposes
   // localized page labels and includes the current one after the filename.
   nonisolated static func selectedOffset(title: String, first: String, second: String) -> Int {
-    guard !first.isEmpty, !second.isEmpty, first != second,
-      let right = title.range(of: second, options: .backwards)
+    // Preview can publish the spread before its title. A page label in the
+    // file name is not evidence for either side of the newly visible pair.
+    let separator = title.range(of: " – ", options: .backwards)
+    let counter = title[(separator?.upperBound ?? title.startIndex)...]
+    func match(_ label: String) -> Range<String.Index>? {
+      guard let range = counter.range(of: label, options: .backwards) else { return nil }
+      if label.last?.isNumber == true, counter[range.upperBound...].first?.isNumber == true {
+        return nil
+      }
+      return range
+    }
+    guard !first.isEmpty, !second.isEmpty, first != second, let right = match(second)
     else { return 0 }
-    guard let left = title.range(of: first, options: .backwards) else { return 1 }
+    guard let left = match(first) else { return 1 }
     return right.upperBound > left.upperBound ? 1 : 0
   }
 
-  private func selectedOffset(in document: AXUIElement, visible: [AXUIElement]) -> Int {
-    guard visible.count == 2, let owner = element(document, kAXWindowAttribute),
-      let title = value(owner, kAXTitleAttribute) as? String
-    else { return 0 }
-    func label(_ page: AXUIElement) -> String {
-      let text = value(page, "AXPageIndexDescription")
-      return (text as? NSAttributedString)?.string ?? (text as? String) ?? ""
+  // Read each visible page’s geometry and localized label in one Accessibility call.
+  // Re-querying them individually during rendering can cross a layout change.
+  struct SpreadPage {
+    let index: Int
+    let frame: CGRect
+    let label: String
+
+    init?(_ attributes: CFArray?) {
+      guard let values = attributes as? [CFTypeRef], values.count == 5,
+        values[0] as? String == "AXPage", let index = values[1] as? Int, index >= 0,
+        let frame = PreviewPage.frame(from: [values[2], values[3]] as CFArray)
+      else { return nil }
+      self.index = index
+      self.frame = frame
+      label = (values[4] as? NSAttributedString)?.string ?? (values[4] as? String) ?? ""
     }
-    return Self.selectedOffset(title: title, first: label(visible[0]), second: label(visible[1]))
+  }
+
+  private func spreadPage(_ page: AXUIElement) -> SpreadPage? {
+    AXUIElementSetMessagingTimeout(page, 0.06)
+    let keys =
+      [
+        kAXRoleAttribute, "AXPageIndex", kAXPositionAttribute, kAXSizeAttribute,
+        "AXPageIndexDescription",
+      ] as CFArray
+    var fields: CFArray?
+    guard AXUIElementCopyMultipleAttributeValues(page, keys, [], &fields) == .success
+    else { return nil }
+    return SpreadPage(fields)
   }
 
   nonisolated static func counterIndex(
@@ -304,29 +335,56 @@ actor PreviewPage {
   {
     let visible = visiblePages(document)
     guard let origin = visible.first, visible.count <= 2,
-      let index = value(origin, "AXPageIndex") as? Int,
-      let count = pageCount(document), (0..<count).contains(index),
-      let page = page(document, index), CFEqual(page, origin)
+      let first = spreadPage(origin), let count = pageCount(document),
+      first.index < count
     else { return nil }
-    // A cover or the last page may be alone. Verify a neighboring pair
-    // is side by side so Single Page stays on its native swipe path.
-    let pair = visible.count == 2 ? index : index == 0 ? 1 : index - 2
-    guard pair >= 0, pair + 1 < count,
-      let left = pageFrame(document, pair), let right = pageFrame(document, pair + 1),
-      !left.isEmpty, !right.isEmpty,
+    let index = first.index
+    let left: CGRect
+    let right: CGRect
+    var offset = 0
+    if visible.count == 2 {
+      guard index + 1 < count, let second = spreadPage(visible[1]), second.index == index + 1
+      else { return nil }
+      left = first.frame
+      right = second.frame
+      if let owner = element(document, kAXWindowAttribute),
+        let title = value(owner, kAXTitleAttribute) as? String
+      {
+        offset = Self.selectedOffset(title: title, first: first.label, second: second.label)
+      }
+    } else {
+      // Verify a neighboring pair before treating a lone page as a cover.
+      let pair = index == 0 ? 1 : index - 2
+      guard index == 0 || index == count - 1, pair >= 0, pair + 1 < count,
+        let a = pageFrame(document, pair), let b = pageFrame(document, pair + 1)
+      else { return nil }
+      left = a
+      right = b
+    }
+    guard !left.isEmpty, !right.isEmpty,
       abs(left.midX - right.midX) >= min(left.width, right.width) / 2,
-      left.minY < right.maxY, right.minY < left.maxY,
-      visible.count == 2
-        ? value(visible[1], "AXPageIndex") as? Int == index + 1
-        : index == 0 || index == count - 1
+      left.minY < right.maxY, right.minY < left.maxY
     else { return nil }
+    // The layout is a spread. If Preview changed either page during the
+    // reads, skip this gesture instead of sending a discrete swipe on lift.
+    let handles = pageHandles(document, index, visible.count)
+    guard handles.count == visible.count, zip(handles, visible).allSatisfy({ CFEqual($0, $1) })
+    else { return .spread { _ in false } }
     let targets = Self.spreadTargets(visible: index..<(index + visible.count), count: count)
-    let offset = selectedOffset(in: document, visible: visible)
     func target(_ far: Int?, toward direction: PreviewSwipe.Direction) -> SpreadTarget? {
       guard let far else { return nil }
       let desired = Self.counterIndex(from: index + offset, toward: direction, count: count)
       return SpreadTarget.adjacent(far: far, selected: desired) { first, length in
-        pages(document, first, length)
+        let candidates = pageHandles(document, first, length)
+        for (i, page) in candidates.enumerated() {
+          AXUIElementSetMessagingTimeout(page, 0.06)
+          var fields: CFArray?
+          let keys = [kAXRoleAttribute, "AXPageIndex"] as CFArray
+          guard AXUIElementCopyMultipleAttributeValues(page, keys, [], &fields) == .success,
+            Self.matchesPage(fields, index: first + i)
+          else { return [] }
+        }
+        return candidates
       }
     }
     let previous = target(targets.previous, toward: .previous)
@@ -462,20 +520,23 @@ actor PreviewPage {
   }
 
   private func page(_ document: AXUIElement, _ index: Int) -> AXUIElement? {
-    pages(document, index, 1).first
+    guard let page = pageHandles(document, index, 1).first else { return nil }
+    AXUIElementSetMessagingTimeout(page, 0.06)
+    return value(page, kAXRoleAttribute) as? String == "AXPage" ? page : nil
   }
 
-  private func pages(_ document: AXUIElement, _ start: Int, _ length: Int) -> [AXUIElement] {
+  nonisolated static func matchesPage(_ fields: CFArray?, index: Int) -> Bool {
+    guard let values = fields as? [CFTypeRef], values.count == 2 else { return false }
+    return values[0] as? String == "AXPage" && values[1] as? Int == index
+  }
+
+  private func pageHandles(_ document: AXUIElement, _ start: Int, _ length: Int) -> [AXUIElement] {
     var children: CFArray?
     guard
       AXUIElementCopyAttributeValues(
         document, kAXChildrenAttribute as CFString, start, length, &children
       ) == .success, let pages = children as? [AXUIElement], pages.count == length
     else { return [] }
-    for page in pages {
-      AXUIElementSetMessagingTimeout(page, 0.06)
-      guard value(page, kAXRoleAttribute) as? String == "AXPage" else { return [] }
-    }
     return pages
   }
 

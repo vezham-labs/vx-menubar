@@ -209,6 +209,46 @@ import Testing
     #expect(offset("Source.pdf", "Page 8", "Page 9") == 0)
   }
 
+  @Test func pageNumberInFileNameCannotSelectAPageWhilePreviewIsUpdating() {
+    let offset = PreviewPage.selectedOffset
+    #expect(offset("Book.pdf – Page 30 of 68", "Page 2", "Page 3") == 0)
+    #expect(offset("Book.pdf – Page 3 of 68", "Page 2", "Page 3") == 1)
+    #expect(offset("Page 21.pdf – Page 18 of 28", "Page 20", "Page 21") == 0)
+    #expect(offset("Page 21.pdf – Page 21 of 28", "Page 20", "Page 21") == 1)
+    #expect(offset("Seite 7 – Seite 7.pdf – Seite 4 von 68", "Seite 6", "Seite 7") == 0)
+  }
+
+  @Test func spreadRequiresTheRequestedPageAtEachIndex() {
+    let matches = PreviewPage.matchesPage
+    #expect(matches(["AXPage", 19] as CFArray, 19))
+    #expect(!matches(["AXPage", 17] as CFArray, 19))
+    #expect(!matches(["AXGroup", 19] as CFArray, 19))
+    #expect(!matches(["AXPage", NSNull()] as CFArray, 19))
+    #expect(!matches(["AXPage"] as CFArray, 19))
+    #expect(!matches(nil, 19))
+  }
+
+  @Test func spreadReadsPositionSizeIndexAndLocalizedLabelTogether() throws {
+    var point = CGPoint(x: -124, y: 80)
+    var size = CGSize(width: 250, height: 350)
+    let origin = try #require(AXValueCreate(.cgPoint, &point))
+    let dimensions = try #require(AXValueCreate(.cgSize, &size))
+    let title = NSAttributedString(string: "Seite 21")
+    let page = try #require(
+      PreviewPage.SpreadPage(["AXPage", 20, origin, dimensions, title] as CFArray))
+    #expect(page.index == 20)
+    #expect(page.frame == CGRect(origin: point, size: size))
+    #expect(page.label == "Seite 21")
+    let plain = PreviewPage.SpreadPage(["AXPage", 19, origin, dimensions, "Page 20"] as CFArray)
+    #expect(plain?.label == "Page 20")
+    let unlabeled = PreviewPage.SpreadPage(["AXPage", 19, origin, dimensions, NSNull()] as CFArray)
+    #expect(unlabeled?.label == "")
+    #expect(PreviewPage.SpreadPage(["AXPage", 20, origin, NSNull(), title] as CFArray) == nil)
+    #expect(PreviewPage.SpreadPage(["AXGroup", 20, origin, dimensions, title] as CFArray) == nil)
+    #expect(PreviewPage.SpreadPage(["AXPage", -1, origin, dimensions, title] as CFArray) == nil)
+    #expect(PreviewPage.SpreadPage(nil) == nil)
+  }
+
   @Test func spreadTargetsRespectCoverAndUnpairedLastPage() {
     let cover = PreviewPage.spreadTargets(visible: 0..<1, count: 6)
     #expect(cover.previous == nil)

@@ -131,6 +131,27 @@ We also tested selecting thumbnails through `AXSelectedChildren`. Selecting one 
 
 For the generated color test, append `Left red mean,Right red mean` to the CSV header. Record the average red channel (0–255) in each page's interior sample. Pages 2–3 start below 128 on both sides, pages 4–5 are at or above 128, and the pattern repeats. Use `swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sync` for turns of exactly two pages within this pattern. The check fails if the old number remains after both colors change, the new number appears before them, the pages disagree, or the destination is missing. In the generated PDF the right page is brighter by 5–22 red levels after display conversion. The checker enforces this range within each light or dark pair to detect duplicated or swapped pages. Use this option only with that fixture and verify the color range on each display. Counter errors and white frames are counted separately from stale or early labels. Lag is the first sampled time of the new number minus the first sampled time of the new pair of colors. Idle intervals between captured frames can affect this estimate.
 
+##### Page identity and counter checks on 24 December 2026
+
+Panel reads a visible page’s role, index, position, size and localized label together. It checks both visible pages against the document’s children and verifies the index of each destination before navigating. If the visible pair changes during this check, the gesture stops. For titles with Preview’s “ – ” separator, Panel looks only after the filename. It ignores partial numbers such as “Page 3” inside “Page 30”.
+
+For the local receiver test, Preview displayed a generated 28-page PDF. The first 16 gestures moved from 10 through 26 and back from 27 through 11. Another 16 alternated between 18 → 20 and 21 → 19, then 22 → 24 and 25 → 23. Each gesture sent five 19-point changes spaced 18 ms apart. The recorder waited for the starting selection and both page colors before beginning each gesture. It saved each subsequent toolbar title and both page measurements, including failures.
+
+During a build we checked the batched reads before moving the final identity check after layout validation. All 64 turns reached their targets. The Air showed an intermediate number on 29 turns, with 98 incorrect counter frames and two white frames in 968 samples. The Dell showed an intermediate number on 29 turns, with 105 incorrect counter frames and nine white frames in 1,073 samples.
+
+We repeated the test after the build with the final checks in place. We added 16 turns starting from the other side of the spread, from 11 through 27 and back from 26 through 10. Those turns select the far page directly. Each recording used its own reference titles. The Dell was attached to the Air. These results exclude physical input and wireless transport.
+
+| Display and action count | Samples | Final page and colors | Turns with adjacent number | Adjacent frames | Stale frames | White frames |
+| ------------------------ | ------: | --------------------: | -------------------------: | --------------: | -----------: | -----------: |
+| Air Retina, two          |   1,085 |                 32/32 |                      29/32 |              91 |           34 |            8 |
+| Air Retina, one          |     574 |                 16/16 |                       0/16 |               0 |           17 |            0 |
+| Dell SE2726D, two        |     360 |                 32/32 |                      28/32 |              38 |           20 |            0 |
+| Dell SE2726D, one        |     170 |                 16/16 |                       0/16 |               0 |            7 |            0 |
+
+The counter briefly displayed 25 during all five 22 → 24 turns on each display. The Air recorded 18 samples showing 25 and the Dell recorded eight. On one Air turn the right page was white for seven samples. The other Air white frame appeared on 23 → 21. A stale frame shows the previous number after both new pages appear. This occurred even with one request. All four groups failed the strict frame check.
+
+The largest sample gaps were 116.7 ms on the Air and 771 ms on the Dell. Gaps include periods with no recorded display updates, so a zero count cannot rule out shorter flashes. The timing difference between displays does not establish a speedup. Both windows returned to Continuous Scroll.
+
 ##### Preview menu commands and Link on 24 December 2026
 
 Preview exposed horizontal and vertical page actions on its scroll area. All eight attempts on fitted spreads returned `attributeUnsupported` and left the page unchanged. Preview listed individual pages in navigation order. The destination rectangles occupied the same positions as the visible ones.
