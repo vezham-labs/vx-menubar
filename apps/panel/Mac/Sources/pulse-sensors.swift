@@ -14,6 +14,7 @@ struct PulseSensors: Sendable {
   var batteryAmps: Double?
   var systemWatts: Double?
   var adapterWatts: Int?
+  var chargeLimit: Int?
 
   mutating func updateBattery(millivolts: NSNumber?, milliamps: NSNumber?, milliwatts: NSNumber?) {
     // vx-bot/NOTE: On discharge the registry can wrap negative mA as an unsigned integer.
@@ -55,6 +56,7 @@ struct PulseSensorReader: Sendable {
     {
       result.adapterWatts = watts
     }
+    result.chargeLimit = PulseChargeLimit.read()
     let telemetry = value("PowerTelemetryData") as? [String: Any]
     result.updateBattery(
       millivolts: value("Voltage") as? NSNumber,

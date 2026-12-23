@@ -58,16 +58,30 @@ struct PulseSnapshot: Decodable, Sendable {
     let cycleCount: Int?
     let capacity: Int?
     let health: String?
-    var targetEstimate: String? {
-      guard status?.lowercased() == "charging", let percent, (0..<95).contains(percent),
+    var stateLabel: String? {
+      guard let status else { return nil }
+      switch status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+      case "ac", "ac attached": return "On Power Adapter"
+      case "charged": return "Charged"
+      case "charging": return "Charging"
+      case "discharging": return "On Battery"
+      case "": return nil
+      default: return status
+      }
+    }
+
+    func estimate(to target: Int?) -> String? {
+      guard status?.lowercased() == "charging", let target, (80..<100).contains(target),
+        let percent, (0..<Double(target)).contains(percent),
         let timeLeft, timeEstimate != nil
       else { return nil }
       let parts = timeLeft.split(separator: ":")
       guard let hours = Int(parts[0]), hours <= 168, let minutes = Int(parts[1]) else { return nil }
       let remaining = hours * 60 + minutes
       guard remaining > 0 else { return nil }
-      let estimate = max(1, Int((Double(remaining) * (95 - percent) / (100 - percent)).rounded()))
-      return String(format: "95%% in %d:%02d", estimate / 60, estimate % 60)
+      let estimate = max(
+        1, Int((Double(remaining) * (Double(target) - percent) / (100 - percent)).rounded()))
+      return String(format: "%d%% in %d:%02d", target, estimate / 60, estimate % 60)
     }
     var timeEstimate: String? {
       guard let timeLeft, timeLeft.wholeMatch(of: /[0-9]+:[0-5][0-9]/) != nil else { return nil }

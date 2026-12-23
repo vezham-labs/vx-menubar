@@ -2,49 +2,43 @@
 
 The target is the compact Mole menu on a MacBook Air. Panel keeps its own macOS Liquid Glass controls, uses the installed Mole CLI and runs independently of Mole Desktop. The menu does not forward these readings over Link.
 
-## Menu parity goal
+## Pulse and Mole Desktop
 
-Check the compact and expanded Pulse views against Mole Desktop on the same Air. Keep the system Liquid Glass controls and group secondary readings under details. Verify the following 15 areas before declaring parity.
+Compare the compact and expanded views on the same Mac. The table covers the 15 areas of the menu comparison. Entries describe the evidence available for each behavior.
 
-- [ ] Network by app with time ranges
-- [ ] Throughput and latency tests, including latency under load
-- [ ] Process explanations and guarded Stop and Force Quit
-- [ ] Health score and source
-- [ ] Maintenance counters with clear provenance
-- [ ] Battery background charge level, temperature and time to 95%
-- [ ] App, wired and compressed memory
-- [ ] GPU frequency and core count
-- [ ] Used storage and percentage
-- [ ] Awake timers, AI activity and lid behavior
-- [ ] Batch ejection, images, exclusions and busy apps
-- [ ] Menu layout and metrics
-- [ ] Clean Screen exit options
-- [ ] Efficiency and performance core groups
-- [ ] Status cues, process highlighting and memory shading
+| Area            | Pulse                                                                                                              | Verification                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| Network by App  | Live rates and 15-second, 1-minute and 5-minute averages from per-process external interface counters              | Live app traffic on the Air, sample windows, PID reuse and counter reset tests                                               |
+| Speed Test      | Explicit Start, Cancel, download, upload, idle latency and loaded response time                                    | One live Air run, result decoding, cancellation and error tests                                                              |
+| Processes       | Search, PID, power share, explanations, pins, recommendations, Quit, Stop and Force Quit                           | Checked stale identities and exercised Stop and Force Quit on disposable child processes                                     |
+| Health          | Recent desktop score, timestamp and penalties when available, otherwise CLI score and explanation                  | Live local snapshot and stale, invalid and missing data tests                                                                |
+| Maintenance     | Separate desktop lifetime totals, Panel cleanup and recent CLI sessions                                            | Three live desktop counters and isolated history tests                                                                       |
+| Battery         | Background charge fill, time to charge limit, temperature, cycles, health, power and adapter                       | Live cap and measurements, synthetic levels and estimates                                                                    |
+| Memory          | App, wired, compressed, pressure, swap and shaded usage trend                                                      | Air readings and page counter tests                                                                                          |
+| GPU             | Active frequency, core count, utilization, watts and trend                                                         | Air readings plus clock, energy and reset tests                                                                              |
+| Storage         | Used amount, percentage, capacity and remaining space. Details show disk I/O                                       | Live rates, decimal units and invalid disk tests                                                                             |
+| Awake           | Task and display assertions, countdown, AI activity and closed-display setup checks                                | Simulated expiry, AC, display and thermal changes. Physical lid closure remains unverified                                   |
+| Eject           | Individual disks, all, disk images, ignored disks and busy app diagnostics                                         | Live disposable disk image, grouped volumes and simulated failure tests                                                      |
+| Menu bar        | Up to four readings in columns or a stack, including disk used and battery time                                    | Native layout checks, custom speed colors, persistence and formatter tests                                                   |
+| Clean Screen    | Timed or manual, hold to exit, Escape, optional media key filtering                                                | Previous live Air and Dell timed coverage. An isolated window ignored a short click and exited once after a 1.25-second hold |
+| CPU             | Blue efficiency cores and green performance cores, active average clocks and temperature                           | Live M1 readings and residency tests                                                                                         |
+| Visual feedback | Status badges, memory fill, highlighted high CPU, two series with dashes restricted to overlapping upload segments | Live cards and synthetic overlap tests                                                                                       |
 
-## Comparison checklist
+Alerts remain opt-in for camera, microphone, Bluetooth accessories and disk space. Low Lag operates independently of the Network details. Option-click always opens Panel controls. The Air has no fan.
 
-| Area         | Panel behavior                                                                                                         | Verification                                                                                                                               |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Health       | The score and explanation come from the installed CLI. The desktop formula is unavailable.                             | Compared both menus on the Air. Exact numbers can differ.                                                                                  |
-| CPU          | Per-core graph, workload, average die temperature, active efficiency and performance core frequencies                  | Live M1 readings and counter tests                                                                                                         |
-| GPU          | Usage, workload, trend and watts                                                                                       | Live utilization and energy deltas, reset tests                                                                                            |
-| Thermal      | macOS state and peak of the current sensor over the last five minutes of open-menu samples                             | Checked current and peak readings, expiry and sensor changes                                                                               |
-| Memory       | Pressure, usage, trend and swap used and total                                                                         | Live readings and JSON tests                                                                                                               |
-| Storage      | Free space, read and write rates, low space alert                                                                      | Live rates, simulated threshold crossing                                                                                                   |
-| Network      | Active connection, upload and download trends and optional Low Lag                                                     | Verified the warning and cancellation on the Air. The watchdog used a simulated interface for pause, timeout and restoration.              |
-| Battery      | Level, health, cycles, Low Power Mode, remaining time, battery power graph, volts, signed current and system watts     | Observed discharge and charging. The public power API reported a 24 W adapter.                                                             |
-| Processes    | Search by name or PID, sortable columns, power share, details, pins, copy, reveal, Activity Monitor and confirmed quit | Expanded list on the Air, simulated changes and stale PID tests. No real app was quit through the list.                                    |
-| Awake        | Task or display assertion, optional timer and menu bar cup                                                             | Fake assertions, cancellation, expiry setup and failure paths                                                                              |
-| Clean Screen | Timed covers, Escape, optional media key filtering and suspended input routes                                          | Verified full-screen coverage of the Air and Dell, active media filter, Escape and the one-minute timeout. Both exits released the filter. |
-| Alerts       | Opt-in camera, microphone, Bluetooth accessory and startup disk alerts. Per-app mute for identified recording apps     | Checked idle camera and microphone and a live low disk condition. No Bluetooth readings or notification grant were available.              |
-| Maintenance  | Reported Panel cleanup sizes, verified CLI uninstall and optimization items, editable starting figures                 | Synthetic history, duplicate suppression, partial sizes and edited baselines. No cleanup or personal history read during verification.     |
-| Menu bar     | Up to four different live readings plus optional network rates and a load-responsive SF Symbol                         | Formatter, sampler and cadence tests                                                                                                       |
-| Controls     | Separate left and right click targets and global shortcuts. Option-click opens Panel controls.                         | Preference and shortcut tests                                                                                                              |
+## Sources and boundaries
+
+- Desktop integration is optional and read-only. Pulse decodes just the saved score, timestamp and factors from the local status snapshot. A score expires after 75 seconds. The menu may change between writes. The CLI supplies its own health assessment when desktop data is unavailable. Labels use the CLI bands.
+- Pulse reads only the three aggregate maintenance values from Mole’s preferences. These totals never get added to Panel totals. The local session disclosure reads verified CLI items separately.
+- The Network card samples the active interface. Network by App groups processes by app and averages observations collected while that view is open. Its counters cover external interfaces, so the totals may differ. The speed test converts Apple’s responsiveness in round trips per minute to milliseconds under load.
+- Charge estimates scale the reported time to full by the share of the remaining charge required to reach the system limit. Charging rates can change. The optional read of the system charging policy is isolated in `pulse-charge-limit.swift`. Failure leaves the time-to-full estimate available.
+- Manual cleaning has no countdown. Escape and focus-loss protection remain active. AI mode estimates activity from CPU time in recognized clients and stops after five quiet minutes. It cannot detect every remote wait.
+- [Apple’s closed-display mode](https://support.apple.com/en-ge/guide/macbook-air/apd8cdd74f57/mac) needs external accessories. Desk mode checks power, display and thermal state and releases its assertion if conditions change. Panel leaves system sleep settings alone.
+- Process actions check executable, role, owner, PID and start time again at confirmation. Bulk eject checks mounted drive identity before unmounting and protects disks with excluded volumes. macOS may hide a process that holds a volume open.
 
 ## What the readings mean
 
-- The CLI and the desktop app sample at different instants. Usage, rates and the proprietary desktop health score need not agree. Workload names are Pulse's own usage bands. A dash represents a missing measurement. Frequencies and GPU watts require a second sample.
+- CPU and GPU load and transfer rates vary between samples. Workload names are Pulse's own usage bands. A dash represents a missing measurement. Frequencies and GPU watts require a second sample.
 - The primary menu shows three processes on compact displays and five when space permits. It keeps 30 chart samples in memory. The five-minute peak is session-local and resets when the sensor changes. Temperature falls back to another named sensor only when the CPU is unavailable. The M1 Air has no fan.
 - Power share is each process group's fraction of measured energy change during a sample. A missing reading means the system did not expose a usable delta. Wattage is available at the GPU, battery and system levels where reported.
 - The menu bar sampler runs separately for selected metrics. Recording alerts poll every two seconds and can miss very short events. A shared camera may have no identifiable owner. Some accessories do not publish a Bluetooth HID battery percentage.

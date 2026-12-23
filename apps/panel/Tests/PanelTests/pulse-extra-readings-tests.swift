@@ -9,7 +9,7 @@ struct PulseExtraReadingsTests {
     func estimate(_ charge: Int, _ state: String = "charging", _ time: String = "0:44") -> String? {
       let line =
         #"{"cpu":{"usage":1},"batteries":[{"percent":\#(charge),"status":"\#(state)","time_left":"\#(time)"}]}"#
-      return PulseSnapshot.decode(line)?.batteries?.first?.targetEstimate
+      return PulseSnapshot.decode(line)?.batteries?.first?.estimate(to: 95)
     }
     #expect(estimate(88) == "95% in 0:26")
     #expect(estimate(94, "charging", "0:01") == "95% in 0:01")
@@ -20,6 +20,39 @@ struct PulseExtraReadingsTests {
     #expect(estimate(75, "discharging") == nil)
     #expect(estimate(70, "charging", "1:89") == nil)
     #expect(estimate(85, "charging", "999999999999999:00") == nil)
+  }
+
+  @Test func onlyActiveChargingPoliciesAffectTheTarget() throws {
+    func record(_ values: [[String: Any]]) throws -> Data {
+      try PropertyListSerialization.data(
+        fromPropertyList: ["$objects": values], format: .binary, options: 0)
+    }
+    let valid = try record([
+      ["terminated": true, "soclimit": 80], ["terminated": false, "soclimit": 90],
+    ])
+    #expect(PulseChargeLimit.limit(in: valid) == 90)
+    let invalid = try record([
+      ["terminated": false, "soclimit": 1], ["soclimit": 95], ["terminated": true, "soclimit": 95],
+    ])
+    #expect(PulseChargeLimit.limit(in: invalid) == nil)
+    #expect(PulseChargeLimit.limit(in: Data([1, 2])) == nil)
+    let line =
+      #"{"cpu":{"usage":2},"batteries":[{"percent":80,"status":"charging","time_left":"1:00"}]}"#
+    let battery = try #require(PulseSnapshot.decode(line)?.batteries?.first)
+    #expect(battery.estimate(to: 90) == "90% in 0:30")
+    #expect(battery.estimate(to: 80) == nil)
+    #expect(battery.estimate(to: nil) == nil)
+  }
+
+  @Test func statusNamesDistinguishPowerSourceFromCharging() {
+    func label(_ state: String) -> String? {
+      PulseSnapshot.decode(#"{"cpu":{"usage":1},"batteries":[{"status":"\#(state)"}]}"#)?
+        .batteries?.first?.stateLabel
+    }
+    #expect(label("AC") == "On Power Adapter")
+    #expect(label("charging") == "Charging")
+    #expect(label("discharging") == "On Battery")
+    #expect(label("") == nil)
   }
 
   @Test func memoryBreakdownUsesPhysicalPageCounters() {

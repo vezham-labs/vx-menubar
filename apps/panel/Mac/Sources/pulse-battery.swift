@@ -15,8 +15,8 @@ struct PulseBattery: View {
     return frame.lowPower ? .yellow : .green
   }
   private var summary: String {
-    let time = battery.targetEstimate ?? battery.timeEstimate
-    return [battery.status?.capitalized, time, frame.lowPower ? "Low Power" : nil]
+    let time = battery.estimate(to: frame.sensors.chargeLimit) ?? battery.timeEstimate
+    return [battery.stateLabel, time, frame.lowPower ? "Low Power" : nil]
       .compactMap { $0 }.joined(separator: " · ")
   }
 
@@ -53,7 +53,11 @@ struct PulseBattery: View {
             Rectangle().fill(color.opacity(contrast == .increased ? 0.12 : 0.21))
               .frame(width: proxy.size.width * level / 100)
           }
-          .clipShape(PanelView.cardShape)
+          .clipShape(
+            UnevenRoundedRectangle(
+              topLeadingRadius: 24, bottomLeadingRadius: expanded ? 0 : 24,
+              bottomTrailingRadius: expanded ? 0 : 24, topTrailingRadius: 24, style: .continuous)
+          )
           .allowsHitTesting(false).accessibilityHidden(true)
         }
       }
@@ -66,29 +70,42 @@ struct PulseBattery: View {
     .panelGlass(in: PanelView.cardShape, interactive: false)
   }
 
+  private func row(_ title: String, value: String) -> some View {
+    HStack {
+      Text(title).foregroundStyle(.secondary)
+      Spacer()
+      Text(value)
+    }.accessibilityElement(children: .combine)
+  }
+
   private var details: some View {
     VStack(alignment: .leading, spacing: 6) {
       if let health = battery.capacity, (1...100).contains(health) {
-        LabeledContent("Maximum capacity", value: "\(health)%")
+        row("Maximum capacity", value: "\(health)%")
       }
       if let cycles = battery.cycleCount, cycles >= 0 {
-        LabeledContent("Cycles", value: cycles.formatted())
+        row("Cycles", value: cycles.formatted())
       }
       if let temp = frame.snapshot.thermal?.batteryTemp, (1...100).contains(temp) {
-        LabeledContent("Battery temperature", value: String(format: "%.1f°C", temp))
+        row("Battery temperature", value: String(format: "%.1f°C", temp))
+      }
+      if let limit = frame.sensors.chargeLimit {
+        row("System charge limit", value: "\(limit)%")
       }
       if let adapter = frame.sensors.adapterWatts {
-        LabeledContent("Power adapter", value: "\(adapter) W")
+        row("Power adapter", value: "\(adapter) W")
       }
       if let watts = frame.batteryWatts {
-        LabeledContent("Battery power", value: String(format: "%.1f W", watts))
-        if history.power.count > 1 {
+        row("Battery power", value: String(format: "%.1f W", watts))
+        if history.power.count > 1, history.power.contains(where: { $0 >= 0.05 }) {
           PulseTrend(series: history.power, color: color, autoscale: true)
             .frame(height: 20).help("Recent battery power")
         }
       }
-      if battery.targetEstimate != nil, let time = battery.timeEstimate {
-        Text("Estimated \(time). Time to 95% assumes a steady charging rate.")
+      if let limit = frame.sensors.chargeLimit, battery.estimate(to: limit) != nil,
+        let time = battery.timeEstimate
+      {
+        Text("Estimated \(time). Time to \(limit)% assumes a steady charging rate.")
           .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
     }
