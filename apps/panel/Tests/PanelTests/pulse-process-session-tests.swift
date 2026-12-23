@@ -1,4 +1,5 @@
 import Darwin
+import Foundation
 import Testing
 
 @testable import Panel
@@ -70,6 +71,51 @@ struct PulseProcessSessionTests {
       protected.allSatisfy { $0.category == .system && PulseProcessControl.inspect($0) == nil })
     let expected = Array(readings.keys) + sessions.map(\.id)
     #expect(rows.flatMap(\.individualRows).map(\.id).sorted() == expected.sorted())
+  }
+
+  @Test func verifiedLoginJoinsOnFirstTickThenReplacesPendingMemoryOnce() throws {
+    let host = task("worker", executable: current, parent: 1, started: 100, megabytes: 51)
+    let shell = task("bash", executable: "/bin/bash", parent: 30, started: 300, megabytes: 4)
+    let inputs: [Int32: Reading] = [20: host, 40: shell]
+    let identity = PulseProcessSystem.Identity(
+      uid: 0, name: "login", started: 200, sessionParent: 20, parentStarted: 100)
+    func identify(_ pid: Int32) -> PulseProcessSystem.Identity? { pid == 30 ? identity : nil }
+    var sampler = PulseProcesses()
+    let pending = PulseProcesses.protectedTasks(in: inputs, report: nil, identify: identify)
+    let first = try #require(
+      sampler.sample(
+        inputs, apps: [:], now: 100,
+        protectedRows: pending.rows, sessionParents: pending.parents
+      ).first)
+    #expect(first.members.map(\.id) == [20, 30, 40])
+    #expect(first.memoryPending)
+    #expect(first.bytes == 55 * mib)
+    #expect(PulseFormat.memory(first.bytes, pending: first.memoryPending) == "≥55 MB")
+    #expect(PulseFormat.memory(0, pending: true) == "—")
+    #expect(first.memberBreakdown.first(where: { $0.name == "login" })?.memoryPending == true)
+    let frame = try #require(
+      PulseProcessSystem.decode(
+        Data("PID UID MEM %CPU\n30 0 2M+ 0.1\n".utf8), started: .now, includeCPU: true,
+        identify: identify))
+    let measured = PulseProcesses.protectedTasks(in: inputs, report: frame, identify: identify)
+    let next = try #require(
+      sampler.sample(
+        inputs, apps: [:], now: 200,
+        protectedRows: measured.rows, sessionParents: measured.parents
+      ).first)
+    #expect(next.identity == first.identity)
+    #expect(next.members.map(\.id) == [20, 30, 40])
+    #expect(!next.memoryPending)
+    #expect(next.bytes == 57 * mib)
+    #expect(next.cpu == 0.1)
+    let missing = PulseProcesses.protectedTasks(in: inputs, report: frame) { _ in nil }
+    #expect(missing.rows.isEmpty && missing.parents.isEmpty)
+    let recycled = PulseProcesses.protectedTasks(in: inputs, report: nil) { _ in
+      var differentHost = identity
+      differentHost.parentStarted = 99
+      return differentHost
+    }
+    #expect(recycled.rows.isEmpty && recycled.parents.isEmpty)
   }
 
   @Test func nestedHelpersStayWithTheRegisteredDesktopApp() throws {

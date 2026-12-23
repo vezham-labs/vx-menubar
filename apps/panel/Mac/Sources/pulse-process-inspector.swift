@@ -147,7 +147,7 @@ extension PulseProcessInspection {
     let power = process.power.map { String(format: "%.1f%%", $0) } ?? "unavailable"
     let details = [
       "\(process.name) · \(scope)",
-      "Memory \(PulseFormat.memory(process.bytes)) · CPU \(cpu) · power share \(power)",
+      "Memory \(PulseFormat.memory(process.bytes, pending: process.memoryPending)) · CPU \(cpu) · power share \(power)",
       process.explanation, process.recommendation, origin.explanation,
       agent.map { "Matching launch agent " + $0.description },
       assertions.map { "Keeping awake " + $0.description },

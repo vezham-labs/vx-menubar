@@ -205,11 +205,11 @@ struct PulseProcessList: View {
         }
       }
       .help(
-        "Protected system process · macOS CPU average checked every two seconds, memory once a minute. Power is unavailable."
+        "Protected system process · CPU and memory refresh about once a second. Power is unavailable."
       )
       .accessibilityElement(children: .combine)
       .accessibilityHint(
-        "Read-only system snapshot. CPU checked every two seconds and memory once a minute.")
+        "Read-only system snapshot. CPU and memory refresh about once a second.")
     } else {
       HStack(spacing: 4) {
         Button {
@@ -248,7 +248,8 @@ struct PulseProcessList: View {
           .foregroundStyle(.secondary).frame(
             width: width(.pid), alignment: .trailing)
       }
-      Text(PulseFormat.memory(process.bytes)).frame(width: width(.memory), alignment: .trailing)
+      Text(PulseFormat.memory(process.bytes, pending: process.memoryPending)).frame(
+        width: width(.memory), alignment: .trailing)
       Text(
         process.cpu.map { String(format: "%.1f", $0) } ?? (process.isSystemSnapshot ? "n/a" : "—")
       )
@@ -304,7 +305,7 @@ struct PulseProcessList: View {
         }.controlSize(.small)
       }
       HStack {
-        Text(PulseFormat.memory(process.bytes))
+        Text(PulseFormat.memory(process.bytes, pending: process.memoryPending))
         Spacer()
         Text(process.cpu.map { String(format: "%.1f%% CPU", $0) } ?? "— CPU").help(Self.cpuHelp)
         Spacer()
@@ -316,12 +317,16 @@ struct PulseProcessList: View {
           HStack {
             Text("\(part.count) × \(part.name)").lineLimit(1)
             Spacer()
-            Text(PulseFormat.memory(part.bytes))
+            Text(PulseFormat.memory(part.bytes, pending: part.memoryPending))
           }.foregroundStyle(.secondary)
         }
         if breakdown.count > 4 {
           Text("Plus \(breakdown.count - 4) more process types").foregroundStyle(.secondary)
         }
+      }
+      if process.memoryPending && !process.members.isEmpty {
+        Text("Waiting for system memory readings. The total shows measured processes so far.")
+          .foregroundStyle(.secondary)
       }
       Text(process.explanation).foregroundStyle(.secondary)
       if let advice = process.recommendation { Text(advice).fontWeight(.medium) }

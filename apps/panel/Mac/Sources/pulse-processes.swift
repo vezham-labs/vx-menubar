@@ -24,6 +24,7 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   var members: [PulseProcess] = []
   var isSystemSnapshot = false
   var serviceURL: URL?
+  var memoryPending = false
   var helpers: Int { max(0, members.count - 1) }
   var isExecutableGroup: Bool { !members.isEmpty && category != .app }
   var individualRows: [PulseProcess] { members.isEmpty ? [self] : members }
@@ -32,6 +33,7 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
     let name: String
     let count: Int
     let bytes: UInt64
+    let memoryPending: Bool
   }
 
   var memberBreakdown: [MemberTotal] {
@@ -39,7 +41,10 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
     var totals = [MemberTotal]()
     for (name, rows) in tasks {
       let bytes = rows.reduce(UInt64(0)) { $0 + $1.bytes }
-      totals.append(MemberTotal(name: name, count: rows.count, bytes: bytes))
+      totals.append(
+        MemberTotal(
+          name: name, count: rows.count, bytes: bytes,
+          memoryPending: rows.contains(where: \.memoryPending)))
     }
     return totals.sorted { $0.bytes == $1.bytes ? $0.name < $1.name : $0.bytes > $1.bytes }
   }
@@ -70,7 +75,9 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
 
   var explanation: String {
     if isSystemSnapshot {
-      return "Read-only system process. Memory refreshes once a minute."
+      return memoryPending
+        ? "Read-only system process. Waiting for the first memory reading."
+        : "Read-only system process. Memory and CPU refresh about once a second."
     }
     if isExecutableGroup {
       return
@@ -200,10 +207,12 @@ struct PulseProcesses: Sendable {
     var systemOwned: Bool { ownerID.map { $0 != getuid() || $0 == 0 } ?? false }
   }
 
+  private lazy var stream = PulseProcessStream()
   private var previous: [Int32: Reading] = [:]
   private var lastTime: UInt64 = 0
 
   mutating func sample() -> [PulseProcess] {
+    let reader = stream
     var apps = [Int32: String]()
     var bundles = [Int32: String]()
     var accessories = Set<Int32>()
@@ -217,12 +226,37 @@ struct PulseProcesses: Sendable {
       if app.activationPolicy == .regular { appPaths[pid] = app.bundleURL?.path }
     }
     let current = Self.readProcesses()
-    let system = PulseProcessSystem.report.current()
-    let protectedRows = system?.liveRows(excluding: current) ?? []
+    let live = Self.protectedTasks(in: current, report: reader.current())
     return sample(
       current, apps: apps, now: mach_absolute_time(), bundles: bundles,
-      accessories: accessories, appPaths: appPaths, protectedRows: protectedRows,
-      sessionParents: system?.sessionParents(for: protectedRows) ?? [:])
+      accessories: accessories, appPaths: appPaths, protectedRows: live.rows,
+      sessionParents: live.parents)
+  }
+
+  static func protectedTasks(
+    in current: [Int32: Reading], report: PulseProcessSystem?,
+    identify: (Int32) -> PulseProcessSystem.Identity? = PulseProcessSystem.Identity.read
+  ) -> (rows: [PulseProcess], parents: [Int32: Int32]) {
+    var rows = report?.rows(excluding: current, identify: identify) ?? []
+    var parents = report?.sessionParents(for: rows) ?? [:]
+    // vx-bot/NOTE: Discover a newly opened shell even before top has measured
+    // its protected parent. Keep membership independent of memory availability.
+    var checked = Set(rows.map(\.id))
+    for child in current.values where child.ownerID == getuid() {
+      let pid = child.parent
+      guard pid > 1, current[pid] == nil, checked.insert(pid).inserted,
+        let login = identify(pid), login.uid == 0, login.name == "login",
+        let owner = login.sessionParent, let parent = current[owner],
+        parent.ownerID == getuid(), let started = login.parentStarted,
+        started > 0, started == parent.startedMicros, started <= login.started
+      else { continue }
+      parents[pid] = owner
+      rows.append(
+        PulseProcess(
+          id: pid, name: login.name, bytes: 0, cpu: nil, start: login.started, category: .system,
+          isSystemSnapshot: true, memoryPending: true))
+    }
+    return (rows, parents)
   }
 
   mutating func sample(
@@ -300,7 +334,7 @@ struct PulseProcesses: Sendable {
         cpu: cpu.isEmpty ? nil : cpu.reduce(0, +),
         power: power.isEmpty ? nil : power.reduce(0, +),
         start: root.start, category: root.category, bundleID: root.bundleID, members: members,
-        serviceURL: serviceURL)
+        serviceURL: serviceURL, memoryPending: members.contains(where: \.memoryPending))
     }
   }
 

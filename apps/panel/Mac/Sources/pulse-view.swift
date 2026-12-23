@@ -1,6 +1,11 @@
 import SwiftUI
 
 enum PulseFormat {
+  static func memory(_ bytes: UInt64, pending: Bool) -> String {
+    if pending { return bytes == 0 ? "—" : "≥" + memory(bytes) }
+    return memory(bytes)
+  }
+
   static func memory(_ bytes: UInt64) -> String {
     let gb = Double(bytes) / 1_073_741_824
     if gb < 1 { return String(format: "%.0f MB", gb * 1024) }

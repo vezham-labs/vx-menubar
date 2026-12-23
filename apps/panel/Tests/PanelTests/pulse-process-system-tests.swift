@@ -7,31 +7,31 @@ struct PulseProcessSystemTests {
   private typealias Sample = PulseProcessSystem
   private let task = Sample.Identity(uid: 88, name: "WindowServer", started: 1_234_567)
 
-  private func decode(_ body: String) throws -> Sample {
+  private func decode(_ body: String, includeCPU: Bool = true) throws -> Sample {
     try #require(
       Sample.decode(
-        Data(("Processes: 685 total\nPID UID    MEM\n" + body).utf8),
-        started: Date(timeIntervalSince1970: 20)
+        Data(("Processes: 685 total\nPID UID    MEM  %CPU\n" + body).utf8),
+        started: Date(timeIntervalSince1970: 20), includeCPU: includeCPU
       ) { _ in task })
   }
 
-  @Test func numericReportsOnlySupplementProtectedRowsWithKnownMemory() throws {
+  @Test func firstReportProvidesMemoryAndSuppressesUnreliableCPU() throws {
     let sample = try decode(
       """
-      431 88 844M
-      431 88 900M
-      452 88 1.25G
-      454 88 48K
-      455 88 N/A
-      457 88 NaNM
-      458 88 -2G
-      459 88 24M extra
-      460 88 0B
-      0 88 53M
-      1 88 2M
-      461 501 7G
-      462 0 1G
-      """)
+      431 88 844M 34.7
+      431 88 900M 0.0
+      452 88 1.25G 8.3
+      454 88 48K 0.0
+      455 88 N/A 8.5
+      457 88 NaNM 8.5
+      458 88 -2G 8.5
+      459 88 24M 8.5 extra
+      460 88 0B 0.0
+      0 88 53M 2.2
+      1 88 2M 1.0
+      461 501 7G 40.0
+      462 0 1G 6.0
+      """, includeCPU: false)
     let rows = sample.rows(excluding: [:]) { _ in task }
     #expect(rows.map(\.id) == [431, 452, 454])
     #expect(rows.map(\.bytes) == [844 * 1_048_576, 1_342_177_280, 49_152])
@@ -41,11 +41,43 @@ struct PulseProcessSystemTests {
       })
     #expect(rows.allSatisfy { PulseProcessControl.inspect($0) == nil })
     #expect(PulseProcess.topDrain(in: rows) == nil)
-    #expect(Sample.parse(Data("pid uid mem".utf8), started: .now) == nil)
+  }
+
+  @Test func headerRequiresNumericColumnsInTheReportedOrder() {
+    for header in [
+      "PID UID MEM", "PID MEM UID %CPU", "PID UID MEM CPU", "PID UID MEM %CPU COMMAND",
+    ] {
+      #expect(Sample.parse(Data(header.utf8), started: .now, includeCPU: true) == nil)
+    }
+  }
+
+  @Test func changeMarkersPreserveTheCurrentFootprintAndMeasuredCPU() throws {
+    let sample = try decode(
+      """
+      431 88 844M- 34.7
+      432 88 1.25G+ 0.0
+      433 88 2577K 86.2
+      434 88 2577K++ 1.7
+      435 88 8M+- 1.8
+      """)
+    let rows = sample.rows(excluding: [:]) { _ in task }
+    #expect(rows.map(\.id) == [431, 432, 433])
+    #expect(rows.map(\.bytes) == [844 * 1_048_576, 1_342_177_280, 2577 * 1024])
+    #expect(rows.compactMap(\.cpu) == [34.7, 0.0, 86.2])
+    #expect(rows.allSatisfy { $0.power == nil && PulseProcessControl.inspect($0) == nil })
+  }
+
+  @Test func invalidCPUIsUnavailableAndDoesNotRemoveMemory() throws {
+    for invalid in ["N/A", "-1.0", "NaN", "infinity", "999999.0", "1,5", "3.4+"] {
+      let sample = try decode("431 88 844M \(invalid)")
+      let row = try #require(sample.rows(excluding: [:]) { _ in task }.first)
+      #expect(row.cpu == nil)
+      #expect(row.bytes == 844 * 1_048_576)
+    }
   }
 
   @Test func nativeReadingsTakePrecedenceAndExpiredOrRecycledRowsDisappear() throws {
-    let sample = try decode("431 88 844M")
+    let sample = try decode("431 88 844M 34.7")
     let native = PulseProcesses.Reading(
       parent: 1, name: "WindowServer", start: 33, bytes: 2, user: 0, system: 0)
     #expect(sample.rows(excluding: [431: native]) { _ in task }.isEmpty)
@@ -55,34 +87,15 @@ struct PulseProcessSystemTests {
     #expect(
       sample.rows(excluding: [:]) { _ in .init(uid: 501, name: task.name, started: task.started) }
         .isEmpty)
-    #expect(sample.rows(excluding: [:], now: sample.sampled + .seconds(66)) { _ in task }.isEmpty)
+    #expect(
+      sample.rows(excluding: [:], now: sample.sampled + .milliseconds(3999)) { _ in task }.count
+        == 1)
+    #expect(sample.rows(excluding: [:], now: sample.sampled + .seconds(4)) { _ in task }.isEmpty)
     let replaced = Sample.decode(
-      Data("PID UID MEM\n431 88 844M".utf8), started: Date(timeIntervalSince1970: 1)
+      Data("PID UID MEM %CPU\n431 88 844M 34.7".utf8), started: Date(timeIntervalSince1970: 1),
+      includeCPU: true
     ) { _ in task }
     #expect(replaced?.entries.isEmpty == true)
-  }
-
-  @Test func reportedCPURequiresTheSameLiveSystemTaskAndARecentSample() throws {
-    let sample = try decode("431 88 844M\n432 88 5M")
-    let report = try #require(
-      Sample.CPU.decode(Data("431 88 34.7\n432 88 0.0\n99 88 12.0".utf8), entries: sample.entries))
-    let rows = sample.rows(excluding: [:], cpu: report) { _ in task }
-    #expect(rows.compactMap(\.cpu) == [34.7, 0.0])
-    #expect(
-      rows.allSatisfy {
-        $0.power == nil && $0.isSystemSnapshot && PulseProcessControl.inspect($0) == nil
-      })
-    #expect(report.percentages[99] == nil)
-    let stale = sample.rows(excluding: [:], cpu: report, now: report.sampled + .seconds(6)) { _ in
-      task
-    }
-    #expect(stale.allSatisfy { $0.cpu == nil })
-    let reused = Sample.Entry(
-      pid: 431, identity: .init(uid: 88, name: task.name, started: 8), bytes: 12)
-    #expect(report.percentage(for: reused, at: report.sampled) == nil)
-    for line in ["431 89 6.2", "431 88 -1", "431 88 NaN", "431 88 999999.0", "431 88 0.2 extra"] {
-      #expect(Sample.CPU.decode(Data(line.utf8), entries: sample.entries) == nil)
-    }
   }
 
   @Test func onlyTheCurrentUsersSystemLoginCanBridgeAProtectedSession() throws {
@@ -110,9 +123,11 @@ struct PulseProcessSystemTests {
   }
 
   @Test func onlyValidatedSessionsExtendTheFirst32MemoryRows() throws {
-    let first = (200..<232).map { "\($0) 88 48M" }
-    let rest = ["440 88 24M", "441 0 14M", "442 0 2600K", "443 502 100K", "444 0 31K"]
-    let report = (["PID UID MEM"] + first + rest).joined(separator: "\n")
+    let first = (200..<232).map { "\($0) 88 48M 0.0" }
+    let rest = [
+      "440 88 24M 0.0", "441 0 14M 0.0", "442 0 2600K+ 1.5", "443 502 100K 0.0", "444 0 31K 0.0",
+    ]
+    let report = (["PID UID MEM %CPU"] + first + rest).joined(separator: "\n")
     let session = Sample.Identity(
       uid: 0, name: "login", started: 40, sessionParent: 20, parentStarted: 30)
     func identify(_ pid: Int32) -> Sample.Identity? {
@@ -121,9 +136,11 @@ struct PulseProcessSystemTests {
       if pid == 444 { return .init(uid: 0, name: "login", started: 40) }
       return task
     }
-    let sample = try #require(Sample.decode(Data(report.utf8), started: .now, identify: identify))
+    let sample = try #require(
+      Sample.decode(Data(report.utf8), started: .now, includeCPU: true, identify: identify))
     let rows = sample.rows(excluding: [:], identify: identify)
     #expect(rows.count == 33)
+    #expect(rows.first { $0.id == 442 }?.cpu == 1.5)
     #expect(sample.sessionParents(for: rows) == [442: 20])
     #expect(sample.sessionParents(for: rows.filter { $0.id != 442 }).isEmpty)
     var recycled = session
@@ -138,19 +155,4 @@ struct PulseProcessSystemTests {
     #expect(sample.sessionParents(for: exited).isEmpty)
   }
 
-  @Test func reportsDoNotOverlapAndRetryOnlyAfterTheDeadline() {
-    var cache = PulseSystemReport<Int>.Cache(interval: .seconds(60))
-    let now = ContinuousClock.now
-    let first = cache.begin(at: now)
-    let duplicate = cache.begin(at: now + .seconds(3))
-    #expect(first && !duplicate)
-    cache.finish(844, at: now + .seconds(3), retryAfter: .seconds(30))
-    let early = cache.begin(at: now + .seconds(62))
-    let ready = cache.begin(at: now + .seconds(63))
-    #expect(!early && ready && cache.value == 844)
-    cache.finish(nil, at: now + .seconds(65), retryAfter: .seconds(30))
-    let before = cache.begin(at: now + .seconds(94))
-    let retry = cache.begin(at: now + .seconds(95))
-    #expect(!before && retry && cache.value == nil)
-  }
 }
