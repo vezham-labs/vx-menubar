@@ -59,14 +59,13 @@ struct PulseSnapshot: Decodable, Sendable {
     let capacity: Int?
     let health: String?
     var stateLabel: String? {
-      guard let status else { return nil }
-      switch status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-      case "ac", "ac attached": return "On Power Adapter"
-      case "charged": return "Charged"
-      case "charging": return "Charging"
-      case "discharging": return "On Battery"
-      case "": return nil
-      default: return status
+      guard let state = status?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+        !state.isEmpty
+      else { return nil }
+      switch state {
+      case "ac", "ac attached": return "on power adapter"
+      case "discharging": return "on battery"
+      default: return state
       }
     }
 
@@ -109,8 +108,19 @@ struct PulseSnapshot: Decodable, Sendable {
   var graphics: GPU? { gpu?.first { ($0.usage ?? -1) >= 0 } ?? gpu?.first }
   var score: Int? { healthScore.flatMap { (0...100).contains($0) ? $0 : nil } }
   var healthLabel: String {
-    healthScoreMsg?.components(separatedBy: ":").first?.trimmingCharacters(
-      in: .whitespacesAndNewlines) ?? ""
+    guard score != nil, let message = healthScoreMsg else { return "" }
+    return message.prefix { $0 != ":" }.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  }
+
+  var healthExplanation: String? {
+    guard score != nil else { return nil }
+    let pieces = healthScoreMsg?.split(
+      separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+    let reason = pieces?.dropFirst().first?.split(whereSeparator: \.isWhitespace)
+      .map { $0 == $0.uppercased() ? String($0) : $0.lowercased() }
+      .joined(separator: " ")
+    return ["Mole CLI", healthLabel, reason].compactMap { $0 }.filter { !$0.isEmpty }.joined(
+      separator: " · ")
   }
 
   var tileStatus: String? {
@@ -120,7 +130,7 @@ struct PulseSnapshot: Decodable, Sendable {
 
   var temperature: (sensor: String, degrees: Double)? {
     for (label, value) in [
-      ("CPU", thermal?.cpuTemp), ("GPU", thermal?.gpuTemp), ("Battery", thermal?.batteryTemp),
+      ("CPU", thermal?.cpuTemp), ("GPU", thermal?.gpuTemp), ("battery", thermal?.batteryTemp),
     ] {
       if let value, value > 0 { return (label, value) }
     }
@@ -164,10 +174,10 @@ struct PulseFrame: Sendable {
   static func workload(_ usage: Double?) -> String? {
     guard let usage, (0...100).contains(usage) else { return nil }
     switch usage {
-    case ..<15: return "Idle"
-    case ..<40: return "Light"
-    case ..<75: return "Heavy"
-    default: return "Intensive"
+    case ..<15: return "idle"
+    case ..<40: return "light"
+    case ..<75: return "heavy"
+    default: return "intensive"
     }
   }
 
@@ -221,11 +231,11 @@ actor PulseSampler {
     guard let snapshot = PulseSnapshot.decode(line) else { return nil }
     let thermal: String
     switch ProcessInfo.processInfo.thermalState {
-    case .nominal: thermal = "Normal"
-    case .fair: thermal = "Fair"
-    case .serious: thermal = "Serious"
-    case .critical: thermal = "Critical"
-    @unknown default: thermal = "Unknown"
+    case .nominal: thermal = "normal"
+    case .fair: thermal = "fair"
+    case .serious: thermal = "serious"
+    case .critical: thermal = "critical"
+    @unknown default: thermal = "unknown"
     }
     let usage = snapshot.graphics?.usage.flatMap { (0...100).contains($0) ? $0 : nil }
     return PulseFrame(

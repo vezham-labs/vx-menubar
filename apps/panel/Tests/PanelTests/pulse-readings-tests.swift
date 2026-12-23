@@ -10,7 +10,7 @@ struct PulseReadingsTests {
         #"{"cpu":{"usage":25},"memory":{"swap_used":1024,"swap_total":2048},"disk_io":{"read_rate":5.3,"write_rate":1.2},"thermal":{"battery_power":-3.5,"battery_temp":31}}"#
       ))
     return PulseFrame(
-      snapshot: snapshot, gpu: nil, speed: nil, connection: nil, thermalState: "Normal",
+      snapshot: snapshot, gpu: nil, speed: nil, connection: nil, thermalState: "normal",
       processes: [], activity: .init(camera: nil, microphone: nil))
   }
 
@@ -28,7 +28,7 @@ struct PulseReadingsTests {
     reading.sensors.cpuTemperature = nil
     history.append(reading, at: time.advanced(by: .seconds(301)))
     #expect(history.peak == 31)
-    #expect(reading.temperature?.sensor == "Battery")
+    #expect(reading.temperature?.sensor == "battery")
   }
 
   @Test func powerUsesBatteryAndTracksDischargeMagnitude() throws {
@@ -61,7 +61,9 @@ struct PulseReadingsTests {
   @Test func invalidWorkloadsAreNotConsideredIdle() {
     #expect(PulseFrame.workload(nil) == nil)
     #expect(PulseFrame.workload(-1) == nil)
-    #expect(PulseFrame.workload(0) == "Idle")
-    #expect(PulseFrame.workload(100) == "Intensive")
+    #expect(PulseFrame.workload(0) == "idle")
+    #expect(PulseFrame.workload(15) == "light")
+    #expect(PulseFrame.workload(40) == "heavy")
+    #expect(PulseFrame.workload(100) == "intensive")
   }
 }

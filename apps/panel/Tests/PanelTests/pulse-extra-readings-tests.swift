@@ -49,9 +49,9 @@ struct PulseExtraReadingsTests {
       PulseSnapshot.decode(#"{"cpu":{"usage":1},"batteries":[{"status":"\#(state)"}]}"#)?
         .batteries?.first?.stateLabel
     }
-    #expect(label("AC") == "On Power Adapter")
-    #expect(label("charging") == "Charging")
-    #expect(label("discharging") == "On Battery")
+    #expect(label("AC") == "on power adapter")
+    #expect(label("charging") == "charging")
+    #expect(label("discharging") == "on battery")
     #expect(label("") == nil)
   }
 

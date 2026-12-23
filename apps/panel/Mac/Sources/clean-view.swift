@@ -55,7 +55,7 @@ struct CleanView: View {
         .supporting()
       scanButton("Scan This Mac")
     case .missing:
-      Text("Install Mole CLI on this Mac to scan for files. Mole Desktop is optional.").supporting()
+      Text("Install Mole CLI on this Mac to scan for files.").supporting()
       Link(
         "Installation instructions",
         destination: URL(string: "https://github.com/tw93/Mole#installation")!)

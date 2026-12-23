@@ -32,7 +32,7 @@ import Testing
   @Test func statusStreamsOnlySnapshotsWithAlertsAndFinderQueriesDisabled() async throws {
     let script = try stub(
       #"""
-      [[ $# -eq 5 && "$*" == "status --watch --interval 2s --proc-cpu-alerts=false" ]] || exit 98
+      [[ $# -eq 5 && "$*" == "status --watch --interval 1s --proc-cpu-alerts=false" ]] || exit 98
       [[ "$MOLE_TEST_NO_AUTH" == 1 ]] || exit 99
       printf '{"sample":1}\r\n'
       printf '{"sample":3}\n' >&2

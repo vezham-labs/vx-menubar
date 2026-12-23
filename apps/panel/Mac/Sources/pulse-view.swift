@@ -45,9 +45,7 @@ struct PulseView: View {
               }.buttonStyle(.plain)
                 .accessibilityHint(showDetails ? "Hide sensor details" : "Show sensor details")
               if showDetails {
-                PulseDetails(
-                  frame: frame, history: pulse.history, desktopHealth: pulse.desktop.health
-                ).padding(.bottom, 10)
+                PulseDetails(frame: frame, history: pulse.history).padding(.bottom, 10)
               }
             }.panelGlass(in: PanelView.cardShape, interactive: false)
             PulseTiles(
@@ -67,7 +65,7 @@ struct PulseView: View {
           PulseActions(
             tools: pulse.tools, model: model, activity: pulse.frame?.activity, clean: clean)
           if pulse.frame != nil {
-            PulseRecentActivity(totals: model.totals, desktop: pulse.desktop.totals)
+            PulseRecentActivity(totals: model.totals)
           }
         }
         .onGeometryChange(for: CGFloat.self) {
@@ -98,11 +96,11 @@ struct PulseView: View {
     let specs = [
       hardware?.cpuModel?.replacingOccurrences(of: "Apple ", with: ""),
       hardware?.totalRam?.replacingOccurrences(of: ".0 GB", with: " GB"),
-      hardware?.osVersion, snapshot.uptime.map { "Up " + $0 },
+      hardware?.osVersion, snapshot.uptime.map { "up " + $0 },
     ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ·  ")
-    let health = pulse.desktop.health
-    let message = health?.explanation ?? "Mole CLI · " + (snapshot.healthScoreMsg ?? "")
-    let score = health?.score ?? snapshot.score
+    let help = [snapshot.healthExplanation, "Click for sensor details."].compactMap { $0 }.joined(
+      separator: "\n")
+    let score = snapshot.score
     return VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 6) {
         Image(systemName: "waveform.path.ecg").foregroundStyle(healthColor(score))
@@ -113,14 +111,14 @@ struct PulseView: View {
         if let score {
           Text(String(score)).font(.system(size: 23, weight: .semibold, design: .rounded))
             .monospacedDigit()
-          Text(health?.label ?? snapshot.healthLabel).font(.callout).lineLimit(1)
+          Text(snapshot.healthLabel).font(.callout).lineLimit(1)
             .minimumScaleFactor(0.8)
         }
       }
       Text(specs.isEmpty ? "This Mac" : specs).font(.caption).foregroundStyle(.secondary)
         .lineLimit(1).minimumScaleFactor(0.8)
     }
-    .help(message + "\nClick for sensor details.").accessibilityElement(
+    .help(help).accessibilityElement(
       children: .combine
     )
     .padding(.horizontal, 14).padding(.vertical, 10)

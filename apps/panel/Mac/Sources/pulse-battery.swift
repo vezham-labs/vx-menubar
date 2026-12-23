@@ -16,7 +16,7 @@ struct PulseBattery: View {
   }
   private var summary: String {
     let time = battery.estimate(to: frame.sensors.chargeLimit) ?? battery.timeEstimate
-    return [battery.stateLabel, time, frame.lowPower ? "Low Power" : nil]
+    return [battery.stateLabel, time, frame.lowPower ? "low power" : nil]
       .compactMap { $0 }.joined(separator: " · ")
   }
 
@@ -81,22 +81,22 @@ struct PulseBattery: View {
   private var details: some View {
     VStack(alignment: .leading, spacing: 6) {
       if let health = battery.capacity, (1...100).contains(health) {
-        row("Maximum capacity", value: "\(health)%")
+        row("maximum capacity", value: "\(health)%")
       }
       if let cycles = battery.cycleCount, cycles >= 0 {
-        row("Cycles", value: cycles.formatted())
+        row("cycles", value: cycles.formatted())
       }
       if let temp = frame.snapshot.thermal?.batteryTemp, (1...100).contains(temp) {
-        row("Battery temperature", value: String(format: "%.1f°C", temp))
+        row("battery temperature", value: String(format: "%.1f°C", temp))
       }
       if let limit = frame.sensors.chargeLimit {
-        row("System charge limit", value: "\(limit)%")
+        row("system charge limit", value: "\(limit)%")
       }
       if let adapter = frame.sensors.adapterWatts {
-        row("Power adapter", value: "\(adapter) W")
+        row("power adapter", value: "\(adapter) W")
       }
       if let watts = frame.batteryWatts {
-        row("Battery power", value: String(format: "%.1f W", watts))
+        row("battery power", value: String(format: "%.1f W", watts))
         if history.power.count > 1, history.power.contains(where: { $0 >= 0.05 }) {
           PulseTrend(series: history.power, color: color, autoscale: true)
             .frame(height: 20).help("Recent battery power")

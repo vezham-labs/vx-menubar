@@ -11,7 +11,7 @@ struct PulseModelTests {
     processes: [PulseProcess] = []
   ) -> PulseFrame {
     PulseFrame(
-      snapshot: snapshot, gpu: gpu, speed: speed, connection: nil, thermalState: "Normal",
+      snapshot: snapshot, gpu: gpu, speed: speed, connection: nil, thermalState: "normal",
       processes: processes, activity: .init(camera: nil, microphone: nil))
   }
 
@@ -39,6 +39,8 @@ struct PulseModelTests {
     let snapshot = try #require(PulseSnapshot.decode(line))
     #expect(snapshot.hardware?.cpuModel == "Apple M2")
     #expect(snapshot.score == 92)
+    #expect(snapshot.tileStatus == "92/100")
+    #expect(snapshot.healthExplanation == "Mole CLI")
     #expect(snapshot.cpu?.eCoreCount == 4)
     #expect(snapshot.cpu?.perCore == [5, 20])
     #expect(snapshot.cpu?.perCoreEstimated == true)
@@ -46,7 +48,7 @@ struct PulseModelTests {
     #expect(snapshot.memory?.usedPercent == 62.5)
     #expect(snapshot.startupDisk?.free == 55)
     #expect(snapshot.diskIo?.readRate == 1.25)
-    #expect(snapshot.temperature?.sensor == "Battery")
+    #expect(snapshot.temperature?.sensor == "battery")
     #expect(snapshot.temperature?.degrees == 34.5)
     #expect(snapshot.batteries?.first?.cycleCount == 12)
   }
@@ -113,6 +115,52 @@ struct PulseModelTests {
     #expect(!model.isPresented)
   }
 
+  @Test func scoreLabelAndExplanationStayWithTheSameCLISample() throws {
+    let line =
+      #"{"cpu":{"usage":25},"health_score":72,"health_score_msg":"Good: Disk Almost Full, High CPU"}"#
+    let snapshot = try #require(PulseSnapshot.decode(line))
+    #expect(snapshot.tileStatus == "72 · good")
+    #expect(snapshot.healthExplanation == "Mole CLI · good · disk almost full, high CPU")
+    let invalid = try #require(
+      PulseSnapshot.decode(
+        #"{"cpu":{"usage":1},"health_score":101,"health_score_msg":"Excellent"}"#))
+    #expect(
+      invalid.healthLabel.isEmpty && invalid.tileStatus == nil && invalid.healthExplanation == nil)
+  }
+
+  @Test func scoreFollowsTheStreamAndClearsWhenTheWatchFails() async throws {
+    let binary = try #require(MoleInstallation(URL(fileURLWithPath: "/usr/bin/true")))
+    let (lines, input) = AsyncStream<String>.makeStream()
+    let model = PulseModel(
+      locate: { binary },
+      run: { _, _, emit in
+        for await line in lines { emit(line) }
+        return 1
+      },
+      read: { line in
+        guard let sample = PulseSnapshot.decode(line) else { return nil }
+        return await Self.frame(sample)
+      })
+    model.start()
+    defer {
+      input.finish()
+      model.stop()
+    }
+    let job = try #require(model.job)
+    for (value, label) in [(60, "Fair"), (72, "Good"), (0, "Needs Attention")] {
+      input.yield(#"{"cpu":{"usage":1},"health_score":\#(value),"health_score_msg":"\#(label)"}"#)
+      let deadline = ContinuousClock.now + .seconds(2)
+      while model.frame?.snapshot.score != value && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      #expect(model.frame?.snapshot.score == value)
+      #expect(model.recentHealth() == "\(value) · \(label.lowercased())")
+    }
+    input.finish()
+    await job.value
+    #expect(model.error != nil && model.recentHealth() == nil)
+  }
+
   @Test func stoppingCancelsOneWatchAndClearsReadings() async throws {
     let binary = try #require(MoleInstallation(URL(fileURLWithPath: "/usr/bin/true")))
     let sample = try #require(
@@ -130,7 +178,6 @@ struct PulseModelTests {
         Issue.record("Watch survived stop")
         return 1
       },
-      desktopSample: { .init() },
       read: { $0 == "sample" ? frame : nil })
     model.start()
     model.start()
@@ -143,7 +190,7 @@ struct PulseModelTests {
     #expect(model.history.gpu == [20])
     model.stop()
     #expect(model.draining != nil && !model.isPresented)
-    #expect(model.recentHealth() == "72 · Good")
+    #expect(model.recentHealth() == "72 · good")
     #expect(model.recentHealth(at: .now + .seconds(61)) == nil)
     await job.value
     #expect(calls.withLock { $0 } == [.status])

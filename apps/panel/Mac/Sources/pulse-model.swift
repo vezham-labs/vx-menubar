@@ -5,7 +5,6 @@ import Foundation
 final class PulseModel: ObservableObject {
   @Published private(set) var frame: PulseFrame?
   @Published private(set) var error: String?
-  private(set) var desktop = PulseMoleDesktop()
   private(set) var history = PulseHistory()
   private(set) var job: Task<Void, Never>?
   private(set) var draining: Task<Void, Never>?
@@ -24,36 +23,32 @@ final class PulseModel: ObservableObject {
   private let run: CleanModel.Runner
   private let read: (@Sendable (String) async -> PulseFrame?)?
 
-  private let desktopSample: @Sendable () async -> PulseMoleDesktop
-
   init(
     locate: @escaping () -> MoleInstallation? = MoleInstallation.find,
     run: @escaping CleanModel.Runner = MoleProcess.run,
-    desktopSample: @escaping @Sendable () async -> PulseMoleDesktop = PulseMoleDesktop.read,
     read: (@Sendable (String) async -> PulseFrame?)? = nil
   ) {
     self.locate = locate
     self.run = run
     self.read = read
-    self.desktopSample = desktopSample
   }
 
   func start() {
     isPresented = true
     guard job == nil else { return }
+    health = nil
     guard let cli = locate() else {
       error = "Install Mole CLI on this Mac to see live readings."
       return
     }
     error = nil
     frame = nil
-    desktop = PulseMoleDesktop()
     history = PulseHistory()
     let token = UUID()
     session = token
     let previous = draining
     draining = nil
-    job = Task { [weak self, run, read, desktopSample] in
+    job = Task { [weak self, run, read] in
       await previous?.value
       guard !Task.isCancelled else { return }
       let sampler = PulseSampler()
@@ -69,27 +64,18 @@ final class PulseModel: ObservableObject {
           try await Task.sleep(for: .seconds(20))
           guard self?.session == token else { return }
           if let last = self?.lastSample, last.duration(to: .now) < .seconds(20) { continue }
+          self?.health = nil
           self?.error = "Mole stopped updating. Try again."
           worker.cancel()
           return
         }
       }
       await withTaskCancellationHandler {
-        var nextRead = ContinuousClock.now
-        var desktop = PulseMoleDesktop()
         for await line in lines {
           guard let sample = await collect(line) else { continue }
-          if ContinuousClock.now >= nextRead {
-            desktop = await desktopSample()
-            nextRead = .now + .seconds(5)
-          }
-          if let health = desktop.health, !health.isRecent(at: .now) { desktop.health = nil }
-          guard let self, self.session == token, !Task.isCancelled else { break }
-          self.desktop = desktop
+          guard let self, self.session == token, !Task.isCancelled, self.error == nil else { break }
           self.lastSample = .now
-          let status =
-            desktop.health.map { "\($0.score) · \($0.label)" } ?? sample.snapshot.tileStatus
-          self.health = status.map { ($0, .now) }
+          self.health = sample.snapshot.tileStatus.map { ($0, .now) }
           self.history.append(sample)
           self.frame = sample
         }
@@ -102,6 +88,7 @@ final class PulseModel: ObservableObject {
       }
       guard let self, self.session == token else { return }
       self.job = nil
+      self.health = nil
       if self.error == nil {
         self.error = "Couldn’t read live status. Check that Mole CLI supports status --watch."
       }
@@ -120,7 +107,6 @@ final class PulseModel: ObservableObject {
     }
     lastSample = nil
     frame = nil
-    desktop = PulseMoleDesktop()
     history = PulseHistory()
     error = nil
   }

@@ -21,8 +21,8 @@ struct QuickControlsTests {
     let sample = try #require(
       PulseSnapshot.decode(
         #"{"cpu":{"usage":12},"health_score":74,"health_score_msg":"Good: explanation"}"#))
-    #expect(sample.healthLabel == "Good")
-    #expect(sample.tileStatus == "74 · Good")
+    #expect(sample.healthLabel == "good")
+    #expect(sample.tileStatus == "74 · good")
     #expect(PulseSnapshot.decode(#"{"cpu":{"usage":0},"health_score":0}"#)?.tileStatus == "0/100")
     #expect(PulseSnapshot.decode(#"{"cpu":{"usage":0},"health_score":101}"#)?.tileStatus == nil)
   }

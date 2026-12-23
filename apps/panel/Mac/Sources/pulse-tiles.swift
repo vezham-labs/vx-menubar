@@ -69,12 +69,12 @@ struct PulseTiles: View {
 
   private var memory: some View {
     let memory = snapshot.memory
-    let pressure = memory?.pressure ?? ""
+    let pressure = memory?.pressure?.lowercased() ?? ""
     let caption = [memory?.used, memory?.total].compactMap { $0.map(PulseFormat.memory) }
       .joined(separator: " / ")
     return PulseTile(
       title: "Memory", icon: "memorychip", tint: .yellow,
-      detail: pressure == "warn" ? "High" : pressure.capitalized,
+      detail: pressure == "warn" ? "high" : pressure,
       reading: percent(memory?.usedPercent), caption: caption
     ) {
       PulseTrend(series: history.memory, color: .yellow, shaded: true)
@@ -91,7 +91,7 @@ struct PulseTiles: View {
       title: "Free space", icon: "internaldrive", tint: .blue,
       detail: drive.map { PulseFormat.storage($0.total) } ?? "",
       reading: drive.map { PulseFormat.storage($0.free) } ?? "—",
-      caption: drive?.usageLabel ?? "Startup disk"
+      caption: drive?.usageLabel ?? "startup disk"
     ) {
       if let drive {
         ProgressView(value: Double(min(drive.used, drive.total)), total: Double(drive.total))
@@ -108,7 +108,7 @@ struct PulseTiles: View {
       PulseTile(
         title: "Network", icon: "globe", tint: .cyan, detail: frame.connection ?? "",
         reading: frame.speed?.downloadText ?? "—",
-        caption: frame.speed.map { "↑ " + $0.uploadText } ?? "Measuring…", captionWidth: 73,
+        caption: frame.speed.map { "↑ " + $0.uploadText } ?? "measuring…", captionWidth: 73,
         expanded: showNetwork
       ) {
         PulseTrend(
@@ -128,7 +128,7 @@ struct PulseTiles: View {
 
   private var thermal: some View {
     let temp = frame.temperature
-    let peak = history.peak.map { " · Peak " + positiveTemperature($0) } ?? ""
+    let peak = history.peak.map { " · peak " + positiveTemperature($0) } ?? ""
     return PulseTile(
       title: "Thermal", icon: "thermometer.medium", tint: .mint,
       detail: temp == nil ? "" : frame.thermalState,
@@ -175,9 +175,7 @@ private struct PulseTile<Plot: View>: View {
         }
         Spacer(minLength: 0)
         if !detail.isEmpty {
-          Text(detail).font(.system(size: 10.5, weight: .medium))
-            .padding(.horizontal, 5).padding(.vertical, 1)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
+          Text(detail).font(.caption.weight(.medium)).monospacedDigit()
         }
       }.font(.system(size: 12))
       Text(reading).font(.system(size: 21, weight: .semibold, design: .rounded))

@@ -10,7 +10,7 @@ struct MoleProcess: Sendable {
       case .preview: ["clean", "--dry-run"]
       case .clean: ["clean"]
       case .history: ["history", "--json", "--limit", "20"]
-      case .status: ["status", "--watch", "--interval", "2s", "--proc-cpu-alerts=false"]
+      case .status: ["status", "--watch", "--interval", "1s", "--proc-cpu-alerts=false"]
       }
     }
   }
