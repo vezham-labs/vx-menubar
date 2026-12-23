@@ -115,7 +115,9 @@ struct PulseModelTests {
 
   @Test func stoppingCancelsOneWatchAndClearsReadings() async throws {
     let binary = try #require(MoleInstallation(URL(fileURLWithPath: "/usr/bin/true")))
-    let sample = try #require(PulseSnapshot.decode(#"{"cpu":{"usage":15}}"#))
+    let sample = try #require(
+      PulseSnapshot.decode(
+        #"{"cpu":{"usage":15},"health_score":72,"health_score_msg":"Good: details"}"#))
     let frame = Self.frame(sample, gpu: 20)
     let calls = Mutex<[MoleProcess.Operation]>([])
     let model = PulseModel(
@@ -140,6 +142,8 @@ struct PulseModelTests {
     #expect(model.history.gpu == [20])
     model.stop()
     #expect(model.draining != nil && !model.isPresented)
+    #expect(model.recentHealth() == "72 · Good")
+    #expect(model.recentHealth(at: .now + .seconds(61)) == nil)
     await job.value
     #expect(calls.withLock { $0 } == [.status])
     #expect(job.isCancelled && model.job == nil)

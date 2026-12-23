@@ -73,9 +73,7 @@ extension NetworkSpeedDisplay {
     _ sample: PulseMenuSample?, metrics: [PulseMetric], speed: NetworkSpeed?, withSpeed: Bool
   ) -> NSAttributedString {
     let selected = PulseMetric.selected(metrics)
-    guard !selected.isEmpty else {
-      return withSpeed ? title(for: speed) : NSAttributedString(string: "")
-    }
+    guard withSpeed || !selected.isEmpty else { return NSAttributedString(string: "") }
     let readings = sample ?? PulseMenuSample()
     let multi = withSpeed || selected.count > 1
     var rows = Array(repeating: "", count: multi ? 2 : 1)
@@ -83,6 +81,12 @@ extension NetworkSpeedDisplay {
     style.tabStops = []
     // vx-bot/NOTE: Fixed column ends keep adjacent status items still as values change.
     var right: CGFloat = 0
+    if withSpeed {
+      right = 49
+      style.addTabStop(NSTextTab(textAlignment: .right, location: right))
+      rows[0] = "\t" + (speed?.downloadText ?? "—")
+      rows[1] = "\t" + (speed?.uploadText ?? "—")
+    }
     for index in stride(from: 0, to: selected.count, by: 2) {
       let pair = selected[index..<min(index + 2, selected.count)]
       let compact = pair.allSatisfy {
@@ -93,12 +97,6 @@ extension NetworkSpeedDisplay {
       for (row, metric) in pair.enumerated() {
         rows[row] += "\t" + readings.title(metric)
       }
-    }
-    if withSpeed {
-      if selected.count % 2 != 0 { rows[1] += "\t" }
-      style.addTabStop(NSTextTab(textAlignment: .right, location: right + 64))
-      rows[0] += "\t↓ " + (speed?.downloadText ?? "—")
-      rows[1] += "\t↑ " + (speed?.uploadText ?? "—")
     }
     if multi {
       style.minimumLineHeight = 10

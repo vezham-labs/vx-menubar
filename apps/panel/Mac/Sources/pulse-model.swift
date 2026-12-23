@@ -10,6 +10,13 @@ final class PulseModel: ObservableObject {
   private(set) var draining: Task<Void, Never>?
   private(set) var isPresented = false
   private var session = UUID()
+  private var health: (label: String, recorded: ContinuousClock.Instant)?
+
+  // vx-bot/NOTE: Reuse only the short health label. The main menu never starts a Mole watch.
+  func recentHealth(at now: ContinuousClock.Instant = .now) -> String? {
+    guard let health, health.recorded.duration(to: now) < .seconds(60) else { return nil }
+    return health.label
+  }
   let tools = PulseTools()
 
   private let locate: () -> MoleInstallation?
@@ -66,6 +73,7 @@ final class PulseModel: ObservableObject {
           guard let sample = await collect(line) else { continue }
           guard let self, self.session == token, !Task.isCancelled else { break }
           self.lastSample = .now
+          self.health = sample.snapshot.tileStatus.map { ($0, .now) }
           self.history.append(sample)
           self.frame = sample
         }

@@ -98,7 +98,7 @@ struct PulseView: View {
         if let score = snapshot.score {
           Text(String(score)).font(.system(size: 23, weight: .semibold, design: .rounded))
             .monospacedDigit()
-          Text(message.components(separatedBy: ":").first ?? "").font(.callout)
+          Text(snapshot.healthLabel).font(.callout)
         }
       }
       Text(specs.isEmpty ? "This Mac" : specs).font(.caption).foregroundStyle(.secondary)

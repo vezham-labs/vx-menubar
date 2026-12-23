@@ -73,13 +73,11 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
       if !attention.isEmpty {
         button?.image = NSImage(
           systemSymbolName: "tray.and.arrow.down.fill", accessibilityDescription: "Panel transfer")
-        button?.toolTip = "Panel • Review transfer"
         self?.item?.isVisible = true
         return
       }
       let name = state == .idle ? "slider.vertical.3" : "link.circle.fill"
       button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "Panel")
-      button?.toolTip = state == .idle ? "Vezham Panel" : "Panel • Link enabled"
     }
     let changes = model.$screens.map { screens in
       Publishers.MergeMany(screens.map(\.objectWillChange))
@@ -101,6 +99,12 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     let options = model.pulseOptions
     let cup = model.pulse.tools.enabled && options.showCup
     let attention = !model.link.attention.isEmpty
+    let title =
+      attention
+      ? "Panel • Review transfer"
+      : (model.link.state == .idle ? "Vezham Panel" : "Panel • Link enabled")
+    let help = model.showNetworkSpeed ? title + "\nDownload on top, upload below" : title
+    if item.button?.toolTip != help { item.button?.toolTip = help }
     let icon = options.showIcon || (options.metrics.isEmpty && !model.showNetworkSpeed)
     let animate =
       visible && options.animateIcon && icon && !attention && !cup

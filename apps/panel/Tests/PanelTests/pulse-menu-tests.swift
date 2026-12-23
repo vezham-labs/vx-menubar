@@ -41,16 +41,16 @@ struct PulseMenuTests {
     }
     let live = text(
       .init(cpu: 100, memory: 99, gpu: 75, accessory: 32), .init(download: 100_000_000, upload: 20))
-    #expect(live.string == "\tCPU 100%\tGPU 75%\t↓ 100 MB/s\n\tRAM 99%\tBT 32%\t↑ 20 B/s")
+    #expect(live.string == "\t100 MB/s\tCPU 100%\tGPU 75%\n\t20 B/s\tRAM 99%\tBT 32%")
     #expect(abs(live.size().width - text(nil, nil).size().width) < 1)
     #expect(live.size().height <= 22)
   }
 
-  @Test func oddSlotCountsKeepNetworkSpeedsInTheLastColumn() {
+  @Test func oddSlotCountsKeepNetworkSpeedsInTheFirstColumn() {
     let sample = PulseMenuSample(pressure: 4, temperature: 65, charging: "On battery")
     let title = NetworkSpeedDisplay.readings(
       sample, metrics: [.pressure, .temperature, .charging], speed: nil, withSpeed: true)
-    #expect(title.string == "\tRAM Critical\tOn battery\t↓ —\n\tCPU 65°C\t\t↑ —")
+    #expect(title.string == "\t—\tRAM Critical\tOn battery\n\t—\tCPU 65°C")
     #expect(title.size().height <= 22)
   }
 
@@ -61,7 +61,7 @@ struct PulseMenuTests {
     }
     let speed = NetworkSpeed(download: 500, upload: 100)
     let only = NetworkSpeedDisplay.readings(nil, metrics: [], speed: speed, withSpeed: true)
-    #expect(only.string == NetworkSpeedDisplay.title(for: speed).string)
+    #expect(only.string == "\t500 B/s\n\t100 B/s")
     #expect(
       NetworkSpeedDisplay.readings(nil, metrics: [], speed: nil, withSpeed: false).string.isEmpty)
   }

@@ -78,6 +78,16 @@ struct PulseSnapshot: Decodable, Sendable {
   var startupDisk: Disk? { disks?.first { $0.mount == "/" && $0.total > 0 } }
   var graphics: GPU? { gpu?.first { ($0.usage ?? -1) >= 0 } ?? gpu?.first }
   var score: Int? { healthScore.flatMap { (0...100).contains($0) ? $0 : nil } }
+  var healthLabel: String {
+    healthScoreMsg?.components(separatedBy: ":").first?.trimmingCharacters(
+      in: .whitespacesAndNewlines) ?? ""
+  }
+
+  var tileStatus: String? {
+    guard let score else { return nil }
+    return healthLabel.isEmpty ? "\(score)/100" : "\(score) · \(healthLabel)"
+  }
+
   var temperature: (sensor: String, degrees: Double)? {
     for (label, value) in [
       ("CPU", thermal?.cpuTemp), ("GPU", thermal?.gpuTemp), ("Battery", thermal?.batteryTemp),

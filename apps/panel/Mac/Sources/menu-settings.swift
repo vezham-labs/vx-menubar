@@ -11,8 +11,10 @@ struct MenuSettings: View {
           ForEach(MenuIcon.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
         }
         Toggle("Show network speed in the menu bar", isOn: $model.showNetworkSpeed)
-        Text("Download and upload rates on this Mac’s primary connection include local transfers.")
-          .supporting()
+        Text(
+          "Download is on top and upload is below. Both include local transfers on this Mac’s primary connection."
+        )
+        .supporting()
         Picker("Settings button", selection: $model.options.footer) {
           ForEach(MenuFooter.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
         }

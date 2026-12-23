@@ -21,7 +21,7 @@ final class NetworkSpeedDisplay {
     let selected = PulseMetric.selected(metrics)
     let text = enabled || !selected.isEmpty
     let animate = animateIcon && (icon || !text)
-    button?.imagePosition = text ? (icon ? .imageLeading : .noImage) : .imageOnly
+    button?.imagePosition = text ? (icon ? .imageTrailing : .noImage) : .imageOnly
     guard currentSpeed != enabled || currentMetrics != selected || animating != animate else {
       return
     }
@@ -63,24 +63,21 @@ final class NetworkSpeedDisplay {
       sample, metrics: currentMetrics, speed: speed, withSpeed: currentSpeed)
     guard button.title != title.string else { return }
     button.attributedTitle = title
-    button.setAccessibilityValue(title.string.replacingOccurrences(of: "\n", with: ", "))
+    button.setAccessibilityValue(
+      Self.spokenReadings(
+        sample, metrics: currentMetrics, speed: speed, withSpeed: currentSpeed))
   }
 
-  static func title(for speed: NetworkSpeed?) -> NSAttributedString {
-    let down = speed?.downloadText ?? "—"
-    let up = speed?.uploadText ?? "—"
-    let text = "↓\t\(down)\n↑\t\(up)"
-    // vx-bot/NOTE: Both lines end at the same tab stop so changing units
-    // never moves Panel or the other items in the menu bar.
-    let style = NSMutableParagraphStyle()
-    style.tabStops = [NSTextTab(textAlignment: .right, location: 57)]
-    style.minimumLineHeight = 10
-    style.maximumLineHeight = 10
-    return NSAttributedString(
-      string: text,
-      attributes: [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
-        .paragraphStyle: style, .baselineOffset: -4.25,
-      ])
+  static func spokenReadings(
+    _ sample: PulseMenuSample?, metrics: [PulseMetric], speed: NetworkSpeed?, withSpeed: Bool
+  ) -> String {
+    var values = [String]()
+    if withSpeed {
+      values.append("Download " + (speed?.downloadText ?? "unavailable"))
+      values.append("Upload " + (speed?.uploadText ?? "unavailable"))
+    }
+    let readings = sample ?? PulseMenuSample()
+    values.append(contentsOf: PulseMetric.selected(metrics).map { readings.title($0) })
+    return values.joined(separator: ", ")
   }
 }

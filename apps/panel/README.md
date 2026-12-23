@@ -44,7 +44,7 @@ Each screen has its own **Display** control and independent brightness slider. C
 
 ## Pulse
 
-Open **This Mac → Pulse** in the menu bar. In **Preferences → Pulse**, choose what left and right clicks open, live readings, Awake duration and alert preferences. Option-click always opens Panel controls. Assign global shortcuts for Pulse, Awake and Clean Screen under **Keyboard**.
+In Panel, select **This Mac** if a linked Mac is selected, then click **Pulse** below the displays. Its tile shows RAM use or a health score sampled in the last minute. In **Preferences → Pulse**, choose what left and right clicks open, live readings, Awake duration and alert preferences. Option-click always opens Panel controls. Assign global shortcuts for Pulse, Awake and Clean Screen under **Keyboard**.
 
 Panel starts one `mole status --watch --interval 2s` stream on this Mac while Pulse is open. Install [Mole CLI](https://github.com/tw93/Mole#installation) separately. Mole Desktop is optional. Click the Pulse heading for the CLI health explanation, core frequencies, swap, disk rates and power readings. Hardware support varies. The native sensor reader uses undocumented, read-only macOS interfaces for some readings. See [Pulse verification and limits](PULSE.md) before distributing a build.
 
@@ -56,7 +56,7 @@ Panel starts one `mole status --watch --interval 2s` stream on this Mac while Pu
 
 ## Clean
 
-Choose **This Mac → Clean** in the menu bar. When space is limited, look for the sparkles icon beside **Switch Edge**. Clean uses the separately installed [Mole CLI](https://github.com/tw93/Mole) on this Mac. Neither Terminal nor Mole Desktop needs to be open. Panel checks `/opt/homebrew/bin/mole`, `/usr/local/bin/mole` and `~/.local/bin/mole`. Homebrew users can install the CLI with `brew install mole`.
+Click **Clean** beside **Pulse** on **This Mac**. Its tile shows free space on the startup disk or the current cleanup status. Both controls remain available when the Settings button is hidden. Clean uses the separately installed [Mole CLI](https://github.com/tw93/Mole) on this Mac. Neither Terminal nor Mole Desktop needs to be open. Panel checks `/opt/homebrew/bin/mole`, `/usr/local/bin/mole` and `~/.local/bin/mole`. Homebrew users can install the CLI with `brew install mole`.
 
 1. Choose **Scan This Mac** to run `mole clean --dry-run`. Close the menu at any time and return to Clean to check progress. **Stop** cancels the running operation.
 2. Review the estimate and Mole report. Panel shows up to 500 recent lines. When Mole writes a fresh preview list up to 4 MB, **Files** shows its first 2,000 entries. **Clear** discards the results in Panel. Mole manages its own preview file and logs.
@@ -93,7 +93,7 @@ Custom shortcuts and optional F14/F15 brightness keys work independently of the 
 
 ### Network speed
 
-Panel shows download (↓) and upload (↑) beside its menu bar icon. Turn this off in **Preferences → Menu → Show network speed in the menu bar**. Hiding the icon also stops sampling.
+Panel shows download on the top line and upload on the bottom line, followed by any selected readings and the Panel or Link icon. Hover for the order. VoiceOver names both directions. Turn this off in **Preferences → Menu → Show network speed in the menu bar**. Hiding the icon also stops sampling.
 
 The numbers show bytes per second on this Mac’s primary network interface, including local transfers. Panel samples macOS counters about once a second without sending test traffic. A dash means Panel is waiting for a measurement, for example after a connection change or wake. These rates measure current activity and can be zero on a fast connection.
 

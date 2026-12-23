@@ -31,10 +31,6 @@ struct PanelView: View {
 
   private var showsEdges: Bool { !link.peers.isEmpty }
 
-  private var local: Bool {
-    !connectedMacs.contains(where: { $0.id == link.targetMac })
-  }
-
   var body: some View {
     GlassEffectContainer(spacing: 4) {
       VStack(spacing: Self.spacing) {
@@ -60,6 +56,11 @@ struct PanelView: View {
               AudioCard(model: model)
             }
             displayList
+            LocalControls(pulse: model.pulse, clean: model.clean) {
+              localView = .pulse
+            } openClean: {
+              localView = .clean
+            }
           }
           if let error = model.error {
             HStack {
@@ -85,23 +86,6 @@ struct PanelView: View {
             HStack(spacing: 10) {
               if showsEdges { SwitchEdgeMenu(link: link) }
               if model.options.footer != .hidden {
-                if local {
-                  Button {
-                    localView = .pulse
-                  } label: {
-                    Label("Pulse", systemImage: "waveform.path.ecg")
-                      .font(.system(size: 12, weight: .medium))
-                      .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
-                  }
-                  .buttonStyle(.plain).capsuleControl()
-                  .help("Show live status for this Mac")
-
-                  CleanButton(
-                    clean: model.clean, compact: showsEdges
-                  ) {
-                    localView = .clean
-                  }
-                }
                 footer
               }
             }.padding(.top, 4)
@@ -155,7 +139,7 @@ struct PanelView: View {
     } label: {
       HStack(spacing: 5) {
         if model.probing { ProgressView().controlSize(.mini) }
-        if model.options.footer == .icon || (showsEdges && local) {
+        if model.options.footer == .icon {
           Image(systemName: "gearshape").font(.system(size: 13))
         } else {
           Text("Panel Settings").font(.system(size: 12, weight: .medium))
@@ -253,23 +237,20 @@ private struct QuickControls: View {
   @Binding var showLink: Bool
 
   var body: some View {
-    HStack(spacing: 12) {
-      Button {
+    HStack(spacing: PanelView.spacing) {
+      QuickControl(
+        title: "Link", status: link.shortStatus, icon: "link", active: link.state != .idle
+      ) {
         if let target = link.targetMac { link.selected = target }
         showLink = true
-      } label: {
-        tile("Link", status: link.shortStatus, icon: "link", active: link.state != .idle)
       }
-      .buttonStyle(.plain).capsuleControl()
       .help("Manage linked Macs and keyboard and pointer access")
-      Button {
+      QuickControl(
+        title: "Media Keys", status: link.mediaKeys ? "On" : "Off",
+        icon: "keyboard.fill", active: link.mediaKeys
+      ) {
         link.setMedia(!link.mediaKeys)
-      } label: {
-        tile(
-          "Media Keys", status: link.mediaKeys ? "On" : "Off", icon: "keyboard.fill",
-          active: link.mediaKeys)
       }
-      .buttonStyle(.plain).capsuleControl()
       .accessibilityRepresentation {
         Toggle(
           "Use brightness and volume keys on this Mac",
@@ -287,17 +268,66 @@ private struct QuickControls: View {
     }
   }
 
-  private func tile(_ title: String, status: String, icon: String, active: Bool) -> some View {
-    HStack(spacing: 6) {
-      Disc(icon: icon, active: active, size: 36)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(title).moduleTitle()
-        Text(status).font(.system(size: 11.5, weight: .medium)).foregroundStyle(
-          .primary.opacity(0.74))
-      }.lineLimit(1)
+}
+
+private struct QuickControl: View {
+  let title: String
+  let status: String
+  let icon: String
+  var active = false
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 6) {
+        Disc(icon: icon, active: active, size: 36)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(title).moduleTitle()
+          Text(status).font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(.primary.opacity(0.74)).minimumScaleFactor(0.85)
+        }.lineLimit(1)
+      }
+      .padding(.horizontal, 14).frame(width: 140, height: 64, alignment: .leading)
+      .contentShape(Capsule())
     }
-    .padding(.horizontal, 14).frame(width: 140, height: 64, alignment: .leading)
-    .contentShape(Capsule())
+    .buttonStyle(.plain).capsuleControl()
+    .accessibilityLabel(title).accessibilityValue(status)
+  }
+}
+
+private struct LocalControls: View {
+  let pulse: PulseModel
+  @ObservedObject var clean: CleanModel
+  let openPulse: () -> Void
+  let openClean: () -> Void
+  @State private var sample = PulseMenuSample()
+
+  var body: some View {
+    HStack(spacing: PanelView.spacing) {
+      QuickControl(
+        title: "Pulse",
+        status: pulse.recentHealth()
+          ?? (sample.memory == nil ? "Mac health" : sample.title(.memory)),
+        icon: "waveform.path.ecg", action: openPulse
+      )
+      .help("Show live status for this Mac")
+      QuickControl(
+        title: "Clean", status: clean.phase.tileStatus(free: sample.disk),
+        icon: "sparkles", active: clean.busy, action: openClean
+      )
+      .help("Review cleanup on this Mac with Mole CLI")
+    }
+    .task {
+      while !Task.isCancelled {
+        sample = await Self.read()
+        try? await Task.sleep(for: .seconds(10))
+      }
+    }
+  }
+
+  @concurrent private static func read() async -> PulseMenuSample {
+    var sampler = PulseMenuSampler(metrics: [.memory, .disk])
+    return sampler.sample(at: 0)
   }
 }
 

@@ -26,7 +26,7 @@ final class PulseSymbol: NSImageView {
       translatesAutoresizingMaskIntoConstraints = false
       button.addSubview(self)
       NSLayoutConstraint.activate([
-        leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 6),
+        trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -6),
         centerYAnchor.constraint(equalTo: button.centerYAnchor),
         widthAnchor.constraint(equalToConstant: 18),
         heightAnchor.constraint(equalToConstant: 16),

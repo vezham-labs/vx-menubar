@@ -54,7 +54,7 @@ struct PulseOptionTests {
       NetworkSpeedDisplay.readings(
         sample, metrics: [.processor, .memory], speed: speed, withSpeed: true
       ).string
-        == "\tCPU 11%\t↓ 500 B/s\n\tRAM 67%\t↑ 100 B/s")
+        == "\t500 B/s\tCPU 11%\n\t100 B/s\tRAM 67%")
   }
 
   @Test func screenNotificationsOnlyEndCleaningWhenCoverageChanges() {

@@ -1,27 +1,17 @@
 import SwiftUI
 
-struct CleanButton: View {
-  @ObservedObject var clean: CleanModel
-  let compact: Bool
-  let open: () -> Void
-
-  var body: some View {
-    Button(action: open) {
-      HStack(spacing: 4) {
-        if clean.busy {
-          ProgressView().controlSize(.mini)
-        } else {
-          Image(systemName: "sparkles")
-        }
-        if !compact { Text("Clean") }
-      }
-      .font(.system(size: 12, weight: .medium))
-      .padding(.horizontal, compact ? 7 : 10)
-      .frame(height: 24).contentShape(Capsule())
+extension CleanModel.Phase {
+  func tileStatus(free: UInt64?) -> String {
+    switch self {
+    case .idle: free.map { PulseFormat.storage($0) + " free" } ?? "This Mac"
+    case .scanning: "Scanning"
+    case .cleaning: "Cleaning"
+    case .stopping: "Stopping"
+    case .reviewed(let summary): summary.empty ? "Up to date" : "Review"
+    case .finished: "Finished"
+    case .missing: "Get Mole"
+    case .failed: "Check status"
     }
-    .buttonStyle(.plain).capsuleControl()
-    .accessibilityLabel("Clean this Mac")
-    .help("Review cleanup on this Mac with Mole CLI")
   }
 }
 
