@@ -4,6 +4,25 @@ import Testing
 @testable import Panel
 
 @Suite struct PulseAlertTests {
+  @Test func oneShotCheckUsesLiveRulesWithoutClearingOngoingAlerts() {
+    var gate = PulseAlertGate()
+    let active = PulseReading.recording(["example.app"])
+    #expect(gate.changes(.microphone, reading: active, muted: []).count == 1)
+    #expect(
+      PulseAlertCheck(.microphone, active, muted: ["example.app"]).summary == "In use · Muted")
+    #expect(PulseAlertCheck(.microphone, nil, muted: []).summary == "Unavailable")
+    #expect(gate.changes(.microphone, reading: nil, muted: []).isEmpty)
+    #expect(gate.changes(.microphone, reading: active, muted: []).isEmpty)
+    #expect(!PulseAlertCheck(.camera, .recording([]), muted: []).triggered)
+    #expect(PulseAlertCheck(.camera, .recording([nil]), muted: []).triggered)
+    #expect(!PulseAlertCheck(.battery, .batteries([:]), muted: []).triggered)
+    #expect(PulseAlertCheck(.battery, .batteries(["A": 79, "B": 19]), muted: []).triggered)
+    #expect(
+      PulseAlertCheck(.disk, .disk(free: 7_400_000_000, total: 245_000_000_000), muted: [])
+        .triggered)
+    #expect(!PulseAlertCheck(.disk, .disk(free: 30, total: 100), muted: []).triggered)
+  }
+
   @Test func diskMustFallBelowBothLimitsAndRecoverBeforeAnotherAlert() {
     var gate = PulseAlertGate()
     func events(_ free: Int64, _ total: Int64) -> Int {

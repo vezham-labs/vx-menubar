@@ -12,6 +12,7 @@ struct PulseAlertSettings: View {
             get: { alerts.enabled.contains(kind) }, set: { alerts.set(kind, enabled: $0) }))
       }
       .disabled(alerts.checking)
+      PulseAlertCheckView(muted: alerts.muted)
       if alerts.blocked {
         Text("Allow Panel notifications in System Settings to receive alerts.")
           .font(.callout).foregroundStyle(.secondary)

@@ -18,7 +18,9 @@ actor PulseAlertReader {
             Self.cameraOwner($0.uniqueID)
           }))
     case .microphone:
-      guard let processes = try? AudioHardwareSystem.shared.processes else { return nil }
+      guard let processes = try? AudioHardwareSystem.shared.processes, !processes.isEmpty else {
+        return nil
+      }
       var apps = Set<String?>()
       var complete = true
       for process in processes {
