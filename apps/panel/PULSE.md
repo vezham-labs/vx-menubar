@@ -78,7 +78,22 @@ The sixteen follow-up items below use macOS services, SwiftUI and AppKit. These 
 
 ## Air comparison
 
-### Live session timing on the Air
+### Process CPU cost on the Air
+
+With Pulse expanded and Mole Desktop’s Status window visible together, record cumulative CPU time for both apps and their running child processes after warm-up. Divide the change in CPU seconds by elapsed seconds. In each 36-second run below, the PIDs stayed stable across three 12-second intervals. Values are percentages of one CPU core. Panel totals include the native `top` reader. There was no separate persistent child in the Mole sample.
+
+| Signed build                                 | Panel | Reader | Panel total | Mole Desktop |
+| -------------------------------------------- | ----: | -----: | ----------: | -----------: |
+| Before                                       | 6.19% | 12.91% |      19.10% |       30.43% |
+| With event-driven reads and utility priority | 5.22% |  5.69% |      10.91% |       35.23% |
+
+The reader now sleeps until its pipe is ready. The one-second sampling request, process coverage and 1.2-second dashboard cadence are unchanged. Two isolated utility-priority runs delivered reports about every 1.09–1.10 seconds on this Air. Both apps showed 532 MB for the main Rex Server group at the start and end of each paired CPU run. Other workloads and system scheduling can change these figures. CPU time alone does not measure battery use.
+
+With the same temporary workload described below, the new build first showed the increase after 1.09, 0.97 and 1.28 seconds. Pulse’s complete totals took 2.14, 2.20 and 2.40 seconds. Mole first showed the increase after 2.88, 0.83 and 3.54 seconds. The median first increase took longer than in the earlier three runs. Start times were not synchronized to dashboard refreshes.
+
+To check update frequency independently, observe the WindowServer row in both live process lists for 21 seconds. Excluding the incomplete first interval, the median gap between visible changes was 1.20 seconds in Pulse (16 intervals) and 6.24 seconds in Mole (two intervals). This measures visible changes for that row only. Identical values can hide refreshes. Pulse’s reader exited on both menu closes.
+
+### Earlier session timing on the Air
 
 Pulse and Mole Desktop were open on the same M1 Air. To avoid disturbing existing Rex sessions, a temporary Terminal login ran an eight-second process with a 104 MiB allocation. Times start when the process finished touching those pages and end when the changed group appeared in the app’s accessibility tree. Checks sampled the two windows in sequence, so these are approximate observations. The separate timing for Pulse’s complete total excludes any subtotal marked ≥.
 
@@ -90,7 +105,7 @@ Pulse and Mole Desktop were open on the same M1 Air. To avoid disturbing existin
 
 Pulse dropped the test workload from its visible top rows within 0.20–0.74 seconds of exit. Both apps continued to show 531 MB for the main Rex Server group. Terminal totals differed. Mole grouped two additional launchd services, MTLCompilerService and SetStoreUpdateService, with Terminal. Pulse kept those services separate.
 
-The signed build had one reader while Pulse was open, zero after close, one after reopening and zero after the second close. In a 187-second observation, the reader consumed 26.61 CPU seconds, about 14% of one core while visible. This is the cost of continuous protected readings on this workload. The menu bar sampler runs independently.
+The earlier build had one reader while Pulse was open and zero after each close. Its initial 187-second observation used 26.61 CPU seconds, about 14% of one core. The paired measurements above supersede that estimate for the current build. The menu bar sampler runs independently.
 
 ### Follow-up menu check
 
@@ -100,7 +115,7 @@ The two menus ranked ChatGPT, Dia, WindowServer, Vezham Ark and Rex Server in th
 
 The sampler returned 429 distinct PIDs across 429 individual rows. All 74 protected login tasks remained read-only. Regression tests cover duplicate counting, recycled PIDs, mismatched owners, unrelated executables and nested helpers.
 
-The live controls opened all three history views, grouped and individual process lists, a Top drain inspection with refresh, battery details and the verified SMART status. No cleanup, network switch, forced thermal condition, permission change or battery policy change was needed. The last full Nx pass ran 358 Panel tests, 23 Display Kit tests and 35 Link Kit tests.
+The live controls opened all three history views, grouped and individual process lists, a Top drain inspection with refresh, battery details and the verified SMART status. No cleanup, network switch, forced thermal condition, permission change or battery policy change was needed. The last full Nx pass ran 361 Panel tests, 23 Display Kit tests and 35 Link Kit tests.
 
 ### Earlier health checks
 
