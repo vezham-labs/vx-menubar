@@ -27,6 +27,9 @@ struct PulseView: View {
     ScrollView {
       GlassEffectContainer(spacing: 4) {
         VStack(spacing: 8) {
+          if pulse.error != nil || pulse.frame == nil {
+            PulseLowLagRecovery(lag: model.lag, linked: !model.link.online.isEmpty)
+          }
           if let error = pulse.error {
             VStack(alignment: .leading, spacing: 10) {
               Label("Pulse", systemImage: "waveform.path.ecg").moduleTitle()

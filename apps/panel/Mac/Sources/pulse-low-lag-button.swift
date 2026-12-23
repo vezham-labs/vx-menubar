@@ -57,3 +57,18 @@ struct PulseLowLagButton: View {
     }
   }
 }
+
+struct PulseLowLagRecovery: View {
+  @ObservedObject var lag: PulseLowLag
+  let linked: Bool
+
+  var body: some View {
+    if lag.needsRecoveryControl {
+      HStack {
+        Label("Low Lag", systemImage: "wifi")
+        Spacer()
+        PulseLowLagButton(lag: lag, linked: linked)
+      }.panelCard()
+    }
+  }
+}

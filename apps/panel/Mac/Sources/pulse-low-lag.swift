@@ -7,6 +7,7 @@ final class PulseLowLag: ObservableObject {
 
   @Published private(set) var phase = Phase.off
   @Published var message: String?
+  var needsRecoveryControl: Bool { phase != .off || message != nil }
 
   private let wifi: () -> Bool
   private let awdl: () -> Bool?

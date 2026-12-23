@@ -118,9 +118,9 @@ final class PulseLagWatchdog: PulseLagSession {
     if restoreOnly { return preamble + "restore" }
     return preamble + """
       is_up || exit 0
-      trap restore EXIT
       trap 'exit 0' HUP INT TERM
       alive || exit 0
+      trap restore EXIT
       /sbin/ifconfig awdl0 down || exit 0
       remaining=900
       while alive && [ "$remaining" -gt 0 ]; do
