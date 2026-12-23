@@ -7,7 +7,7 @@ struct PulseProcessList: View {
   @State private var search = ""
   @State private var order = PulseProcessOrder()
   @State private var selected: PulseProcess.Identity?
-  @State private var quitTarget: PulseProcess?
+  @State private var request: PulseProcessControl.Request?
   @State private var error: String?
 
   private static let powerHelp =
@@ -51,15 +51,14 @@ struct PulseProcessList: View {
     .padding(.horizontal, 14).padding(.vertical, 12)
     .panelGlass(in: PanelView.cardShape, interactive: false)
     .alert(
-      "Quit \(quitTarget?.name ?? "this app")?",
-      isPresented: Binding(get: { quitTarget != nil }, set: { if !$0 { quitTarget = nil } }),
-      presenting: quitTarget
-    ) { process in
+      "\(request?.action.rawValue ?? "Stop") \(request?.target.name ?? "this process")?",
+      isPresented: Binding(get: { request != nil }, set: { if !$0 { request = nil } }),
+      presenting: request
+    ) { request in
       Button("Cancel", role: .cancel) {}
-      Button("Quit", role: .destructive) { quit(process) }
-    } message: { process in
-      Text(
-        "Panel will ask \(process.name) (PID \(String(process.id))) to quit. Save your work first.")
+      Button(request.action.rawValue, role: .destructive) { submit(request) }
+    } message: { request in
+      Text(request.message)
     }
   }
 
@@ -85,6 +84,7 @@ struct PulseProcessList: View {
       if !expanded {
         sortButton(.memory)
         sortButton(.cpu)
+        Color.clear.frame(width: 14, height: 1)
       }
     }
     .font(.system(size: 11.5, weight: .semibold))
@@ -144,6 +144,21 @@ struct PulseProcessList: View {
   }
 
   private func row(_ process: PulseProcess) -> some View {
+    HStack(spacing: 4) {
+      reading(process)
+      if !expanded {
+        Menu {
+          actions(process)
+        } label: {
+          Image(systemName: "ellipsis").frame(width: 14, height: 18)
+        }
+        .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
+        .accessibilityLabel("Actions for " + process.name)
+      }
+    }
+  }
+
+  private func reading(_ process: PulseProcess) -> some View {
     let pinned = order.pins.contains(process.identity)
     let showing = process.identity == selected
     return Button {
@@ -159,6 +174,8 @@ struct PulseProcessList: View {
         }
         Text(PulseFormat.memory(process.bytes)).frame(width: width(.memory), alignment: .trailing)
         Text(process.cpu.map { String(format: "%.1f", $0) } ?? "—")
+          .foregroundStyle(process.highCPU ? Color.orange : .primary)
+          .fontWeight(process.highCPU ? .semibold : .regular)
           .frame(width: width(.cpu), alignment: .trailing)
         if expanded { Text(power(process)).frame(width: width(.power), alignment: .trailing) }
       }
@@ -175,7 +192,8 @@ struct PulseProcessList: View {
   }
 
   private func details(_ process: PulseProcess) -> some View {
-    VStack(alignment: .leading, spacing: 5) {
+    let target = PulseProcessControl.inspect(process)
+    return VStack(alignment: .leading, spacing: 5) {
       Divider()
       HStack(spacing: 8) {
         Text(process.name).fontWeight(.semibold).lineLimit(2)
@@ -196,7 +214,13 @@ struct PulseProcessList: View {
       }.buttonStyle(.plain)
       Text("\(process.category.rawValue) · PID \(String(process.id))")
       Text("Power share \(power(process))").help(Self.powerHelp)
+      if let parent = target?.parent { Text("Parent · " + parent) }
       Text(process.explanation).foregroundStyle(.secondary)
+      if let advice = process.recommendation { Text(advice).fontWeight(.medium) }
+      if target == nil {
+        Label("Protected or unavailable", systemImage: "lock")
+          .foregroundStyle(.secondary)
+      }
     }
     .font(.caption).fixedSize(horizontal: false, vertical: true)
   }
@@ -217,6 +241,10 @@ struct PulseProcessList: View {
 
   @ViewBuilder
   private func actions(_ process: PulseProcess) -> some View {
+    Button("Why is this running?") {
+      selected = process.identity
+      error = nil
+    }
     pinButton(process)
     Button("Copy Name") { copy(process.name) }
     Button("Copy PID") { copy(String(process.id)) }
@@ -231,12 +259,14 @@ struct PulseProcessList: View {
       }
     }
     Button("Open Activity Monitor", action: openMonitor)
-    if process.allowsQuit(
-      ownPID: getpid(),
-      regular: NSRunningApplication(processIdentifier: process.id)?.activationPolicy == .regular)
-    {
+    if let target = PulseProcessControl.inspect(process) {
       Divider()
-      Button("Quit \(process.name)…", role: .destructive) { quitTarget = process }
+      Button(target.primaryAction.rawValue + "…", role: .destructive) {
+        request = .init(target: target, action: target.primaryAction)
+      }
+      Button("Force Quit…", role: .destructive) {
+        request = .init(target: target, action: .force)
+      }
     }
   }
 
@@ -249,14 +279,15 @@ struct PulseProcessList: View {
     return app
   }
 
-  private func quit(_ process: PulseProcess) {
-    guard let app = runningApp(process),
-      process.allowsQuit(ownPID: getpid(), regular: app.activationPolicy == .regular),
-      app.terminate()
+  private func submit(_ request: PulseProcessControl.Request) {
+    guard let process = frame.processes.first(where: { $0.identity == request.target.identity }),
+      request.target.execute(request.action, process: process)
     else {
-      error = "Couldn’t ask \(process.name) to quit. Check Activity Monitor."
+      error =
+        "Couldn’t stop \(request.target.name). It may have changed or quit. Check Activity Monitor."
       return
     }
+    error = nil
   }
 
   private func copy(_ value: String) {

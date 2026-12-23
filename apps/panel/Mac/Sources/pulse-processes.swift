@@ -24,9 +24,43 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   var bundleID: String?
   var identity: Identity { Identity(pid: id, start: start) }
 
+  var highCPU: Bool { (cpu ?? 0) >= 40 }
+
+  var recommendation: String? {
+    if highCPU {
+      return "High CPU use. Check for work still in progress before stopping anything."
+    }
+    if (power ?? 0) >= 35 {
+      return "A large share of measured energy came from this process during the last sample."
+    }
+    return nil
+  }
+
   var explanation: String {
+    if category != .app {
+      switch name {
+      case "WindowServer":
+        return
+          "Composes windows for your displays. Extra displays and moving windows can increase its load."
+      case "mds", "mds_stores", "mdworker", "mdworker_shared":
+        return
+          "Indexes files for Spotlight. Activity often increases after adding or updating files."
+      case "backupd", "backupd-helper":
+        return "Handles Time Machine backups. Check backup progress before disconnecting a disk."
+      case "photoanalysisd", "photolibraryd":
+        return "Organizes your Photos library and processes changes to photos and videos."
+      case "bird", "cloudd":
+        return "Synchronizes iCloud data. Transfers can increase disk and network use."
+      case "coreaudiod": return "Routes audio between apps and sound devices."
+      case "launchd": return "Starts and supervises background services for macOS."
+      case "trustd": return "Checks certificate trust for macOS and apps."
+      default: break
+      }
+    }
     if category == .app {
-      if helpers == 0 { return "Only the app itself was measured." }
+      if helpers == 0 {
+        return "This app is open. It may keep running after its last window closes."
+      }
       return
         "Includes \(helpers) helper \(helpers == 1 ? "process" : "processes") running under this app."
     }
@@ -220,6 +254,15 @@ struct PulseProcesses: Sendable {
     return status == 0 && usage.ri_proc_start_abstime != 0 ? usage : nil
   }
 
+  static func info(_ pid: Int32) -> proc_bsdinfo? {
+    var info = proc_bsdinfo()
+    let size = Int32(MemoryLayout.size(ofValue: info))
+    guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+      info.pbi_pid == UInt32(clamping: pid)
+    else { return nil }
+    return info
+  }
+
   private static func readProcesses() -> [Int32: Reading] {
     let count = proc_listallpids(nil, 0)
     guard count > 0 else { return [:] }
@@ -228,11 +271,7 @@ struct PulseProcesses: Sendable {
     guard copied > 0 else { return [:] }
     var readings = [Int32: Reading]()
     for pid in ids.prefix(Int(copied)) where pid > 1 {
-      var info = proc_bsdinfo()
-      let size = Int32(MemoryLayout.size(ofValue: info))
-      guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
-        let usage = usage(pid)
-      else { continue }
+      guard let info = info(pid), let usage = usage(pid) else { continue }
       let name = withUnsafeBytes(of: info.pbi_name) {
         String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
       }
@@ -244,7 +283,7 @@ struct PulseProcesses: Sendable {
       readings[pid] = Reading(
         parent: Int32(clamping: info.pbi_ppid), name: fallback, start: usage.ri_proc_start_abstime,
         bytes: usage.ri_phys_footprint, user: usage.ri_user_time, system: usage.ri_system_time,
-        energy: usage.ri_energy_nj, systemOwned: info.pbi_uid == 0)
+        energy: usage.ri_energy_nj, systemOwned: info.pbi_uid != getuid() || info.pbi_uid == 0)
     }
     return readings
   }
