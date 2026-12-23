@@ -175,31 +175,59 @@ struct PulseTrend: View {
   var secondaryColor: Color = .red
   var autoscale = false
 
+  private static let lineWidth: CGFloat = 1.8
+
+  // vx-bot/NOTE: Compare positions after scaling. A crossing or a shared point
+  // alone isn't an overlap. Keep adjacent segments together so dashes continue.
+  static func paths(_ points: [CGPoint], over reference: [CGPoint]) -> (solid: Path, shared: Path) {
+    var solid = Path()
+    var shared = Path()
+    var previous: Bool?
+    let aligned = points.count == reference.count
+    for i in points.indices.dropFirst() {
+      let overlaps =
+        aligned
+        && abs(points[i - 1].y - reference[i - 1].y) <= lineWidth / 2
+        && abs(points[i].y - reference[i].y) <= lineWidth / 2
+      if overlaps {
+        if previous != true { shared.move(to: points[i - 1]) }
+        shared.addLine(to: points[i])
+      } else {
+        if previous != false { solid.move(to: points[i - 1]) }
+        solid.addLine(to: points[i])
+      }
+      previous = overlaps
+    }
+    return (solid, shared)
+  }
+
   var body: some View {
     Canvas { context, size in
       let maximum =
         secondary.isEmpty && !autoscale ? 100 : max(series.max() ?? 0, secondary.max() ?? 0, 1)
-      // vx-bot/NOTE: Draw upload last with gaps so equal rates still show both colors.
-      for (values, tint, dash) in [
-        (series, color, [CGFloat]()), (secondary, secondaryColor, [CGFloat(4), 5]),
-      ]
-      where !values.isEmpty {
-        var path = Path()
+      var reference = [CGPoint]()
+      for (values, tint) in [(series, color), (secondary, secondaryColor)] where !values.isEmpty {
         let step = (size.width - 4) / CGFloat(max(values.count - 1, 1))
-        for (i, value) in values.enumerated() {
-          let x = size.width - 2 - CGFloat(values.count - 1 - i) * step
-          let y = 1 + (size.height - 2) * (1 - min(1, value / maximum))
-          if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
-          path.addLine(to: CGPoint(x: x, y: y))
+        let points = values.enumerated().map { i, value in
+          CGPoint(
+            x: size.width - 2 - CGFloat(values.count - 1 - i) * step,
+            y: 1 + (size.height - 2) * (1 - min(1, value / maximum)))
         }
+        let paths = Self.paths(points, over: reference)
         context.stroke(
-          path, with: .color(tint),
-          style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round, dash: dash))
-        if let last = path.currentPoint {
+          paths.solid, with: .color(tint),
+          style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round, lineJoin: .round))
+        if !paths.shared.isEmpty {
+          context.stroke(
+            paths.shared, with: .color(tint),
+            style: StrokeStyle(lineWidth: Self.lineWidth, lineJoin: .round, dash: [3, 3]))
+        }
+        if let last = points.last {
           context.fill(
             Path(ellipseIn: CGRect(x: last.x - 2, y: last.y - 2, width: 4, height: 4)),
             with: .color(tint))
         }
+        reference = points
       }
     }.accessibilityHidden(true)
   }

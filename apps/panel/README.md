@@ -95,7 +95,7 @@ Custom shortcuts and optional F14/F15 brightness keys work independently of the 
 
 Panel shows download on the top line and upload on the bottom line, followed by any selected readings and the Panel or Link icon. Hover for the order. VoiceOver names both directions. The menu bar uses monochrome text by default.
 
-Under **Preferences → Menu → Network speed** or **Preferences → Pulse → Network speed**, choose separate **Download** and **Upload** colors. The Network graph in Pulse uses these colors even when menu bar speeds are hidden. Its numbers stay neutral. Download is solid. Upload is dashed so both colors remain visible when the rates overlap.
+Under **Preferences → Menu → Network speed** or **Preferences → Pulse → Network speed**, choose separate **Download** and **Upload** colors. The Network graph in Pulse uses these colors even when menu bar speeds are hidden. Its numbers stay neutral. Both lines are solid. Where they run together, Pulse dashes only the overlapping part of upload so both colors remain visible.
 
 Turn on **Use colors in the menu bar** to apply the same colors to the two rates. **Reset Colors** restores green for download and red for upload and leaves the menu bar switches unchanged.
 

@@ -55,7 +55,7 @@ struct NetworkSpeedSettings: View {
           .disabled(model.networkColors.download == .green && model.networkColors.upload == .red)
       }
       Text(
-        "In Pulse, download is solid and upload is dashed. The menu bar shows download above upload. Both include local transfers."
+        "Pulse uses solid lines. Upload switches to dashes where the lines overlap. The menu bar shows download above upload."
       )
       .supporting()
     }
