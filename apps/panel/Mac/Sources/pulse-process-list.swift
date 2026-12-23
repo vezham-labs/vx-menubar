@@ -310,7 +310,7 @@ struct PulseProcessList: View {
         Spacer()
         Text("Power \(power(process))").help(Self.powerHelp)
       }.fontWeight(.medium)
-      if process.members.contains(where: \.isSystemSnapshot) {
+      if process.serviceURL != nil || process.members.contains(where: \.isSystemSnapshot) {
         let breakdown = process.memberBreakdown
         ForEach(breakdown.prefix(4), id: \.name) { part in
           HStack {
@@ -438,9 +438,13 @@ private struct ProcessIcon: View {
     }
     .frame(width: 15, height: 15)
     .accessibilityHidden(!pinned).accessibilityLabel("Pinned")
-    .onAppear {
-      if process.bundleID != nil {
+    .onChange(of: process.serviceURL, initial: true) { _, serviceURL in
+      if let serviceURL {
+        icon = NSWorkspace.shared.icon(forFile: serviceURL.path)
+      } else if process.bundleID != nil {
         icon = NSRunningApplication(processIdentifier: process.id)?.icon
+      } else {
+        icon = nil
       }
     }
   }

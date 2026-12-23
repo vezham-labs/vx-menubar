@@ -23,6 +23,7 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   var bundleID: String?
   var members: [PulseProcess] = []
   var isSystemSnapshot = false
+  var serviceURL: URL?
   var helpers: Int { max(0, members.count - 1) }
   var isExecutableGroup: Bool { !members.isEmpty && category != .app }
   var individualRows: [PulseProcess] { members.isEmpty ? [self] : members }
@@ -292,12 +293,14 @@ struct PulseProcesses: Sendable {
       let root = members.first { $0.id == owner } ?? members[0]
       let cpu = members.compactMap(\.cpu)
       let power = members.compactMap(\.power)
+      let serviceURL = groups.serviceURLs[root.id]
       return PulseProcess(
-        id: root.id, name: groups.titles[owner] ?? root.name,
+        id: root.id, name: serviceURL?.deletingPathExtension().lastPathComponent ?? root.name,
         bytes: members.reduce(0) { $0 + $1.bytes },
         cpu: cpu.isEmpty ? nil : cpu.reduce(0, +),
         power: power.isEmpty ? nil : power.reduce(0, +),
-        start: root.start, category: root.category, bundleID: root.bundleID, members: members)
+        start: root.start, category: root.category, bundleID: root.bundleID, members: members,
+        serviceURL: serviceURL)
     }
   }
 

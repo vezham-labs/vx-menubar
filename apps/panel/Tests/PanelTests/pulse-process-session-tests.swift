@@ -55,6 +55,9 @@ struct PulseProcessSessionTests {
     #expect(ordered.map(\.bytes) == [532 * mib, 108 * mib, 45 * mib])
     let primary = try #require(rows.first { $0.id == 20 })
     let secondary = try #require(rows.first { $0.id == 30 })
+    #expect(primary.serviceURL?.path == "/tmp/Current/Session Server.app")
+    #expect(secondary.serviceURL?.path == "/tmp/2429/Session Server.app")
+    #expect(primary.individualRows.allSatisfy { $0.serviceURL == nil })
     #expect(primary.individualRows.count == 149)
     #expect(primary.memberBreakdown.map(\.name) == ["bash", "login", "worker"])
     #expect(primary.memberBreakdown.map(\.count) == [74, 74, 1])
@@ -67,6 +70,25 @@ struct PulseProcessSessionTests {
       protected.allSatisfy { $0.category == .system && PulseProcessControl.inspect($0) == nil })
     let expected = Array(readings.keys) + sessions.map(\.id)
     #expect(rows.flatMap(\.individualRows).map(\.id).sorted() == expected.sorted())
+  }
+
+  @Test func nestedHelpersStayWithTheRegisteredDesktopApp() throws {
+    let desktop = "/Applications/Desktop.app"
+    let nested = desktop + "/Contents/Frameworks/Helper.app/Contents/MacOS/worker"
+    var sampler = PulseProcesses()
+    let rows = sampler.sample(
+      [
+        10: task(
+          "Desktop", executable: desktop + "/Contents/MacOS/Desktop", parent: 1,
+          started: 40, megabytes: 30),
+        20: task("worker", executable: nested, parent: 1, started: 100, megabytes: 5),
+        30: task("bash", executable: "/bin/bash", parent: 20, started: 105, megabytes: 1),
+      ], apps: [10: "Desktop"], now: 500, appPaths: [10: desktop])
+    #expect(rows.count == 1)
+    let row = try #require(rows.first)
+    #expect(row.serviceURL == nil)
+    #expect(row.members.count == 3)
+    #expect(row.name == "Desktop")
   }
 
   @Test func staleOrMismatchedLoginMappingsCannotAdoptAShell() {

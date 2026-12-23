@@ -12,7 +12,7 @@ struct PulseProcessGroups {
   }
 
   private var owners: [Int32: Int32] = [:]
-  private(set) var titles: [Int32: String] = [:]
+  private(set) var serviceURLs: [Int32: URL] = [:]
 
   init(
     readings: [Int32: PulseProcesses.Reading], apps: [Int32: String], bundles: [Int32: String],
@@ -36,11 +36,12 @@ struct PulseProcessGroups {
       else { continue }
       let binary = path[boundary.upperBound...].dropFirst("MacOS/".count)
       let stem = path[..<boundary.lowerBound]
-      guard !binary.isEmpty, !binary.contains("/"), let title = stem.split(separator: "/").last,
-        packages[Executable(uid: uid, path: String(stem) + ".app")] == nil
+      let package = String(stem) + ".app"
+      guard !binary.isEmpty, !binary.contains("/"), !stem.hasSuffix("/"),
+        packages[Executable(uid: uid, path: package)] == nil
       else { continue }
       services[Executable(uid: uid, path: path), default: []].append(pid)
-      titles[pid] = String(title)
+      serviceURLs[pid] = URL(filePath: package, directoryHint: .isDirectory)
     }
 
     func oldest(_ ids: [Int32]) -> Int32? {
