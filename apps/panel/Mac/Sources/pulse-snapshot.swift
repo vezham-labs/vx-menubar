@@ -147,10 +147,22 @@ struct PulseFrame: Sendable {
     return snapshot.thermal?.batteryPower.map { abs($0) }
   }
 
-  static func workload(_ usage: Double?) -> String? {
+  // vx-bot/NOTE: The CPU caption describes sustained demand relative to the
+  // number of cores. The percentage and score use the measured CPU ticks.
+  static func cpuWorkload(load: Double?, cores: Int) -> String? {
+    guard let load, load.isFinite, load >= 0, cores > 0 else { return nil }
+    switch load / Double(cores) {
+    case ..<0.5: return "idle"
+    case ..<1: return "normal"
+    case ..<2: return "busy"
+    default: return "heavy"
+    }
+  }
+
+  static func gpuWorkload(_ usage: Double?) -> String? {
     guard let usage, (0...100).contains(usage) else { return nil }
     switch usage {
-    case ..<30: return "idle"
+    case ..<20: return "idle"
     case ..<60: return "normal"
     case ..<80: return "busy"
     default: return "heavy"

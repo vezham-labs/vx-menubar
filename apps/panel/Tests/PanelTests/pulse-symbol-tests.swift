@@ -27,4 +27,20 @@ struct PulseSymbolTests {
       #expect(saved.menuCharacter == icon && saved.reverseIcon == true && !saved.animateIcon)
     }
   }
+
+  @Test func theMenuKeepsOneGlyphAndTheButtonOwnsAllClicks() {
+    let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 90, height: 24))
+    let symbol = PulseSymbol()
+    for character in PulseCharacter.allCases {
+      symbol.show(on: button, character: character, reversed: false, playing: true, load: 50)
+      symbol.show(on: button, character: character, reversed: true, playing: false, load: nil)
+      button.layoutSubtreeIfNeeded()
+      #expect(symbol.superview === button)
+      #expect(symbol.hitTest(.zero) == nil)
+      #expect(symbol.subviews.count == 1)
+      #expect(symbol.subviews.first?.frame.size == NSSize(width: 18, height: 16))
+    }
+    symbol.hide()
+    #expect(symbol.superview == nil && symbol.subviews.isEmpty)
+  }
 }

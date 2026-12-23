@@ -33,11 +33,14 @@ struct PulseTiles: View {
   private var cpu: some View {
     let cpu = snapshot.cpu
     let cores = cpu?.coreCount ?? 0
-    let load = PulseFrame.workload(cpu?.usage)
+    let load = PulseFrame.cpuWorkload(load: cpu?.load1, cores: cores)
     let caption = [load, cores > 0 ? "\(cores) cores" : nil].compactMap { $0 }.joined(
       separator: " · ")
     let efficiency = min(cpu?.perCore?.count ?? 0, max(0, cpu?.eCoreCount ?? 0))
-    let help = cpu?.perCoreEstimated == true ? "Estimated per-core usage" : "Per-core usage"
+    let bars = cpu?.perCoreEstimated == true ? "Estimated per-core usage" : "Per-core usage"
+    let help =
+      bars
+      + (cpu?.load1.map { String(format: "\n1-minute load %.2f across %d cores", $0, cores) } ?? "")
     return PulseTile(
       title: "CPU", icon: "cpu", tint: .mint,
       detail: positiveTemperature(frame.sensors.cpuTemperature ?? snapshot.thermal?.cpuTemp),
@@ -57,7 +60,8 @@ struct PulseTiles: View {
 
   private var gpu: some View {
     let watts = frame.sensors.gpuWatts.map { String(format: "%.1f W", $0) }
-    let caption = [PulseFrame.workload(frame.gpu), watts].compactMap { $0 }.joined(separator: " · ")
+    let caption = [PulseFrame.gpuWorkload(frame.gpu), watts].compactMap { $0 }.joined(
+      separator: " · ")
     return PulseTile(
       title: "GPU", icon: "square.3.layers.3d", tint: .orange,
       detail: positiveTemperature(snapshot.thermal?.gpuTemp),

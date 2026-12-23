@@ -54,16 +54,26 @@ struct PulseReadingsTests {
     #expect(sample.title(.chargingPower) == "In 0.0 W")
   }
 
+  @Test func cpuCaptionTracksOneMinuteDemandPerCore() {
+    #expect(PulseFrame.cpuWorkload(load: nil, cores: 8) == nil)
+    #expect(PulseFrame.cpuWorkload(load: .infinity, cores: 8) == nil)
+    #expect(PulseFrame.cpuWorkload(load: 8, cores: 0) == nil)
+    #expect(PulseFrame.cpuWorkload(load: 3.9, cores: 8) == "idle")
+    #expect(PulseFrame.cpuWorkload(load: 7.9, cores: 8) == "normal")
+    #expect(PulseFrame.cpuWorkload(load: 8.1, cores: 8) == "busy")
+    #expect(PulseFrame.cpuWorkload(load: 8.1, cores: 4) == "heavy")
+  }
+
   @Test func invalidWorkloadsAreNotConsideredIdle() {
-    #expect(PulseFrame.workload(nil) == nil)
-    #expect(PulseFrame.workload(-1) == nil)
-    #expect(PulseFrame.workload(0) == "idle")
-    #expect(PulseFrame.workload(29.99) == "idle")
-    #expect(PulseFrame.workload(30) == "normal")
-    #expect(PulseFrame.workload(59.99) == "normal")
-    #expect(PulseFrame.workload(60) == "busy")
-    #expect(PulseFrame.workload(80) == "heavy")
-    #expect(PulseFrame.workload(100) == "heavy")
-    #expect(PulseFrame.workload(.nan) == nil)
+    #expect(PulseFrame.gpuWorkload(nil) == nil)
+    #expect(PulseFrame.gpuWorkload(-1) == nil)
+    #expect(PulseFrame.gpuWorkload(0) == "idle")
+    #expect(PulseFrame.gpuWorkload(19.99) == "idle")
+    #expect(PulseFrame.gpuWorkload(20) == "normal")
+    #expect(PulseFrame.gpuWorkload(59.99) == "normal")
+    #expect(PulseFrame.gpuWorkload(60) == "busy")
+    #expect(PulseFrame.gpuWorkload(80) == "heavy")
+    #expect(PulseFrame.gpuWorkload(100) == "heavy")
+    #expect(PulseFrame.gpuWorkload(.nan) == nil)
   }
 }
