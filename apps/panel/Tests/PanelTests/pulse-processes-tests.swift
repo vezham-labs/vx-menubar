@@ -156,6 +156,18 @@ struct PulseProcessesTests {
     #expect(order.rows(examples).map(\.id) == [32, 19, 25])
   }
 
+  @Test func searchKeepsMatchingServiceTotalsAndFindsIndividualHelpers() {
+    let order = PulseProcessOrder()
+    let service = PulseProcess(
+      id: 32, name: "Test Server", bytes: 150, cpu: nil, start: 1, members: examples)
+    let result = order.rows([service], search: " server ")
+    #expect(result == [service])
+    #expect(result.first?.isExecutableGroup == true)
+    #expect(order.rows([service], search: "bravo") == [examples[1]])
+    #expect(order.rows([service], search: "25") == [examples[2]])
+    #expect(order.rows([service], search: "Missing").isEmpty)
+  }
+
   @Test func searchRespectsPinsAndRecycledIDsAreNeverPinned() {
     var order = PulseProcessOrder()
     let original = examples[2]

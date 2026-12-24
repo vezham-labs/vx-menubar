@@ -26,6 +26,8 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   var members: [PulseProcess] = []
   var isSystemSnapshot = false
   var serviceURL: URL?
+  var servicePID: Int32?
+  var displayedPID: Int32 { servicePID ?? id }
   var memoryPending = false
   var cpuDuration: Duration?
   var drainDuration: Duration?
@@ -198,8 +200,16 @@ struct PulseProcessOrder {
     let matches =
       query.isEmpty
       ? processes
-      : processes.filter {
-        $0.name.localizedCaseInsensitiveContains(query) || String($0.id).contains(query)
+      : processes.flatMap { row -> [PulseProcess] in
+        // Preserve a matching app’s totals. A helper can still be found by its own name.
+        if row.name.localizedCaseInsensitiveContains(query)
+          || String(row.displayedPID).contains(query)
+        {
+          return [row]
+        }
+        return row.members.filter {
+          $0.name.localizedCaseInsensitiveContains(query) || String($0.id).contains(query)
+        }
       }
     return matches.sorted(by: precedes)
   }
@@ -216,7 +226,7 @@ struct PulseProcessOrder {
         return descending ? result == .orderedDescending : result == .orderedAscending
       }
     case .pid:
-      return descending ? a.id > b.id : a.id < b.id
+      return descending ? a.displayedPID > b.displayedPID : a.displayedPID < b.displayedPID
     case .cpu, .power, .powerScore:
       let key: KeyPath<PulseProcess, Double?> =
         field == .cpu ? \.cpu : field == .powerScore ? \.powerScore : \.power
@@ -396,6 +406,12 @@ struct PulseProcesses: Sendable {
       let power = members.compactMap(\.power)
       let scores = members.compactMap(\.powerScore)
       let serviceURL = groups.serviceURLs[root.id]
+      // The sorted list can include younger processes with lower PIDs.
+      // Display the lowest service PID, excluding its shell and login helpers.
+      // Keep the oldest service identity for pins, selection and activity history.
+      let servicePID = serviceURL.flatMap { url in
+        members.first { groups.serviceURLs[$0.id] == url }?.id
+      }
       return PulseProcess(
         id: root.id, name: serviceURL?.deletingPathExtension().lastPathComponent ?? root.name,
         bytes: members.reduce(0) { $0 + $1.bytes },
@@ -404,7 +420,8 @@ struct PulseProcesses: Sendable {
         powerScore: scores.isEmpty ? nil : scores.reduce(0, +),
         partialPowerScore: !scores.isEmpty && scores.count < members.count,
         start: root.start, category: root.category, bundleID: root.bundleID, members: members,
-        serviceURL: serviceURL, memoryPending: members.contains(where: \.memoryPending))
+        serviceURL: serviceURL, servicePID: servicePID,
+        memoryPending: members.contains(where: \.memoryPending))
     }
   }
 

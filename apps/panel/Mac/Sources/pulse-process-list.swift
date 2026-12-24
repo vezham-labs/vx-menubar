@@ -24,6 +24,7 @@ struct PulseProcessList: View {
   let dashboard: Bool
   @State private var expanded: Bool
   @State private var search = ""
+  @FocusState private var searchFocused: Bool
   @State private var individual = false
   @State private var selectedMember: PulseProcess.Identity?
   @State private var order = PulseProcessOrder()
@@ -45,19 +46,19 @@ struct PulseProcessList: View {
   private static let powerHelp =
     "Share of the process energy measured during the last update. A dash means no reading is available."
 
-  private var byPID: Bool {
-    expanded && (individual || !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-  }
-
-  private var rows: [PulseProcess] {
-    byPID ? processes.flatMap(\.individualRows) : processes
-  }
+  private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var searchingPID: Bool { !query.isEmpty && query.allSatisfy(\.isNumber) }
+  private var byPID: Bool { expanded && (individual || searchingPID) }
 
   var body: some View {
-    let rows = rows
+    let rows = byPID ? processes.flatMap(\.individualRows) : processes
+    let matches =
+      expanded
+      ? order.rows(rows, search: query)
+      : order.compactRows(rows, limit: visibleRows)
     VStack(spacing: 6) {
       if let selected {
-        if let group = rows.first(where: { $0.identity == selected }),
+        if let group = (expanded ? matches : rows).first(where: { $0.identity == selected }),
           let process = focus(in: group)
         {
           details(process, group: group)
@@ -66,8 +67,8 @@ struct PulseProcessList: View {
           Button("Back to processes", action: closeDetails)
         }
       } else {
-        header(count: rows.count)
-        list(rows)
+        header(count: expanded ? matches.count : rows.count)
+        list(matches, rows: rows)
       }
       if let error { Text(error).font(.caption).fixedSize(horizontal: false, vertical: true) }
     }
@@ -86,11 +87,7 @@ struct PulseProcessList: View {
     }
   }
 
-  @ViewBuilder private func list(_ rows: [PulseProcess]) -> some View {
-    let matches =
-      expanded
-      ? order.rows(rows, search: search)
-      : order.compactRows(rows, limit: visibleRows)
+  @ViewBuilder private func list(_ matches: [PulseProcess], rows: [PulseProcess]) -> some View {
     if expanded {
       if !dashboard { searchField }
       HStack(spacing: 5) {
@@ -123,7 +120,7 @@ struct PulseProcessList: View {
     } else {
       ForEach(matches, id: \.identity) { row($0) }
     }
-    if search.isEmpty, let drain = PulseProcess.topDrain(in: rows) {
+    if query.isEmpty, let drain = PulseProcess.topDrain(in: rows) {
       Button {
         selected = drain.identity
       } label: {
@@ -171,11 +168,11 @@ struct PulseProcessList: View {
         } label: {
           Label(byPID ? "By PID" : "Grouped", systemImage: byPID ? "list.bullet" : "square.stack")
         }
-        .disabled(!search.isEmpty)
+        .disabled(searchingPID)
         .help(
-          search.isEmpty
-            ? "Switch between grouped apps and individual processes"
-            : "Search includes all individual PIDs")
+          searchingPID
+            ? "PID search includes individual processes"
+            : "Switch between grouped apps and individual processes")
       } else {
         sortButton(.memory)
         sortButton(.cpu)
@@ -188,8 +185,19 @@ struct PulseProcessList: View {
 
   private var searchField: some View {
     HStack {
-      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      if dashboard {
+        Button {
+          searchFocused = true
+        } label: {
+          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+        }
+        .keyboardShortcut("f", modifiers: .command)
+        .accessibilityLabel("Find processes").help("Find processes (⌘F)")
+      } else {
+        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      }
       TextField("Search by name or PID", text: $search)
+        .focused($searchFocused)
         .textFieldStyle(.plain).accessibilityLabel("Search by name or PID")
       if !search.isEmpty {
         Button {
@@ -272,7 +280,7 @@ struct PulseProcessList: View {
         .contextMenu { actions(process) }
         .help(
           process.isExecutableGroup
-            ? "\(process.name) · \(process.members.count) processes"
+            ? "\(process.name) · \(process.members.count) processes · representative PID \(String(process.displayedPID))"
             : "\(process.name) · PID \(String(process.id))"
         )
         .accessibilityHint("Show details and actions")
@@ -292,15 +300,24 @@ struct PulseProcessList: View {
   private func readings(_ process: PulseProcess) -> some View {
     HStack(spacing: 5) {
       ProcessIcon(process: process, pinned: order.pins.contains(process.identity))
-      Text(process.name).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+      HStack(spacing: 4) {
+        Text(process.name).truncationMode(.tail)
+        if expanded && process.isExecutableGroup {
+          Text("×\(process.members.count)").font(.caption).foregroundStyle(.secondary)
+            .accessibilityLabel("\(process.members.count) processes")
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading)
       if let summary = process.activitySummary {
         Image(systemName: process.sustainedCPU ? "cpu.fill" : "bolt.fill")
           .foregroundStyle(.orange).accessibilityLabel(summary).help(summary)
       }
       if expanded {
-        Text(process.isExecutableGroup ? "×\(process.members.count)" : String(process.id))
-          .foregroundStyle(.secondary).frame(
-            width: width(.pid), alignment: .trailing)
+        Text(String(process.displayedPID))
+          .accessibilityLabel(
+            process.isExecutableGroup
+              ? "Representative PID \(String(process.displayedPID))" : "PID \(String(process.id))"
+          )
+          .foregroundStyle(.secondary).frame(width: width(.pid), alignment: .trailing)
       }
       Text(PulseFormat.memory(process.bytes, pending: process.memoryPending)).frame(
         width: width(.memory), alignment: .trailing)

@@ -25,6 +25,29 @@ struct PulseProcessSessionTests {
       category: .system, isSystemSnapshot: true)
   }
 
+  @Test func servicePIDExcludesHelpersAndDoesNotChangeGroupIdentity() throws {
+    var sampler = PulseProcesses()
+    var readings: [Int32: Reading] = [
+      50: task("worker", executable: versioned, parent: 1, started: 100, megabytes: 8),
+      32: task("worker", executable: versioned, parent: 1, started: 110, megabytes: 4),
+      12: task("sh", executable: "/bin/sh", parent: 32, started: 120, megabytes: 1),
+      40: task("worker", executable: current, parent: 1, started: 105, megabytes: 9),
+    ]
+    let rows = sampler.sample(readings, apps: [:], now: 400)
+    let group = try #require(rows.first { $0.id == 50 })
+    #expect(group.displayedPID == 32)
+    #expect(group.individualRows.map(\.displayedPID) == [12, 32, 50])
+    #expect(PulseProcessControl.inspect(group) == nil)
+    var order = PulseProcessOrder(field: .pid)
+    #expect(order.rows(rows).map(\.displayedPID) == [32, 40])
+    order.togglePin(group)
+    readings[12] = nil
+    readings[32] = nil
+    let next = sampler.sample(readings, apps: [:], now: 500)
+    #expect(order.rows(next).first?.identity == group.identity)
+    #expect(order.rows(next).first?.displayedPID == 50)
+  }
+
   @Test func sessionServersKeepTheirOwnDescendantsAndCountEachPIDOnce() throws {
     var sampler = PulseProcesses()
     let desktop = "/Applications/Desktop.app"
