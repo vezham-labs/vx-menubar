@@ -30,3 +30,20 @@ pnpm exec nx run panel:sign-release
 `panel:sign-release` exports a hardened, timestamped Developer ID Application using Xcode. It checks the app identifier, team, certificate chain, runtime and bundled helper. A successful export alone does not satisfy Gatekeeper.
 
 Only with explicit authorization to submit to the [Apple notary service](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), run `pnpm exec nx run panel:notarize`. By default it uses Xcode's signed-in account for Developer ID distribution. Set `PANEL_NOTARY_PROFILE` to an existing notarytool Keychain profile name for the notarytool path. Never commit credentials. Validate the staple, Gatekeeper assessment and distribution check on the final archive before any public release. No target publishes a download.
+
+Xcode can finish uploading before Apple finishes processing. The script waits up to 20 minutes. To resume a pending submission, run `bash Scripts/distribution.sh resume distribution.XXXXXXXX` from `apps/panel`, using the directory name printed by the original run. This checks the existing archive without submitting it again.
+
+## Candidate verification
+
+The Apple silicon candidate from `d9f2f2b` has executable UUID `6A0795BD-F691-342F-8D58-FEDA52D7C07E`. The signed development builds were exercised on the two Macs. The separately signed Developer ID build in the ZIP has the same executable UUID. SHA-256 of the ZIP is `300dcd302dec5e97abd58270186aadc2af57082907e084e0462ab7e792cdb291`.
+
+| Check | Result |
+| --- | --- |
+| Headless restart | Apple silicon Mac on macOS 26.7.4, FileVault on, display disconnected. The controller on macOS 27.2 approved with Touch ID. Standard Screen Sharing opened over IPv6 in 18.9 seconds from approval. The user signed in manually at the lock screen. |
+| Password fallback | A separate end-to-end restart before Touch ID enrollment passed on an earlier development build. |
+| Host verification | Live SSH and Screen Sharing checks for IPv4 and scoped IPv6 passed. The changed public key was rejected. |
+| Setup and recovery | The Air’s editor, fingerprint details and send action were inspected. Automated tests cover peer isolation, stale offers, prompt expiry and offline state. A full first-time enrollment on a clean installation, deliberately expired live FileVault approval and physical Wi-Fi change need separate checks. |
+| Tests | 488 Panel, 35 LinkKit and 23 DisplayKit tests passed. One transfer timeout during the initial parallel run passed three isolated retries, a serial run and a parallel rerun. All three lint targets passed. |
+| Distribution | Developer ID Application with hardened runtime, Apple notarization, stapled ticket, Gatekeeper and distribution checks passed. The extracted ZIP passed signature, ticket and Gatekeeper checks. |
+
+Changing from development to Developer ID signing may trigger fresh macOS permission or Keychain prompts. Verify first launch and subsequent updates with the distribution signature on a clean Mac before public rollout. Keep the lock-screen login manual.

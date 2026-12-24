@@ -25,10 +25,48 @@ verify_release() {
   fi
 }
 
+finish_release() {
+  local candidate="$1" stage="$2"
+  verify_release "$candidate"
+  if ! xcrun stapler validate "$candidate" >/dev/null 2>&1; then
+    xcrun stapler staple "$candidate"
+  fi
+  xcrun stapler validate "$candidate"
+  verify_release "$candidate"
+  spctl --assess --type execute --verbose=2 "$candidate"
+  syspolicy_check distribution "$candidate"
+  ditto -c -k --sequesterRsrc --keepParent "$candidate" "$stage/Panel.zip"
+  shasum -a 256 "$stage/Panel.zip"
+}
+
+export_accepted() {
+  local stage="$1" log="$1/processing.log" attempt
+  for ((attempt=1; attempt<=60; attempt++)); do
+    if LC_ALL=C xcodebuild -exportNotarizedApp -archivePath "$stage/Panel.xcarchive" -exportPath "$stage/accepted" > "$log" 2>&1; then
+      finish_release "$stage/accepted/Panel.app" "$stage"
+      return
+    fi
+    if ! grep -Fq 'is processing and not ready for distribution' "$log"; then
+      cat "$log" >&2
+      fail 'Notarization export failed. Check the existing submission in Xcode.'
+    fi
+    echo "Waiting for the existing submission ($attempt/60)"
+    sleep 20
+  done
+  fail "Still processing. Resume with bash Scripts/distribution.sh resume $(basename "$stage")"
+}
+
 case "${1:-}" in
+  resume)
+    [[ "${2:-}" =~ ^distribution\.[a-zA-Z0-9]{8}$ ]] || fail 'Expected an existing distribution directory name.'
+    stage="$dist/panel/$2"
+    [[ ! -L "$stage" && -d "$stage/Panel.xcarchive" && -f "$stage/Notarize.plist" ]] || fail 'Missing notarization archive.'
+    export_accepted "$stage"
+    exit ;;
+
   verify) verify_release "${2:?Specify the signed Panel.app}"; exit ;;
   sign|notarize) ;;
-  *) fail 'Choose sign, notarize or verify.' ;;
+  *) fail 'Choose sign, notarize, resume or verify.' ;;
 esac
 
 codesign --verify --strict --all-architectures -R="$base" "$sourceApp"
@@ -79,14 +117,7 @@ else
   [[ "$(plutil -extract method raw "$options")" == developer-id ]] || fail 'Unexpected distribution method.'
   xcodebuild -exportArchive -archivePath "$archive" -exportPath "$stage/notary" \
     -exportOptionsPlist "$options" -allowProvisioningUpdates
-  xcodebuild -exportNotarizedApp -archivePath "$archive" -exportPath "$stage/accepted"
-  candidate="$stage/accepted/Panel.app"
-  verify_release "$candidate"
+  export_accepted "$stage"
+  exit
 fi
-xcrun stapler staple "$candidate"
-xcrun stapler validate "$candidate"
-verify_release "$candidate"
-spctl --assess --type execute --verbose=2 "$candidate"
-syspolicy_check distribution "$candidate"
-ditto -c -k --sequesterRsrc --keepParent "$candidate" "$stage/Panel.zip"
-shasum -a 256 "$stage/Panel.zip"
+finish_release "$candidate" "$stage"
