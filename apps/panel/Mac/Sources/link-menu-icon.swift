@@ -72,15 +72,19 @@ struct LinkMenuGlyph: View {
 
   var body: some View {
     if state == .receiving {
-      let tint = Color(red: 98 / 255, green: 251 / 255, blue: 209 / 255)
+      let shape = RoundedRectangle(cornerRadius: 6)
+      let tint =
+        scheme == .dark
+        ? mint.opacity(0.28)
+        : Color(red: 98 / 255, green: 251 / 255, blue: 209 / 255).opacity(0.20)
       let material: Glass = reduceTransparency || contrast == .increased ? .regular : .clear
       glyph
         .foregroundStyle(scheme == .dark ? Color.white : Color(red: 0.05, green: 0.17, blue: 0.16))
         .frame(width: state.width)
         .frame(maxHeight: 25)
-        .glassEffect(
-          material.tint(tint.opacity(scheme == .dark ? 0.18 : 0.20)),
-          in: .rect(cornerRadius: 6))
+        // macOS 26 can discard the material's tint. Keep the color beneath native glass.
+        .glassEffect(material, in: shape)
+        .background(tint, in: shape)
     } else {
       glyph
     }
