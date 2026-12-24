@@ -99,6 +99,33 @@ In the foreground, **Single Page** and layouts without these page controls use o
 
 To check a fitted spread, choose **Two Pages**, zoom out until you can see margins on all sides and start over a page. Swipe slowly, pause with two fingers down and check that the new spread is already visible. Lift and verify there is no second turn. Repeat, reversing before lifting. Check both axes for white strips at the margins. Zoom in beyond the viewport height and check that vertical motion pans the document. Check **Continuous Scroll** separately.
 
+##### Optional local transition in Preview
+
+**Panel Settings → Link → Smooth Two Pages turns in Preview** is disabled by default. Enabling it applies to incoming Link input on this Mac. Screen Recording access is separate. With no grant, Panel leaves the normal page action available. No change to pairing or to the sender is needed.
+
+The receiver checks Preview’s focused document, fitted geometry and selected page. With the option enabled, it can prepare after the pointer rests for 120 ms, on the trackpad’s early contact signal or at the start of a swipe. The window must be entirely on one display. The ScreenCaptureKit filter includes only the identified Preview window and uses that display’s coordinate system and color space. Capture excludes the pointer and audio. Panel keeps only the latest complete surface for the next transition and clears the surface after the page action. The stream expires after 1.6 seconds without preparation.
+
+At the turn threshold, a nonactivating, click-through AppKit panel holds the previous complete window. Link rechecks direction, focus and the 200 ms input expiry before requesting a page. It uses the same Accessibility actions to select and restore pages as before. The hold normally ends 95 ms after the action and has a separate 900 ms limit. The receiver cancels the hold if the owner, window bounds or focus changes, or Link releases control. It never opens the PDF or stores or transmits a window image.
+
+This covers the redraw on the receiving display. A recording of Preview alone can still show an intermediate counter. An immediate swipe with no preparation, a slow capture, an unavailable window or an expired hold can expose it on screen too. Keep that distinction when evaluating this feature.
+
+##### Paired window checks on 24 December 2026
+
+With receiver `2f982fe`, we replayed eight forward and eight backward swipes per display on the Air using the same generated 28-page document. Each trial sent a 150 ms early contact interval, five 19-point changes and lift. Two simultaneous streams sampled Preview alone and Preview with the transition. We compared each toolbar crop to settled number references and checked both page interiors and their order. The checker required the entire 16-turn sequence for each recording.
+
+| Display      | Recording     | Samples | Wrong number | Stale number | White pages | Median time to matching pages and title |
+| ------------ | ------------- | ------: | -----------: | -----------: | ----------: | --------------------------------------: |
+| Retina       | Preview alone |     379 |           21 |           10 |           0 |                                  458 ms |
+| Retina       | Visible       |     379 |            0 |            0 |           0 |                                  575 ms |
+| Dell SE2726D | Preview alone |     560 |           23 |           13 |           0 |                                  424 ms |
+| Dell SE2726D | Visible       |     567 |            0 |            0 |           0 |                                  545 ms |
+
+All turns ended on the selected destination. On 22 → 24, Preview alone still showed 25 on both displays. The visible samples moved from 22 directly to 24, with both page colors changing together. Neither visible recording showed an early label, mixed pages or a missing destination. The largest sample gaps were 66.7 ms on Retina and 62.5 ms on Dell. Timings start at the first recorded sample, including early contact, and measure local generated input. Neither the physical trackpad nor the network was timed.
+
+The first prototype exposed five incorrect frames and two white samples on the Dell when its 650 ms hold expired. An earlier immediate start on Retina without the early signal or pointer dwell exposed two wrong-number frames on the first swipe. Runs interrupted by focus loss were excluded from the paired results. These checks establish the behavior of captured samples with a prepared transition.
+
+In a separate series on each display, four held swipes were reversed and four were cancelled. For each set we started on 22, 23, 24 and 25. All 16 gestures across the two displays restored the selected page. All 279 visible samples on Retina and 354 on Dell passed the same counter and page checks, including each outward and return leg. Swiping past 1 or 28 stopped at that boundary. After zooming in on page 22, the receiver forwarded both 105-point pans with their start and end events, without a discrete turn or a transition. The harness observed the forwarded events at the receiver. We restored Zoom to Fit and Continuous Scroll and closed the generated document.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.
