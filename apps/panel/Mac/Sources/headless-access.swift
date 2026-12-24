@@ -1,11 +1,12 @@
 import AppKit
 import LinkKit
 import LocalAuthentication
-import Network
+import OSLog
 import SwiftUI
 
 @MainActor
 final class HeadlessAccess: ObservableObject {
+  private static let logger = Logger(subsystem: "app.vezham.panel", category: "Headless")
   private static let storageKey = "panel.link.headless"
   private let defaults: UserDefaults
   @Published private(set) var saved: [UUID: HeadlessMac]
@@ -138,11 +139,18 @@ final class HeadlessAccess: ObservableObject {
           let login = try await LoginSSH.Login(mac)
           try Task.checkCancellation()
           if login.probe.locked {
+            Self.logger.notice("Verified FileVault prompt detected")
             self?.connect(id, detected: login)
             return
           }
           normalReplies += 1
           if normalReplies >= 2 { break }
+        } catch HeadlessError.prompt {
+          if !Task.isCancelled {
+            Self.logger.error("FileVault SSH prompt unavailable")
+            self?.messages[id] = HeadlessError.prompt.localizedDescription
+          }
+          break
         } catch HeadlessError.identity {
           if !Task.isCancelled { self?.messages[id] = HeadlessError.identity.localizedDescription }
           break
@@ -170,24 +178,34 @@ final class HeadlessAccess: ObservableObject {
         messages[id] = "Checking \(mac.host)…"
         let login: LoginSSH.Login
         if let detected { login = detected } else { login = try await LoginSSH.Login(mac) }
-        try await HeadlessStartup.waitForDesktop(
+        let route = try await HeadlessStartup.waitForDesktop(
           detected: login.probe, fingerprint: mac.fingerprint,
-          probe: { try await LoginSSH.check(host: mac.host, user: mac.user, pin: mac.fingerprint) },
+          probe: {
+            try await LoginSSH.check(
+              host: mac.host, user: mac.user, pin: mac.fingerprint, route: $0)
+          },
           unlock: {
             try await self.unlock(mac, login: login)
           },
           ready: {
             self.messages[id] = "Waiting for Screen Sharing…"
-            return await SharingService.ready(mac.host)
+            return await SharingService.routes(mac.host)
           })
         try Task.checkCancellation()
-        guard let url = mac.sharingURL else { throw HeadlessError.address }
+        guard let url = route.url(for: mac) else { throw HeadlessError.address }
+        if case .ipv6 = route {
+          Self.logger.notice("Screen Sharing verified on IPv6")
+        } else {
+          Self.logger.notice("Screen Sharing verified on IPv4")
+        }
         let app = URL(fileURLWithPath: "/System/Applications/Utilities/Screen Sharing.app")
         _ = try await NSWorkspace.shared.open(
           [url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        Self.logger.notice("Opened native Screen Sharing")
         if !Task.isCancelled { messages[id] = "Screen Sharing opened" }
       } catch {
         if !Task.isCancelled {
+          Self.logger.error("Headless connection stopped")
           dismissed.insert(id)
           messages[id] =
             (error as? HeadlessError)?.localizedDescription ?? "Connection interrupted. Try again."
@@ -212,28 +230,24 @@ final class HeadlessAccess: ObservableObject {
     }.value
     defer { password.resetBytes(in: password.indices) }
     try Task.checkCancellation()
+    Self.logger.notice("Local approval completed")
     messages[mac.id] = "Unlocking FileVault…"
     try await login.respond(password)
+    Self.logger.notice("FileVault response handed to SSH")
     try Task.checkCancellation()
   }
 }
 
 @MainActor
 enum HeadlessStartup {
+  @discardableResult
   static func waitForDesktop(
-    detected: LoginProbe?, fingerprint: String,
-    probe: () async throws -> LoginProbe, unlock: () async throws -> Void,
-    ready: () async -> Bool,
+    detected initial: LoginProbe, fingerprint: String,
+    probe: (SharingRoute) async throws -> LoginProbe, unlock: () async throws -> Void,
+    ready: () async -> [SharingRoute],
     now: () -> ContinuousClock.Instant = { .now },
     sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-  ) async throws {
-    try Task.checkCancellation()
-    let initial: LoginProbe
-    if let detected {
-      initial = detected
-    } else {
-      initial = try await probe()
-    }
+  ) async throws -> SharingRoute {
     try Task.checkCancellation()
     guard initial.fingerprint == fingerprint else { throw HeadlessError.identity }
     if initial.locked {
@@ -248,13 +262,14 @@ enum HeadlessStartup {
     let deadline = now().advanced(by: .seconds(120))
     while now() < deadline {
       try Task.checkCancellation()
-      if await ready() {
+      for route in await ready() {
         try Task.checkCancellation()
+        guard now() < deadline else { break }
         do {
-          let state = try await probe()
+          let state = try await probe(route)
           try Task.checkCancellation()
           guard state.fingerprint == fingerprint else { throw HeadlessError.identity }
-          if !state.locked { return }
+          if !state.locked && now() < deadline { return route }
         } catch HeadlessError.unavailable {
           // During startup the sharing service and SSH may return in either order.
         }
@@ -281,20 +296,4 @@ private final class UnlockApproval: @unchecked Sendable {
 
   func invalidate() { context.invalidate() }
   func readPassword() throws -> Data { try LoginVault.unlock(mac, context: context) }
-}
-
-private enum SharingService {
-  static func ready(_ host: String) async -> Bool {
-    let connection = NWConnection(host: .init(host), port: 5900, using: .tcp)
-    return await withCheckedContinuation { answer in
-      // vx-bot/NOTE: Receiving the server greeting confirms Screen Sharing is
-      // accepting clients. A socket can connect before the login window is ready.
-      connection.receive(minimumIncompleteLength: 4, maximumLength: 12) { data, _, _, _ in
-        connection.cancel()
-        answer.resume(returning: data?.starts(with: "RFB ".utf8) == true)
-      }
-      connection.start(queue: .global(qos: .utility))
-      DispatchQueue.global().asyncAfter(deadline: .now() + 4) { connection.cancel() }
-    }
-  }
 }

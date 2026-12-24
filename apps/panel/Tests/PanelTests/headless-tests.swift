@@ -1,9 +1,11 @@
 import Foundation
 import LinkKit
+import Network
 import Testing
 
 @testable import Panel
 
+private let exampleRoute = SharingRoute.ipv4(IPv4Address("192.0.2.1")!)
 private let examplePin = "SHA256:" + String(repeating: "A", count: 43)
 private let accepted =
   [
@@ -111,14 +113,14 @@ private let accepted =
   var checks = 0
   try await HeadlessStartup.waitForDesktop(
     detected: boot, fingerprint: examplePin,
-    probe: {
+    probe: { _ in
       #expect(approvals == 1)
       checks += 1
       if checks == 1 { throw HeadlessError.unavailable }
       return desktop
     },
     unlock: { approvals += 1 },
-    ready: { elapsed >= .seconds(46) },
+    ready: { elapsed >= .seconds(46) ? [exampleRoute] : [] },
     now: { start.advanced(by: elapsed) }, sleep: { elapsed += $0 })
   #expect(elapsed == .seconds(48))
   #expect(approvals == 1)
@@ -132,11 +134,11 @@ private let accepted =
   var elapsed = Duration.zero
   let start = ContinuousClock.now
   try await HeadlessStartup.waitForDesktop(
-    detected: boot, fingerprint: examplePin, probe: { desktop },
+    detected: boot, fingerprint: examplePin, probe: { _ in desktop },
     unlock: {
       attempts += 1
       throw HeadlessError.unavailable
-    }, ready: { elapsed >= .seconds(118) },
+    }, ready: { elapsed >= .seconds(118) ? [exampleRoute] : [] },
     now: { start.advanced(by: elapsed) }, sleep: { elapsed += $0 })
   #expect(attempts == 1)
   #expect(elapsed == .seconds(118))
@@ -150,9 +152,9 @@ private let accepted =
     var approvals = 0
     do {
       try await HeadlessStartup.waitForDesktop(
-        detected: locked ? LoginProbe(fingerprint: examplePin, locked: true) : nil,
-        fingerprint: examplePin, probe: { desktop }, unlock: { approvals += 1 },
-        ready: { false }, now: { start.advanced(by: elapsed) }, sleep: { elapsed += $0 })
+        detected: locked ? LoginProbe(fingerprint: examplePin, locked: true) : desktop,
+        fingerprint: examplePin, probe: { _ in desktop }, unlock: { approvals += 1 },
+        ready: { [] }, now: { start.advanced(by: elapsed) }, sleep: { elapsed += $0 })
       Issue.record("Opened before Screen Sharing was ready")
     } catch {
       #expect((error as? HeadlessError) == (locked ? .timeout : .sharing))
@@ -169,11 +171,11 @@ private let accepted =
     var checks = 0
     do {
       try await HeadlessStartup.waitForDesktop(
-        detected: boot, fingerprint: examplePin, probe: { other },
+        detected: boot, fingerprint: examplePin, probe: { _ in other },
         unlock: { if failure != .identity { throw failure } },
         ready: {
           checks += 1
-          return true
+          return [exampleRoute]
         })
       Issue.record("Opened after a rejected login")
     } catch {
@@ -198,5 +200,56 @@ private let accepted =
   }
   #expect(throws: HeadlessError.prompt) {
     try LoginSSH.verifiedPrompt(locked + "Permission denied" + prompt, pin: examplePin)
+  }
+}
+
+@Test func headlessScreenSharingUsesScopedIPv6OnlyForAnIPv6Route() throws {
+  let mac = HeadlessMac(
+    id: UUID(), host: "lab.local", user: "test", fingerprint: examplePin, automatic: true)
+  let scoped = SharingRoute.ipv6(try #require(IPv6Address("fe80::1%lo0")))
+  #expect(exampleRoute.url(for: mac) == mac.sharingURL)
+  #expect(scoped.url(for: mac)?.absoluteString == "vnc://test@[fe80::1%25lo0]")
+  let check = try LoginSSH.arguments(host: mac.host, user: mac.user, unlock: false, route: scoped)
+  #expect(check.last == "fe80::1%lo0")
+  #expect(check.contains("HostKeyAlias=lab.local"))
+  #expect(check.contains("StrictHostKeyChecking=yes"))
+  #expect(throws: HeadlessError.address) {
+    try LoginSSH.arguments(host: mac.host, user: mac.user, unlock: true, route: scoped)
+  }
+}
+
+@Test @MainActor func headlessScreenSharingVerifiesTheRespondingAddressWithinDeadline() async throws
+{
+  let desktop = LoginProbe(fingerprint: examplePin, locked: false)
+  let alternate = SharingRoute.ipv6(try #require(IPv6Address("2001:db8::1")))
+  var tried = [SharingRoute]()
+  let selected = try await HeadlessStartup.waitForDesktop(
+    detected: desktop, fingerprint: examplePin,
+    probe: { route in
+      tried.append(route)
+      if route == exampleRoute { throw HeadlessError.unavailable }
+      return desktop
+    }, unlock: { Issue.record("Desktop was already running") },
+    ready: { [exampleRoute, alternate] })
+  #expect(selected == alternate)
+  #expect(tried == [exampleRoute, alternate])
+  let start = ContinuousClock.now
+  var elapsed = Duration.zero
+  do {
+    try await HeadlessStartup.waitForDesktop(
+      detected: desktop, fingerprint: examplePin,
+      probe: { _ in
+        elapsed += .seconds(2)
+        return desktop
+      },
+      unlock: { Issue.record("Unexpected unlock") },
+      ready: {
+        elapsed = .seconds(119)
+        return [alternate]
+      },
+      now: { start.advanced(by: elapsed) }, sleep: { elapsed += $0 })
+    Issue.record("Launched Screen Sharing after the two-minute deadline")
+  } catch {
+    #expect((error as? HeadlessError) == .sharing)
   }
 }

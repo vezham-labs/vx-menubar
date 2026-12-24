@@ -26,9 +26,12 @@ struct LoginProbe: Equatable, Sendable {
 }
 
 enum LoginSSH {
-  static func arguments(host: String, user: String, unlock: Bool) throws -> [String] {
+  static func arguments(host: String, user: String, unlock: Bool, route: SharingRoute? = nil) throws
+    -> [String]
+  {
     guard HeadlessMac.valid(host: host, user: user) else { throw HeadlessError.address }
-    return [
+    guard !unlock || route == nil else { throw HeadlessError.address }
+    var args = [
       "-F", "/dev/null", "-v", "-T", "-N", "-o", "ConnectTimeout=5",
       "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
       "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "ControlPath=none",
@@ -40,12 +43,21 @@ enum LoginSSH {
       unlock
         ? "PreferredAuthentications=keyboard-interactive,password"
         : "PreferredAuthentications=none",
-      "-l", user, host,
+      "-l", user,
     ]
+    if let route {
+      // vx-bot/NOTE: Check the RFB endpoint against the saved hostname's known_hosts entry.
+      args += ["-o", "HostKeyAlias=\(host)", route.address]
+    } else {
+      args.append(host)
+    }
+    return args
   }
 
-  static func check(host: String, user: String, pin: String? = nil) async throws -> LoginProbe {
-    let connection = try Connection(host: host, user: user, interactive: false)
+  static func check(host: String, user: String, pin: String? = nil, route: SharingRoute? = nil)
+    async throws -> LoginProbe
+  {
+    let connection = try Connection(host: host, user: user, interactive: false, route: route)
     return try await connection.probe(pin: pin, interactive: false)
   }
 
@@ -82,9 +94,9 @@ enum LoginSSH {
     private let input = Pipe()
     private let output = Pipe()
 
-    init(host: String, user: String, interactive: Bool) throws {
+    init(host: String, user: String, interactive: Bool, route: SharingRoute? = nil) throws {
       process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-      process.arguments = try arguments(host: host, user: user, unlock: interactive)
+      process.arguments = try arguments(host: host, user: user, unlock: interactive, route: route)
       var environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin"]
       if interactive {
         guard let helper = Bundle.main.path(forResource: "link-askpass", ofType: "sh")
