@@ -35,11 +35,10 @@ check_update() {
 task=$1
 staged=$2
 destination=$3
+source Scripts/signing-config.sh
+[[ "$(plutil -extract CFBundleIdentifier raw "$staged/Contents/Info.plist")" == "$identifier" ]] \
+  || fail 'The staged bundle ID differs from vx.deploy.yaml.'
 identity=$(signing_identity)
-team=$(node -p 'require("yaml").parse(require("node:fs").readFileSync("vx.deploy.yaml", "utf8")).targets.macos.developmentTeam')
-[[ "$team" =~ ^[A-Z0-9]{10}$ ]] || fail 'Expected a development team ID in vx.deploy.yaml.'
-identifier=$(plutil -extract CFBundleIdentifier raw "$staged/Contents/Info.plist")
-[[ "$identifier" =~ ^[A-Za-z0-9.-]+$ ]] || fail 'Invalid bundle identifier.'
 sign_panel "$staged"
 
 if [[ "$task" == check-signing ]]; then

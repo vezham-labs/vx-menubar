@@ -2,5 +2,14 @@ targets:
   macos:
     bundleIdentifier: app.vezham.panel
     deploymentTarget: '26.0'
-    developmentTeam: P9W66784XL
-    distribution: debugging
+    distribution: developer-id
+    release:
+      scheme: Panel
+      productName: Panel
+      teamId: P9W66784XL
+
+# Registered store record. Direct distribution uses the macOS target above.
+appStoreConnect:
+  appleId: '6851804112'
+  sku: app.vezham.panel
+  primaryLocale: en-US

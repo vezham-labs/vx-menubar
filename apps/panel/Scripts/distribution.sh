@@ -4,9 +4,7 @@ umask 077
 cd "$(dirname "$0")/.."
 fail() { echo "Panel distribution stopped: $*" >&2; exit 1; }
 
-team=$(node -p 'require("yaml").parse(require("node:fs").readFileSync("vx.deploy.yaml", "utf8")).targets.macos.developmentTeam')
-[[ "$team" =~ ^[A-Z0-9]{10}$ ]] || fail 'Missing development team.'
-identifier=app.vezham.panel
+source Scripts/signing-config.sh
 base="anchor apple generic and identifier \"$identifier\" and certificate leaf[subject.OU] = \"$team\""
 developerID="$base and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
 dist="$(cd ../../dist && pwd)"
@@ -80,7 +78,7 @@ identity=$(codesign -dv --verbose=4 "$sourceApp" 2>&1 | sed -n 's/^Authority=\(A
 [[ -n "$identity" ]] || fail 'Build the development bundle first.'
 codesign --force --options runtime --timestamp=none --sign "$identity" "$app"
 codesign --verify --strict --all-architectures -R="$base" "$app"
-python3 - "$archive" "$team" "$identity" <<'ARCHIVE'
+python3 - "$archive" "$team" "$identity" "$productName" "$scheme" <<'ARCHIVE'
 import datetime, pathlib, plistlib, subprocess, sys
 archive = pathlib.Path(sys.argv[1])
 app = archive / "Products/Applications/Panel.app/Contents"
@@ -90,7 +88,7 @@ props = {key: info[key] for key in ("CFBundleIdentifier", "CFBundleShortVersionS
 props.update(ApplicationPath="Applications/Panel.app", Team=sys.argv[2], SigningIdentity=sys.argv[3],
              Architectures=subprocess.check_output(["/usr/bin/lipo", "-archs", str(app / "MacOS/Panel")], text=True).split())
 with (archive / "Info.plist").open("wb") as dst:
-    plistlib.dump(dict(ArchiveVersion=2, ApplicationProperties=props, Name="Panel", SchemeName="Panel",
+    plistlib.dump(dict(ArchiveVersion=2, ApplicationProperties=props, Name=sys.argv[4], SchemeName=sys.argv[5],
                        CreationDate=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)), dst)
 with (archive.parent / "ExportOptions.plist").open("wb") as dst:
     plistlib.dump(dict(method="developer-id", destination="export", signingStyle="automatic", teamID=sys.argv[2]), dst)

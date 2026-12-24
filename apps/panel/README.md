@@ -2,6 +2,20 @@
 
 Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. Link pairs Macs over a local network for optional keyboard and pointer sharing, remote display and sound controls, and approved transfers.
 
+## Apple registration
+
+| Field                      | Value                                                                             |
+| -------------------------- | --------------------------------------------------------------------------------- |
+| App name / short name      | Vezham Panel / Panel                                                              |
+| Developer team             | Vezham Technologies Private Limited (`P9W66784XL`)                                |
+| Explicit bundle ID         | `app.vezham.panel`                                                                |
+| App Store Connect Apple ID | [6851804112](https://appstoreconnect.apple.com/apps/6851804112/distribution/info) |
+| SKU                        | `app.vezham.panel`                                                                |
+| Platform                   | macOS only, minimum macOS 26                                                      |
+| Primary language           | English (U.S.) (`en-US`)                                                          |
+
+The App Store Connect record was created with Full Access and a 1.0 draft in **Prepare for Submission**. [vx.app.yaml](vx.app.yaml) sets the version of the local build. [vx.deploy.yaml](vx.deploy.yaml) records the store identifiers and the macOS release settings. Development builds use Apple Development signing. [Direct distribution](HEADLESS.md#direct-distribution) uses Developer ID and notarization without submitting a Mac App Store build.
+
 ## Local build
 
 Use macOS 26 or later with Xcode 26 or later (Swift 6.2+), Node and the pnpm version pinned in [package.json](../../package.json). Run all commands from the `vx-menubar` repository root. Paths in this guide are relative to that root.
