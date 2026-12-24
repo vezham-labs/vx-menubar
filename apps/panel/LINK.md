@@ -131,6 +131,21 @@ We also tested selecting thumbnails through `AXSelectedChildren`. Selecting one 
 
 For the generated color test, append `Left red mean,Right red mean` to the CSV header. Record the average red channel (0–255) in each page's interior sample. Pages 2–3 start below 128 on both sides, pages 4–5 are at or above 128, and the pattern repeats. Use `swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sync` for turns of exactly two pages within this pattern. The check fails if the old number remains after both colors change, the new number appears before them, the pages disagree, or the destination is missing. In the generated PDF the right page is brighter by 5–22 red levels after display conversion. The checker enforces this range within each light or dark pair to detect duplicated or swapped pages. Use this option only with that fixture and verify the color range on each display. Counter errors and white frames are counted separately from stale or early labels. Lag is the first sampled time of the new number minus the first sampled time of the new pair of colors. Idle intervals between captured frames can affect this estimate.
 
+##### Unlocked Air recording on 24 December 2026
+
+We compiled the receiver from `e0b9b11` and sent it 48 local gestures over the generated 28-page PDF. We also tried a single Show action for the desired selection on 16 matched transitions, once with a page index check alone and once with additional character count and visible range reads on the other page. The order was reversed on the second pass through the same open document, so previously drawn pages may have affected timing. The experiment did not read page text.
+
+| Method                                  | Frames | Turns | Turns showing the neighboring number | Neighboring frames | Old number over new pages | White frames |
+| --------------------------------------- | -----: | ----: | -----------------------------------: | -----------------: | ------------------------: | -----------: |
+| Link, two actions                       |  1,732 |    32 |                                   26 |                 38 |                        27 |            0 |
+| Link, selection already on the far side |    861 |    16 |                                    0 |                  0 |                         7 |            0 |
+| Experiment, one action with index check |    711 |    16 |                                    0 |                  0 |                         3 |            7 |
+| Experiment, one action with extra reads |    669 |    16 |                                    0 |                  0 |                         2 |            3 |
+
+The checker verified all 3,973 title samples against the recorded title crops. The largest sampling gaps were 33.3 ms for Link and 66.7 ms for the experiment. All 80 turns ended on the requested number with the expected page colors. Four of the five 22 → 24 Link turns showed 25 briefly. The extra-read experiment showed the right page white for one frame on 22 → 24. Both recordings failed the strict synchronization check. The one-action experiment remains outside Panel.
+
+These measurements cover the local receiver on the built-in Retina screen. The Dell was absent from the Air’s display list. Both runs restored Continuous Scroll and closed the generated document.
+
 ##### Localized counters and PDFKit page changes
 
 Link checks the total in a two-number counter against the document’s page count. It compares the selected number with both visible page labels when the labels differ only in their numeric field. For example, in the Korean title “24/25페이지” the text “25페이지” describes the total. Choosing the complete matching label would select the wrong page.
