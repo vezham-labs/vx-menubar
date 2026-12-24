@@ -17,6 +17,10 @@
 4. Let an approval expire. Choose Retry and check for a new challenge. If the banner is absent, test Sign In Once. Cancel during approval and verify that no saved password is sent. Wait for the two-minute desktop deadline with Screen Sharing unavailable.
 5. Check Wi-Fi loss and recovery, changed IPv4, scoped IPv6, stale addresses and two independently configured peers. Sleep, lock and pause must not trigger a password prompt. A reboot with no pre-login network needs local intervention.
 
+### Opt-in enrollment test
+
+Run the isolated live test from `apps/panel` on the controlling Mac with a paired, unlocked test Mac available on the local network. Set `PANEL_TEST_HEADLESS=1`, `PANEL_TEST_HOST` to its Bonjour hostname, `PANEL_TEST_USER` to the short account name and `PANEL_TEST_ED25519` to the independently verified base64 blob of the remote Mac’s public ED25519 host key. Never supply a password or private key. Run `swift test --scratch-path ../../dist/panel/swift --no-parallel --filter headlessLiveEnrollmentAndRemoval`. This uses a fresh peer ID, isolated preferences and a random temporary value. It checks that silent retrieval is denied and deletes the test item.
+
 ## Direct distribution
 
 Run from the workspace root on a Mac configured for Vezham signing. Build and test the same revision. The Nx targets create isolated archives under `dist/panel/distribution.*`. They leave the development app signed for development.
@@ -42,7 +46,7 @@ The Apple silicon candidate from `d9f2f2b` has executable UUID `6A0795BD-F691-34
 | Headless restart | Apple silicon Mac on macOS 26.7.4, FileVault on, display disconnected. The controller on macOS 27.2 approved with Touch ID. Standard Screen Sharing opened over IPv6 in 18.9 seconds from approval. The user signed in manually at the lock screen. |
 | Password fallback | A separate end-to-end restart before Touch ID enrollment passed on an earlier development build. |
 | Host verification | Live SSH and Screen Sharing checks for IPv4 and scoped IPv6 passed. The changed public key was rejected. |
-| Setup and recovery | The Air’s editor, fingerprint details and send action were inspected. Automated tests cover peer isolation, stale offers, prompt expiry and offline state. A full first-time enrollment on a clean installation, deliberately expired live FileVault approval and physical Wi-Fi change need separate checks. |
+| Setup and recovery | The Air’s editor, fingerprint details and send action were inspected. Automated tests cover peer isolation, stale offers, prompt expiry and offline state. A disposable enrollment against the live remote Mac saved a new protected login, denied silent unlock and confirmed removal. A clean first launch, deliberately expired live FileVault approval and physical Wi-Fi change need separate checks. |
 | Tests | 488 Panel, 35 LinkKit and 23 DisplayKit tests passed. One transfer timeout during the initial parallel run passed three isolated retries, a serial run and a parallel rerun. All three lint targets passed. |
 | Distribution | Developer ID Application with hardened runtime, Apple notarization, stapled ticket, Gatekeeper and distribution checks passed. The extracted ZIP passed signature, ticket and Gatekeeper checks. |
 
