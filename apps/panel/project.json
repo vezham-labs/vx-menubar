@@ -27,6 +27,26 @@
       "dependsOn": ["generate"],
       "outputs": ["{workspaceRoot}/dist/Panel.app"]
     },
+    "sign-release": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/panel",
+        "command": "bash Scripts/distribution.sh sign",
+        "forwardAllArgs": false
+      },
+      "dependsOn": ["build-mac"]
+    },
+    "notarize": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/panel",
+        "command": "bash Scripts/distribution.sh notarize",
+        "forwardAllArgs": false
+      },
+      "dependsOn": ["build-mac"]
+    },
     "check-signing": {
       "executor": "nx:run-commands",
       "cache": false,
