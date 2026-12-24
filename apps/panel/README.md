@@ -124,7 +124,9 @@ Custom shortcuts and optional F14/F15 brightness keys work independently of the 
 
 ### Network speed
 
-Panel shows download on the top line and upload on the bottom line, followed by any selected readings and the selected menu bar icon. The default Panel mark stays visible while Link is active. Hover over it for Link status. VoiceOver names both directions. The menu bar uses monochrome text by default.
+Panel shows download on the top line and upload on the bottom line, followed by any selected readings and the selected menu bar icon. Hover over the menu bar item for Link status and the active Mac’s name. VoiceOver names both directions. The menu bar uses monochrome text by default.
+
+The default Panel icon shows a pulsing amber dot while pairing and a green dot when a Mac is connected. Disconnected and paused Macs leave the P unmarked. During input sharing, the controlling Mac shows a solid mint right arrow. The receiving Mac shows a left arrow on mint-tinted Clear Liquid Glass. This temporary indicator takes priority over other menu icons. Your previous choice returns when input sharing ends.
 
 Under **Preferences → Menu → Network speed** or **Preferences → Pulse → Network speed**, choose separate **Download** and **Upload** colors. The Network graph in Pulse uses these colors even when menu bar speeds are hidden. Its numbers stay neutral. Both lines are solid. Where they run together, Pulse dashes only the overlapping part of upload so both colors remain visible.
 

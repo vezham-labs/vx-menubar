@@ -25,6 +25,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   private var item: NSStatusItem?
   private var networkSpeed: NetworkSpeedDisplay?
   private let pulseSymbol = PulseSymbol()
+  private var linkBadge: LinkMenuBadge?
   private let dashboard = PulseDashboardController()
   private var motionSettings: AnyCancellable?
   private var lastCPU: Double?
@@ -95,31 +96,46 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     let options = model.pulseOptions
     let cup = model.pulse.tools.enabled && options.showCup
     let attention = !model.link.attention.isEmpty
-    let title =
-      attention
-      ? "Panel • Review transfer"
-      : (model.link.state == .idle ? "Panel" : "Panel • Link enabled")
+    let status = model.link.menuStatus
+    let title = "Panel • " + status.detail + (attention ? "\nReview transfer" : "")
     let help = model.showNetworkSpeed ? title + "\nDownload on top, upload below" : title
-    if item.button?.toolTip != help { item.button?.toolTip = help }
+    if item.button?.toolTip != help {
+      item.button?.toolTip = help
+      item.button?.setAccessibilityLabel(title)
+    }
     let icon = options.showIcon || (options.metrics.isEmpty && !model.showNetworkSpeed)
-    let character = visible && icon && !attention && !cup ? options.menuCharacter : nil
-    let animate =
-      character != nil && options.animateIcon
-      && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    if let character, let button = item.button {
+    let content = PanelMenuContent.select(
+      link: status.state, visible: visible, icon: icon, character: options.menuCharacter,
+      transfer: attention, awake: cup)
+    if let linkBadge, content != .link(linkBadge.rootView.state) {
+      linkBadge.removeFromSuperview()
+      self.linkBadge = nil
+    }
+    let animate: Bool
+    if case .pulse(let character) = content, let button = item.button {
+      animate = options.animateIcon && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
       pulseSymbol.show(
         on: button, character: character, reversed: options.reverseIcon == true,
         playing: animate, load: lastCPU)
     } else {
+      animate = false
       pulseSymbol.hide()
-    }
-    if character == nil {
-      let image = PanelMenuIcon.image(transfer: attention, awake: cup)
-      if item.button?.image !== image { item.button?.image = image }
+      if case .link(let state) = content, let button = item.button,
+        let panel = PanelMenuIcon.image(transfer: false, awake: false)
+      {
+        if linkBadge == nil {
+          let view = LinkMenuBadge(rootView: LinkMenuGlyph(state: state, panel: panel))
+          view.attach(to: button)
+          linkBadge = view
+        }
+      } else {
+        let image = PanelMenuIcon.image(transfer: content == .transfer, awake: content == .awake)
+        if item.button?.image !== image { item.button?.image = image }
+      }
     }
     networkSpeed?.setEnabled(
       visible && model.showNetworkSpeed,
-      metrics: visible ? options.metrics : [], icon: icon || attention || cup, animateIcon: animate,
+      metrics: visible ? options.metrics : [], icon: content != .hidden, animateIcon: animate,
       colors: model.networkColors, layout: model.pulseLayout)
   }
 

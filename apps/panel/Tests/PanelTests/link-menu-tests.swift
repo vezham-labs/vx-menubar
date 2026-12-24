@@ -1,0 +1,90 @@
+import AppKit
+import LinkKit
+import Testing
+
+@testable import Panel
+
+@MainActor
+struct LinkMenuTests {
+  private let mini = TrustedPeer(id: UUID(), name: "Mini", receiving: false, enabled: true)
+  private let air = TrustedPeer(id: UUID(), name: "Air", receiving: true, enabled: true)
+
+  private func status(
+    _ phase: LinkModel.State, online: Set<UUID> = [], controlling: UUID? = nil,
+    receiving: UUID? = nil, paused: Bool = false
+  ) -> LinkMenuStatus {
+    .resolve(
+      phase: phase, paused: paused, peers: [mini, air], online: online,
+      controlling: controlling, receiving: receiving)
+  }
+
+  @Test func aSavedPairIsNotALiveConnection() {
+    #expect(status(.receiving).state == .disconnected)
+    #expect(status(.linked).state == .disconnected)
+    #expect(status(.connecting).state == .connecting)
+    #expect(status(.inviting).state == .connecting)
+    #expect(
+      status(.receiving, online: [air.id])
+        == LinkMenuStatus(state: .connected, detail: "Connected to Air"))
+    #expect(status(.linked, online: [air.id, mini.id]).detail == "2 Macs connected")
+  }
+
+  @Test func receivingRequiresActualInputAndEndsOnDisconnect() {
+    let live: Set<UUID> = [mini.id, air.id]
+    #expect(
+      status(.receiving, online: live, receiving: air.id)
+        == LinkMenuStatus(state: .receiving, detail: "Receiving input from Air"))
+    #expect(
+      status(.controlling, online: live, controlling: mini.id)
+        == LinkMenuStatus(state: .controlling, detail: "Controlling Mini"))
+    #expect(status(.receiving, online: [mini.id], receiving: air.id).state == .connected)
+    #expect(status(.controlling, controlling: mini.id).state == .disconnected)
+    #expect(status(.receiving, online: live, receiving: air.id, paused: true).state == .paused)
+    var disabled = air
+    disabled.enabled = false
+    let stopped = LinkMenuStatus.resolve(
+      phase: .idle, paused: false, peers: [disabled], online: live, controlling: nil,
+      receiving: air.id)
+    #expect(stopped.state == .paused)
+  }
+
+  @Test func inputTemporarilyOverridesNormalMenuPreferences() {
+    func selection(
+      _ state: LinkMenuState, icon: Bool = true, character: PulseCharacter? = nil,
+      transfer: Bool = false, awake: Bool = false
+    ) -> PanelMenuContent {
+      .select(
+        link: state, visible: true, icon: icon, character: character, transfer: transfer,
+        awake: awake)
+    }
+    for state: LinkMenuState in [.controlling, .receiving] {
+      #expect(selection(state, icon: false) == .link(state))
+      #expect(selection(state, character: .hare) == .link(state))
+      #expect(selection(state, transfer: true, awake: true) == .link(state))
+    }
+    #expect(selection(.connected, character: .hare) == .pulse(.hare))
+    #expect(selection(.connected, icon: false) == .hidden)
+    #expect(selection(.connected, awake: true) == .awake)
+    #expect(selection(.connected, transfer: true, awake: true) == .transfer)
+    #expect(selection(.connecting) == .link(.connecting))
+    #expect(selection(.connected) == .link(.connected))
+    #expect(selection(.disconnected) == .panel)
+    #expect(selection(.paused) == .panel)
+  }
+
+  @Test func badgeReservesItsOwnSpaceAndButtonOwnsInput() {
+    let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 140, height: 24))
+    let image = NSImage(size: NSSize(width: 18, height: 18))
+    for state: LinkMenuState in [.connecting, .connected, .controlling, .receiving, .connected] {
+      let badge = LinkMenuBadge(rootView: LinkMenuGlyph(state: state, panel: image))
+      badge.attach(to: button)
+      button.layoutSubtreeIfNeeded()
+      #expect(badge.hitTest(.zero) == nil)
+      #expect(badge.frame.width == (state == .receiving ? 38 : 18))
+      #expect(button.image?.size.width == badge.frame.width)
+      #expect(button.bounds.contains(badge.frame))
+      badge.removeFromSuperview()
+      #expect(badge.superview == nil)
+    }
+  }
+}
