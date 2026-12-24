@@ -436,7 +436,10 @@ actor PreviewPage {
     if let offset = selection(in: source) {
       spread = prepareSpread(source, offset: offset)
     }
-    return .spread { direction in await self.showSpread(direction) }
+    let window =
+      spread != nil && PreviewTransition.enabled
+      ? element(document, kAXWindowAttribute).flatMap { frame($0) } : nil
+    return .spread(window: window) { direction in await self.showSpread(direction) }
   }
 
   private func selection(in source: SpreadOrigin) -> Int? {

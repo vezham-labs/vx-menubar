@@ -73,7 +73,7 @@ enum PreviewNavigation: Sendable {
   case scroll
   case page
   case fittedPage
-  case spread(@MainActor @Sendable (PreviewSwipe.Direction?) async -> Bool)
+  case spread(window: CGRect? = nil, @MainActor @Sendable (PreviewSwipe.Direction?) async -> Bool)
   case continuous(@MainActor @Sendable (Double) async -> Bool)
 
   var acceptsVerticalSwipe: Bool {
@@ -119,6 +119,7 @@ final class PreviewPageTurn {
     }
   }
 
+  private let transition: any PreviewTransitioning
   private let now: () -> ContinuousClock.Instant
   private let active: () -> pid_t?
   private let background: (CGPoint) -> pid_t?
@@ -128,12 +129,14 @@ final class PreviewPageTurn {
   private(set) var pending: Task<Void, Never>?
 
   init(
+    transition: any PreviewTransitioning = PreviewTransition(),
     now: @escaping () -> ContinuousClock.Instant = { .now },
     active: @escaping () -> pid_t? = { PreviewPage.active },
     background: @escaping (CGPoint) -> pid_t? = { PreviewPage.background(at: $0) },
     navigation: @escaping @MainActor (pid_t, CGPoint) async -> PreviewNavigation = PreviewPage
       .navigation
   ) {
+    self.transition = transition
     self.now = now
     self.active = active
     self.background = background
@@ -145,7 +148,13 @@ final class PreviewPageTurn {
     turn: @escaping (PreviewSwipe.Direction) -> Void
   ) {
     let time = now()
+    if packet.phase == Int64(CGScrollPhase.mayBegin.rawValue),
+      contact == nil || contact?.finished != nil
+    {
+      anticipate(at: point, after: .zero)
+    }
     if packet.phase == Int64(CGScrollPhase.began.rawValue) {
+      dwell?.cancel()
       if let old = contact, old.finished == nil {
         // A new contact can arrive without a lift. Finish the previous
         // request in place instead of inventing a cancellation.
@@ -160,6 +169,7 @@ final class PreviewPageTurn {
       }
       let next = Contact(pid, point, turn)
       next.background = front == nil
+      if front != nil { transition.locate(pid: pid, at: point) }
       contact = next
       queue.append(next)
     }
@@ -252,15 +262,38 @@ final class PreviewPageTurn {
         item.buffer.removeAll()
         guard item.finished != nil else { return }
         if let direction = item.direction { item.turn(direction) }
-      case .spread(let show):
+      case .spread(let window, let show):
+        let target =
+          item.background
+          ? nil
+          : window.map {
+            PreviewTransition.Target(pid: item.pid, frame: $0, point: item.point)
+          }
+        if !item.tracking, let target { transition.prepare(target) }
         guard item.axis != nil || item.finished != nil else { return }
         item.tracking = true
         item.buffer.removeAll()
-        let desired =
+        func selection() -> PreviewSwipe.Direction? {
           item.finished == nil
-          ? item.swipe.position(verticalPaging: item.axis == .vertical, current: item.requested)
-          : item.direction
+            ? item.swipe.position(verticalPaging: item.axis == .vertical, current: item.requested)
+            : item.direction
+        }
+        let desired = selection()
         if desired != item.requested {
+          // Never spend an old contact's remaining lifetime waiting for an
+          // image. Leave room for presentation and keep the 200 ms cutoff.
+          let token: Int?
+          if let target {
+            let age = item.finished.map { now() - $0 } ?? .zero
+            token = await transition.present(
+              target, wait: min(.milliseconds(130), .milliseconds(145) - age))
+          } else {
+            token = nil
+          }
+          defer { if let token { transition.finish(token) } }
+          // Capture can overlap a reversal, lift, focus change or disconnect.
+          guard valid(item) else { break }
+          guard desired == selection() else { continue }
           // Lift can arrive while Preview is painting. Use the same release
           // threshold throughout the write. A failed Show ends this contact.
           item.requested = desired
@@ -337,15 +370,39 @@ final class PreviewPageTurn {
     return contact.finished.map { now() - $0 < .milliseconds(150) } ?? true
   }
 
+  private var dwell: Task<Void, Never>?
+
+  // No frames are requested until both the active window and its
+  // fitted Two Pages layout have been checked on this receiver.
+  private func anticipate(at point: CGPoint, after delay: Duration) {
+    guard transition.isEnabled, pending == nil else { return }
+    dwell?.cancel()
+    dwell = Task { [weak self] in
+      do { try await Task.sleep(for: delay) } catch { return }
+      guard let self, !Task.isCancelled, let pid = self.active(), self.pending == nil else {
+        return
+      }
+      self.transition.locate(pid: pid, at: point)
+      guard case .spread(let window?, _) = await self.navigation(pid, point),
+        !Task.isCancelled, self.active() == pid, self.pending == nil
+      else { return }
+      self.transition.prepare(.init(pid: pid, frame: window, point: point))
+    }
+  }
+
   func moved(to point: CGPoint) {
     // vx-bot/NOTE: Lifting the second finger can produce a final mouse delta.
-    guard let anchor = contact?.point, hypot(point.x - anchor.x, point.y - anchor.y) > 5 else {
-      return
+    if let anchor = contact?.point {
+      guard hypot(point.x - anchor.x, point.y - anchor.y) > 5 else { return }
+      cancel()
     }
-    cancel()
+    anticipate(at: point, after: .milliseconds(120))
   }
 
   func cancel() {
+    dwell?.cancel()
+    dwell = nil
+    transition.cancel()
     pending?.cancel()
     pending = nil
     queue.removeAll()

@@ -1,0 +1,163 @@
+import AppKit
+import LinkKit
+import Testing
+
+@testable import Panel
+
+@Suite @MainActor struct PreviewTransitionTests {
+  typealias Target = PreviewTransition.Target
+  typealias Layout = PreviewTransition.Layout
+
+  @Test func coordinatesRespectRetinaAndDisplaysAboveOrBelowThePrimary() throws {
+    let frame = CGRect(x: 30, y: 50, width: 1050, height: 744)
+    let target = Target(pid: 12, frame: frame, point: CGPoint(x: 80, y: 90))
+    let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let retina = try #require(Layout(target: target, screen: primary, primaryHeight: 900, scale: 2))
+    #expect(retina.local == frame)
+    #expect(retina.window == CGRect(x: 30, y: 106, width: 1050, height: 744))
+    #expect(retina.width == 2100 && retina.height == 1488)
+    for origin in [CGPoint(x: 1440, y: -540), CGPoint(x: -2560, y: 900), CGPoint(x: 0, y: -1440)] {
+      let other = CGRect(origin: origin, size: CGSize(width: 2560, height: 1440))
+      let moved = frame.offsetBy(dx: other.minX, dy: primary.maxY - other.maxY)
+      let external = Target(pid: 12, frame: moved, point: CGPoint(x: moved.midX, y: moved.midY))
+      let layout = try #require(
+        Layout(target: external, screen: other, primaryHeight: 900, scale: 1))
+      #expect(layout.local == frame)
+      #expect(
+        layout.window == frame.offsetBy(dx: other.minX, dy: other.maxY - frame.maxY - frame.minY))
+      #expect(layout.width == 1050 && layout.height == 744)
+    }
+  }
+
+  @Test func rejectsOffscreenSpanningAndInvalidCrops() {
+    let screen = CGRect(x: 0, y: 0, width: 3000, height: 2000)
+    func layout(_ frame: CGRect, point: CGPoint = CGPoint(x: 100, y: 100), scale: CGFloat = 1)
+      -> Layout?
+    {
+      Layout(
+        target: Target(pid: 12, frame: frame, point: point), screen: screen, primaryHeight: 2000,
+        scale: scale)
+    }
+    #expect(layout(.zero) == nil)
+    #expect(layout(screen.offsetBy(dx: -1, dy: 0)) == nil)
+    #expect(layout(screen.offsetBy(dx: 0, dy: 1)) == nil)
+    #expect(layout(screen, point: CGPoint(x: 3020, y: 40)) == nil)
+    #expect(layout(screen, scale: 0) == nil)
+    #expect(layout(screen, scale: 2) == nil)
+  }
+
+  private final class Fake: PreviewTransitioning {
+    var isEnabled = true
+    var prepared = [Target]()
+    var presented = [Target]()
+    var finished = [Int]()
+    var cancellations = 0
+    var token: Int? = 7
+    var duringCapture: (() -> Void)?
+    func locate(pid: pid_t, at point: CGPoint) {}
+    func prepare(_ target: Target) { prepared.append(target) }
+    func present(_ target: Target, wait: Duration) async -> Int? {
+      presented.append(target)
+      let action = duringCapture
+      duringCapture = nil
+      await Task.yield()
+      action?()
+      return token
+    }
+    func finish(_ token: Int) { finished.append(token) }
+    func cancel() { cancellations += 1 }
+  }
+
+  @MainActor private final class Fixture {
+    let transition = Fake()
+    var point = CGPoint(x: 124, y: 139)
+    var pid: pid_t? = 12
+    var time = ContinuousClock.now
+    var selected = [PreviewSwipe.Direction?]()
+    var forwardCount = 0
+    var pan = false
+    lazy var pages = PreviewPageTurn(
+      transition: transition,
+      now: { [weak self] in self?.time ?? .now },
+      active: { [weak self] in self?.pid },
+      background: { _ in 12 },
+      navigation: { [weak self] _, _ in
+        if self?.pan == true { return .scroll }
+        return .spread(window: CGRect(x: 0, y: 0, width: 900, height: 600)) {
+          [weak self] direction in
+          self?.selected.append(direction)
+          return true
+        }
+      })
+    func post(_ phase: CGScrollPhase, _ dx: Int = 0) {
+      pages.observe(
+        ScrollPacket(x: dx, y: 0, phase: Int64(phase.rawValue)), at: point,
+        forward: { [weak self] in self?.forwardCount += 1 },
+        turn: { _ in Issue.record("Unexpected discrete swipe") })
+    }
+    func turn() async {
+      post(.began)
+      post(.changed, -90)
+      post(.ended)
+      await pages.pending?.value
+    }
+  }
+
+  @Test func missingPermissionKeepsNativeTurn() async {
+    let fixture = Fixture()
+    fixture.transition.token = nil
+    await fixture.turn()
+    #expect(fixture.selected == [.next])
+    #expect(fixture.transition.presented.count == 1)
+    #expect(fixture.transition.finished.isEmpty)
+  }
+
+  @Test func inactiveWindowAndPanDoNotCapture() async {
+    let background = Fixture()
+    background.pid = nil
+    await background.turn()
+    #expect(background.selected == [.next])
+    #expect(background.transition.prepared.isEmpty && background.transition.presented.isEmpty)
+    let zoomed = Fixture()
+    zoomed.pan = true
+    await zoomed.turn()
+    #expect(zoomed.forwardCount == 3)
+    #expect(zoomed.transition.prepared.isEmpty && zoomed.transition.presented.isEmpty)
+  }
+
+  @Test func recheckAfterCapture() async {
+    for interruption in 0...3 {
+      let fixture = Fixture()
+      fixture.transition.duringCapture = {
+        switch interruption {
+        case 0: fixture.pid = nil
+        case 1: fixture.time += .milliseconds(200)
+        case 2: fixture.pages.cancel()
+        default: fixture.pages.moved(to: .zero)
+        }
+      }
+      await fixture.turn()
+      #expect(fixture.selected.isEmpty)
+      #expect(fixture.transition.finished == [7])
+      #expect(fixture.transition.cancellations == (interruption >= 2 ? 1 : 0))
+    }
+  }
+
+  @Test func changeDirectionOrCancelWhileWaitingForImage() async {
+    for reverse in [true, false] {
+      let fixture = Fixture()
+      fixture.transition.duringCapture = {
+        if reverse { fixture.post(.changed, 200) } else { fixture.post(.cancelled) }
+      }
+      fixture.post(.began)
+      fixture.post(.changed, -90)
+      await fixture.pages.pending?.value
+      if reverse {
+        fixture.post(.ended)
+        await fixture.pages.pending?.value
+      }
+      #expect(fixture.selected == (reverse ? [.previous] : []))
+      #expect(fixture.transition.finished.count == (reverse ? 2 : 1))
+    }
+  }
+}

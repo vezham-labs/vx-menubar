@@ -145,6 +145,7 @@ struct HeadlessSetup: View {
 
 struct LinkSettings: View {
   @ObservedObject var link: LinkModel
+  @AppStorage(PreviewTransition.key) private var previewTransition = false
 
   var body: some View {
     Form {
@@ -162,6 +163,21 @@ struct LinkSettings: View {
             }
           }
         }
+      }
+      Section {
+        Toggle("Smooth Two Pages turns in Preview", isOn: $previewTransition)
+        if previewTransition,
+          let settings = URL(
+            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        {
+          Button("Screen Recording Settings…") { NSWorkspace.shared.open(settings) }
+        }
+      } header: {
+        Text("Receiving swipes on this Mac")
+      } footer: {
+        Text(
+          "Experimental. Requires Screen Recording permission for Panel. When a linked pointer rests on a fitted spread or starts a swipe, Panel briefly captures the front Preview window to hide page flashes. Images stay in memory on this Mac."
+        )
       }
     }.formStyle(.grouped)
   }
