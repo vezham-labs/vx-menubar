@@ -2,11 +2,17 @@ import AppKit
 import SwiftUI
 
 enum LinkMenuState: Equatable {
-  case disconnected, connecting, connected, controlling, receiving, paused
+  case disconnected, connecting, connected, controlling, receiving, paused, secureInput
 
   var activeInput: Bool { self == .controlling || self == .receiving }
   var hasIndicator: Bool { self != .disconnected && self != .paused }
-  var width: CGFloat { self == .receiving ? 38 : 18 }
+  var width: CGFloat {
+    switch self {
+    case .receiving: 38
+    case .secureInput: 32
+    default: 18
+    }
+  }
 }
 
 struct LinkMenuGlyph: View {
@@ -50,7 +56,7 @@ struct LinkMenuGlyph: View {
           arrow.foregroundStyle(mint)
         case .receiving:
           arrow
-        case .disconnected, .paused:
+        case .disconnected, .paused, .secureInput:
           EmptyView()
         }
       }
@@ -85,6 +91,14 @@ struct LinkMenuGlyph: View {
         // macOS 26 can discard the material's tint. Keep the color beneath native glass.
         .glassEffect(material, in: shape)
         .background(tint, in: shape)
+    } else if state == .secureInput {
+      HStack(spacing: 2) {
+        glyph
+        Image(systemName: "lock.fill")
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(scheme == .dark ? Color.orange : Color(red: 0.67, green: 0.31, blue: 0))
+          .frame(width: 12)
+      }
     } else {
       glyph
     }

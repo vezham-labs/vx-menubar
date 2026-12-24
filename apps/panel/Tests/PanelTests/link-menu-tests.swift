@@ -48,6 +48,23 @@ struct LinkMenuTests {
     #expect(stopped.state == .paused)
   }
 
+  @Test func secureInputOnlyOverridesAnIdleLiveConnection() {
+    func resolve(online: Set<UUID>, paused: Bool = false, controlling: UUID? = nil)
+      -> LinkMenuStatus
+    {
+      .resolve(
+        phase: .linked, paused: paused, peers: [mini, air], online: online,
+        controlling: controlling, receiving: nil, secureInputOn: "this Mac")
+    }
+    #expect(
+      resolve(online: [mini.id])
+        == LinkMenuStatus(
+          state: .secureInput, detail: "Connected to Mini · Secure Input on this Mac"))
+    #expect(resolve(online: []).state == .disconnected)
+    #expect(resolve(online: [mini.id], paused: true).state == .paused)
+    #expect(resolve(online: [air.id, mini.id], controlling: air.id).state == .controlling)
+  }
+
   @Test func inputTemporarilyOverridesNormalMenuPreferences() {
     func selection(
       _ state: LinkMenuState, icon: Bool = true, character: PulseCharacter? = nil,
@@ -57,7 +74,7 @@ struct LinkMenuTests {
         link: state, visible: true, icon: icon, character: character, transfer: transfer,
         awake: awake)
     }
-    for state: LinkMenuState in [.controlling, .receiving] {
+    for state: LinkMenuState in [.controlling, .receiving, .secureInput] {
       #expect(selection(state, icon: false) == .link(state))
       #expect(selection(state, character: .hare) == .link(state))
       #expect(selection(state, transfer: true, awake: true) == .link(state))
@@ -75,12 +92,15 @@ struct LinkMenuTests {
   @Test func badgeReservesItsOwnSpaceAndButtonOwnsInput() {
     let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 140, height: 24))
     let image = NSImage(size: NSSize(width: 18, height: 18))
-    for state: LinkMenuState in [.connecting, .connected, .controlling, .receiving, .connected] {
+    for state: LinkMenuState in [
+      .connecting, .connected, .controlling, .receiving, .secureInput, .connected,
+    ] {
       let badge = LinkMenuBadge(rootView: LinkMenuGlyph(state: state, panel: image))
       badge.attach(to: button)
       button.layoutSubtreeIfNeeded()
       #expect(badge.hitTest(.zero) == nil)
-      #expect(badge.frame.width == (state == .receiving ? 38 : 18))
+      let width: CGFloat = state == .receiving ? 38 : state == .secureInput ? 32 : 18
+      #expect(badge.frame.width == width)
       #expect(button.image?.size.width == badge.frame.width)
       #expect(button.bounds.contains(badge.frame))
       badge.removeFromSuperview()

@@ -8,7 +8,7 @@ struct LinkMenuStatus: Equatable {
   @MainActor
   static func resolve(
     phase: LinkModel.State, paused: Bool, peers: [TrustedPeer], online: Set<UUID>,
-    controlling: UUID?, receiving: UUID?
+    controlling: UUID?, receiving: UUID?, secureInputOn: String? = nil
   ) -> Self {
     if paused { return Self(state: .paused, detail: "Link paused") }
     // A configured receiver can be offline. Only live peers can be sharing input.
@@ -21,6 +21,9 @@ struct LinkMenuStatus: Equatable {
     }
     if let first = live.first {
       let detail = live.count == 1 ? "Connected to \(first.name)" : "\(live.count) Macs connected"
+      if let secureInputOn {
+        return Self(state: .secureInput, detail: "\(detail) · Secure Input on \(secureInputOn)")
+      }
       return Self(state: .connected, detail: detail)
     }
     if phase == .inviting || phase == .connecting {
@@ -34,10 +37,19 @@ struct LinkMenuStatus: Equatable {
 }
 
 extension LinkModel {
+  func secureInputLocation(for peer: TrustedPeer) -> String? {
+    guard peer.enabled, online.contains(peer.id),
+      peer.sendsInput(reverseInput) || peer.acceptsInput(reverseInput)
+    else { return nil }
+    if secureInputActive { return "this Mac" }
+    return nil
+  }
+
   var menuStatus: LinkMenuStatus {
     .resolve(
       phase: state, paused: pausedAll, peers: peers, online: online,
-      controlling: controllingID, receiving: receivingID)
+      controlling: controllingID, receiving: receivingID,
+      secureInputOn: peers.lazy.compactMap { self.secureInputLocation(for: $0) }.first)
   }
 }
 
@@ -52,7 +64,7 @@ enum PanelMenuContent: Equatable {
   ) -> Self {
     guard visible else { return .hidden }
     // A live handoff stays visible even when the usual icon is hidden or customized.
-    if link.activeInput { return .link(link) }
+    if link.activeInput || link == .secureInput { return .link(link) }
     if transfer { return .transfer }
     if awake { return .awake }
     guard icon else { return .hidden }

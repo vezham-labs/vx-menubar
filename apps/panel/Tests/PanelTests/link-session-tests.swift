@@ -266,6 +266,34 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   #expect(restored.reverseInput == link.reverseInput)
 }
 
+@Test @MainActor func secureInputFollowsAnEnabledRouteAndClearsWithoutReconnecting() throws {
+  let suite = "link.secure-input." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+  let mac = TrustedPeer(id: UUID(), name: "Mini", receiving: false, enabled: true)
+  try store.save(mac, secret: Channel.makeCode())
+  let pool = Connections(store: store) { _, _, _ in }
+  var secure = true
+  let link = LinkModel(defaults: defaults, storage: store, pool: pool, secureInput: { secure })
+  link.start()
+  defer { link.shutdown() }
+  pool.status(mac.id, true)
+  #expect(link.menuStatus.state == .connected)
+  link.setInput(mac, true)
+  #expect(link.menuStatus.state == .secureInput)
+  #expect(link.shortStatus == "Secure Input")
+  secure = false
+  link.retryInput()
+  #expect(link.menuStatus.state == .connected)
+  secure = true
+  link.retryInput()
+  #expect(link.menuStatus.state == .secureInput)
+  pool.status(mac.id, false)
+  #expect(link.menuStatus.state == .disconnected)
+  #expect(!link.secureInputActive)
+}
+
 @Test @MainActor func remotePermissionCannotGrantLocalControl() throws {
   let suite = "link.consent." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))

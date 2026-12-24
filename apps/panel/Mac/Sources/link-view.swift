@@ -244,6 +244,10 @@ private struct InputSharing: View {
       } else if !link.accessible {
         Text("Allow Panel in Accessibility to share the keyboard and pointer.").supporting()
         PrivacyButton()
+      } else if let location = link.secureInputLocation(for: peer) {
+        Text(
+          "\(Image(systemName: "lock.fill")) Secure Input on \(location) has paused switching. Switching resumes automatically."
+        ).supporting()
       } else if !link.inputBlocked {
         if accepting {
           Text("This Mac accepts typing and clicks from \(peer.name).").supporting()
@@ -298,6 +302,7 @@ extension LinkModel {
     guard online.contains(peer.id) else { return "Waiting" }
     if controllingID == peer.id { return "Controlling" }
     if receivingID == peer.id { return "Receiving input" }
+    if secureInputLocation(for: peer) != nil { return "Secure Input" }
     return "Connected"
   }
 
@@ -305,6 +310,7 @@ extension LinkModel {
     if pausedAll { return "Paused" }
     if controllingID != nil { return "Controlling" }
     if receivingID != nil { return "Receiving" }
+    if menuStatus.state == .secureInput { return "Secure Input" }
     switch state {
     case .inviting: return "Pairing"
     case .connecting: return "Connecting…"

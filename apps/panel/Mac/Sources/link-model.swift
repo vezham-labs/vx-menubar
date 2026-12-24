@@ -73,6 +73,7 @@ final class LinkModel: ObservableObject {
   private var advertised = [UUID: Bool]()
   private let relay = InputRelay()
   @Published private(set) var inputBlocked = false
+  @Published private(set) var secureInputActive = false
   private var cleaningScreen = false
   func setCleaningScreen(_ active: Bool) {
     guard active != cleaningScreen else { return }
@@ -80,10 +81,10 @@ final class LinkModel: ObservableObject {
     configureInput()
   }
 
-  private var safeInput: Bool {
+  private func safeInput(secure: Bool) -> Bool {
     started && accessible && !cleaningScreen && !inputBlocked && pairing == nil
       && suspensions.isEmpty
-      && !secureInput() && !recordingShortcut()
+      && !secure && !recordingShortcut()
   }
 
   init(
@@ -570,7 +571,9 @@ final class LinkModel: ObservableObject {
       started && mediaKeys && trusted && !cleaningScreen && !inputBlocked
       && suspensions.allSatisfy { $0 == Self.userPause }
     let live = peers.filter { $0.enabled && online.contains($0.id) }
-    let eligible = safeInput ? live : []
+    let secure = !live.isEmpty && secureInput()
+    if secureInputActive != secure { secureInputActive = secure }
+    let eligible = safeInput(secure: secure) ? live : []
     let routes = eligible.filter { $0.sendsInput(reverseInput) && availableInput.contains($0.id) }
     let hosts = Set(eligible.filter { $0.acceptsInput(reverseInput) }.map(\.id))
     for peer in live {
@@ -625,7 +628,7 @@ final class LinkModel: ObservableObject {
       adjust(target, key, value)
       acknowledge.insert(id)
     case .enter, .move, .button, .scroll, .gesture, .key, .media:
-      guard peer.acceptsInput(reverseInput), safeInput else {
+      guard peer.acceptsInput(reverseInput), safeInput(secure: secureInput()) else {
         if case .enter = message { connections.send(.leave(0.5), to: id) }
         configureInput()
         return
