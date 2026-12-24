@@ -11,7 +11,7 @@ struct PulseProcessRankingTests {
       id: pid, name: "Task \(pid)", bytes: memory, cpu: cpu, powerScore: power, start: start)
   }
 
-  @Test func overlapCountsOnceAndIdleTiesDoNotFillActivitySlots() {
+  @Test func overlapCountsOnceAndMissingScoresDoNotFillActivitySlots() {
     var ranking = PulseProcessRanking(limit: 2)
     var rows = [row(8, 50, 10), row(7, 50), row(10, 50, 0), row(11, 1, 2), row(12, 1)]
     rows[0].members = [row(8, 20, 1), row(17, 30, 9)]
@@ -22,6 +22,49 @@ struct PulseProcessRankingTests {
     var quiet = [row(8, 50), row(7, 50), row(10, 50, 0)]
     ranking.update(&quiet, at: .now)
     #expect(quiet.filter(\.inOverview).map(\.id) == [8, 7])
+  }
+
+  @Test func measuredZeroTiesUseDisplayedPIDAfterRecentActivity() {
+    let now = ContinuousClock.now
+    var ranking = PulseProcessRanking(limit: 2)
+    var rows = [
+      row(8, 60), row(9, 50), row(10, 1, 0.01, power: 0),
+      row(11, 5, 0, power: 0), row(12, 1, 0, power: 0),
+    ]
+    rows[3].servicePID = 17
+    ranking.update(&rows, at: now)
+    #expect(rows.filter(\.inOverview).map(\.id) == [8, 9, 10, 11])
+
+    rows[2] = row(10, 1, 0, power: 0)
+    rows.reverse()
+    ranking.update(&rows, at: now + .seconds(1))
+    #expect(rows.filter(\.inOverview).map(\.id) == [11, 10, 9, 8])
+    ranking.update(&rows, at: now + .seconds(6))
+    #expect(rows.filter(\.inOverview).map(\.id) == [12, 11, 9, 8])
+  }
+
+  @Test func aQuietMemoryLeaderUsesOneActivitySlotWithoutBackfilling() {
+    var ranking = PulseProcessRanking(limit: 1)
+    var rows = [row(20, 30, 0, power: 0), row(19, 20, 0, power: 0)]
+    ranking.update(&rows, at: .now)
+    #expect(rows.filter(\.inOverview).map(\.id) == [20])
+    rows[1] = row(19, 20, 0, power: 0.1)
+    ranking.update(&rows, at: .now)
+    #expect(rows.filter(\.inOverview).map(\.id) == [20, 19])
+  }
+
+  @Test func partialGroupsAndUnavailableRatesAreNotMeasuredZeroes() {
+    var ranking = PulseProcessRanking(limit: 1)
+    var rows = [
+      row(8, 60), row(9, 1, 0, power: 0), row(10, 5, power: 0),
+      row(11, 5, 0), row(12, 5, 0, power: 0), row(13, 5, 0, power: 0),
+      row(14, 5, 0, power: 0), row(15, 5, .nan, power: 0),
+    ]
+    rows[4].partialPowerScore = true
+    rows[5].members = [row(13, 4, 0, power: 0), row(16, 1, power: 0)]
+    rows[6].memoryPending = true
+    ranking.update(&rows, at: .now)
+    #expect(rows.filter(\.inOverview).map(\.id) == [8, 9])
   }
 
   @Test func activityExpiresAndDoesNotFollowReusedPIDs() {

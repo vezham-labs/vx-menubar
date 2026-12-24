@@ -58,6 +58,17 @@ struct PulseProcessRanking: Sendable {
     for i in rows.indices { rows[i].inOverview = false }
     for i in largest { rows[i].inOverview = true }
     for (i, _) in busy { rows[i].inOverview = true }
+
+    // vx-bot/NOTE: A measured zero can tie at the activity cutoff on a quiet Mac.
+    // Rank those ties independently of memory so overlap still counts only once.
+    guard busy.count < limit else { return }
+    let quiet = rows.indices.filter { index in
+      let row = rows[index]
+      return active[row.identity] == nil && row.cpu == 0 && row.powerScore == 0
+        && !row.partialPowerScore && !row.memoryPending
+        && row.members.allSatisfy { $0.cpu == 0 && $0.powerScore == 0 }
+    }.sorted { rows[$0].displayedPID > rows[$1].displayedPID }
+    for i in quiet.prefix(limit - busy.count) { rows[i].inOverview = true }
   }
 }
 
