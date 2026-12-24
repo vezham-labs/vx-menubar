@@ -29,6 +29,7 @@ struct PulseProcess: Sendable, Equatable, Identifiable {
   var servicePID: Int32?
   var displayedPID: Int32 { servicePID ?? id }
   var memoryPending = false
+  var inOverview = false
   var cpuDuration: Duration?
   var drainDuration: Duration?
   var helpers: Int { max(0, members.count - 1) }
@@ -260,6 +261,7 @@ struct PulseProcesses: Sendable {
   private lazy var stream = PulseProcessStream()
   private var watch = PulseSessionWatch()
   private var activity = PulseProcessActivity()
+  private var ranking = PulseProcessRanking()
   private var previous: [Int32: Reading] = [:]
   private var lastTime: UInt64 = 0
 
@@ -297,7 +299,9 @@ struct PulseProcesses: Sendable {
       current, apps: apps, now: mach_absolute_time(), bundles: bundles,
       accessories: accessories, appPaths: appPaths, protectedRows: live.rows,
       sessionParents: live.parents, report: report)
-    activity.update(&rows, readings: current, at: .now, systemSampledAt: report?.sampled)
+    let measured = ContinuousClock.now
+    activity.update(&rows, readings: current, at: measured, systemSampledAt: report?.sampled)
+    ranking.update(&rows, at: measured)
     return rows
   }
 
