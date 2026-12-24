@@ -11,6 +11,15 @@ struct HeadlessMac: Codable, Equatable, Sendable {
   var automatic: Bool
   var lastSharingHost: String?
   var preferredSharingMode: ScreenSharingMode?
+  var publicHostKey: Data?
+
+  func checkedIdentity() throws -> HeadlessIdentity? {
+    guard let key = publicHostKey else { return nil }
+    guard let details = HeadlessIdentity(host: host, user: user, key: key),
+      details.fingerprint == fingerprint
+    else { throw HeadlessError.identity }
+    return details
+  }
 
   var sharingMode: ScreenSharingMode { preferredSharingMode ?? .standard }
 
@@ -40,19 +49,27 @@ struct HeadlessMac: Codable, Equatable, Sendable {
 enum HeadlessError: LocalizedError {
   case address, unavailable, identity, storage, approval, prompt, password, timeout, sharing,
     unsupported
+  var canSignInOnce: Bool {
+    switch self {
+    case .approval, .password, .prompt, .timeout, .sharing: true
+    default: false
+    }
+  }
+
   var errorDescription: String? {
     switch self {
     case .address: "Enter a local hostname and the short account name on that Mac."
     case .unavailable: "Check Wi-Fi, Remote Login and the Mac’s local hostname."
     case .identity:
-      "SSH identity unverified. Check the host key with the other Mac before connecting in Terminal."
-    case .storage: "Keychain couldn’t access this login. Set up Screen Sharing again."
-    case .approval: "Unlock canceled. Choose Connect to try again."
-    case .prompt: "The verified FileVault prompt closed. Connect again to request a new one."
+      "The Mac’s identity couldn’t be verified. Compare the fingerprint on both Macs before setting up again."
+    case .storage: "Keychain couldn’t access this login. Set up Headless Access again."
+    case .approval: "Approval canceled. Choose Retry to try again."
+    case .prompt:
+      "The FileVault request expired. Retry or sign in once with the remote Mac’s password."
     case .password: "The Mac is still locked. Check the saved password before retrying."
     case .timeout: "The Mac hasn’t finished starting. Connect again when it’s available."
     case .sharing: "Check that Screen Sharing is enabled for this account."
-    case .unsupported: "Secure Enclave isn’t available. Open Screen Sharing or unlock in Terminal."
+    case .unsupported: "Saving a login requires a Mac with Secure Enclave."
     }
   }
 }
@@ -81,10 +98,15 @@ enum LoginVault {
     )
   }
 
-  static func save(_ password: Data, for mac: HeadlessMac) throws {
+  static func validate(_ password: Data) throws {
     guard !password.isEmpty, password.count < 1024, !password.contains(0),
       !password.contains(10), !password.contains(13)
     else { throw HeadlessError.password }
+  }
+
+  static func save(_ password: Data, for mac: HeadlessMac) throws {
+    try validate(password)
+    _ = try mac.checkedIdentity()
     guard SecureEnclave.isAvailable,
       let acl = SecAccessControlCreateWithFlags(
         nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence], nil)
@@ -99,10 +121,12 @@ enum LoginVault {
     )
     let data = try JSONEncoder().encode(envelope)
     let base = query(mac.id)
-    let update = [kSecValueData as String: data]
+    let update: [String: Any] = [
+      kSecValueData as String: data,
+      kSecAttrLabel as String: "Panel Link · \(mac.host)",
+    ]
     var item = base
-    item[kSecValueData as String] = data
-    item[kSecAttrLabel as String] = "Panel Link · \(mac.host)"
+    item.merge(update) { _, new in new }
     var status = SecItemAdd(item as CFDictionary, nil)
     if status == errSecDuplicateItem {
       status = SecItemUpdate(base as CFDictionary, update as CFDictionary)

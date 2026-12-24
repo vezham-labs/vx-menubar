@@ -108,6 +108,13 @@ final class LinkModel: ObservableObject {
     connections.prefersDirectWiFi = { [weak self] id in self?.directWiFi.contains(id) == true }
     connections.status = { [weak self] in self?.status($0, connected: $1) }
     connections.message = { [weak self] in self?.receive($1, from: $0) }
+    headless.sendDetails = { [weak self] id, details in
+      guard let self, started, suspensions.isEmpty, online.contains(id),
+        peers.contains(where: { $0.id == id && $0.enabled })
+      else { return }
+      connections.send(
+        .headlessSetup(host: details.host, user: details.user, publicKey: details.key), to: id)
+    }
     connections.problem = { [weak self] id, reason in
       guard let self, let peer = self.peers.first(where: { $0.id == id }) else { return }
       self.notice = "\(peer.name) — \(reason)"
@@ -592,6 +599,9 @@ final class LinkModel: ObservableObject {
       let peer = peers.first(where: { $0.id == id && $0.enabled })
     else { return }
     switch message {
+    case .headlessSetup(let host, let user, let publicKey):
+      guard let details = HeadlessIdentity(host: host, user: user, key: publicKey) else { return }
+      headless.receive(details, from: id)
     case .transfer(let wire):
       shares[id]?.receive(wire)
     case .inputAllowed(let permitted):

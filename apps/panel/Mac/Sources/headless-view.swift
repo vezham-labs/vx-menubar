@@ -20,7 +20,7 @@ struct HeadlessControl: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Label("Screen Sharing", systemImage: "rectangle.on.rectangle").moduleTitle()
+        Label("Headless Access", systemImage: "rectangle.on.rectangle").moduleTitle()
         Spacer()
         Button(access.saved[peer.id] == nil ? "Set Up…" : "Edit…") { access.configure(peer) }
           .buttonStyle(.borderless).controlSize(.small)
@@ -47,7 +47,14 @@ struct HeadlessControl: View {
             Button("Cancel") { access.cancel(peer.id) }.buttonStyle(.glass)
           }
         } else {
-          Button("Open Screen Sharing") { access.connect(peer.id) }.buttonStyle(.glass)
+          HStack {
+            Button(access.recovery.contains(peer.id) ? "Retry" : "Open Screen Sharing") {
+              access.connect(peer.id)
+            }.buttonStyle(.glass)
+            if access.recovery.contains(peer.id) {
+              Button("Sign In Once…") { access.configure(peer, once: true) }.buttonStyle(.glass)
+            }
+          }
         }
       }
       if let message = access.messages[peer.id] { Text(message).supporting() }
@@ -58,34 +65,109 @@ struct HeadlessControl: View {
 struct HeadlessSetup: View {
   @ObservedObject var access: HeadlessAccess
   let peer: TrustedPeer
-  @State private var host = ""
-  @State private var user = ""
+  let once: Bool
   @State private var password = ""
   @State private var automatic = true
   @State private var mode: ScreenSharingMode = .standard
+  @State private var confirmed: HeadlessIdentity?
   @State private var failure: String?
   @State private var work: Task<Void, Never>?
+  @State private var local: HeadlessIdentity?
+  @State private var sent = false
+  @State private var sharing = false
+
+  private var mac: HeadlessMac? { access.saved[peer.id] }
+  private var offer: HeadlessIdentity? { access.offers[peer.id] }
+  private var ready: Bool {
+    if once { return mac != nil && access.recovery.contains(peer.id) }
+    return mac != nil || (offer != nil && confirmed == offer)
+  }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      Label("Connect after restart", systemImage: "desktopcomputer.and.arrow.down").font(
-        .title3.bold())
-      Text(
-        "Enable Remote Login and Screen Sharing on \(peer.name). Verify its SSH host key in Terminal first."
-      ).supporting()
-      Form {
-        TextField("Local hostname", text: $host, prompt: Text("mac-mini.local"))
-        TextField("Account name", text: $user)
-        SecureField("Remote password", text: $password)
-        SharingModePicker(selection: $mode)
-        Toggle("Connect after restart", isOn: $automatic)
-      }.textFieldStyle(.roundedBorder).disabled(work != nil)
-      Text(
-        "Panel protects this login on this Mac. Approve FileVault unlock with Touch ID or this Mac’s password. Sign in manually at the remote Mac’s lock screen."
-      ).supporting()
+    VStack(alignment: .leading, spacing: 14) {
+      Label(
+        once ? "Sign In Once" : "Headless Access", systemImage: "desktopcomputer.and.arrow.down"
+      )
+      .font(.title3.bold())
+      if let mac {
+        account(mac.user, mac.host, mac.fingerprint)
+      } else if let offer {
+        account(offer.user, offer.host, offer.fingerprint)
+        Toggle(
+          "I compared this fingerprint on both Macs and it matches",
+          isOn: Binding(
+            get: { confirmed == offer }, set: { confirmed = $0 ? offer : nil }
+          )
+        ).toggleStyle(.checkbox).disabled(work != nil)
+      } else {
+        Text("To connect to \(peer.name)").font(.headline)
+        Text(
+          "1. On that Mac, enable Remote Login and Screen Sharing in System Settings → General → Sharing.\n2. In Panel → Link, select this Mac and open Headless Access → Set Up.\n3. Choose “Set up this Mac for remote access” and send the setup details."
+        )
+        .fixedSize(horizontal: false, vertical: true)
+        Text(
+          access.online.contains(peer.id)
+            ? "Waiting for setup details…" : "Connect both Macs in Link to exchange details."
+        ).supporting()
+      }
+      if ready {
+        Form {
+          SecureField("Remote password", text: $password)
+          if !once {
+            SharingModePicker(selection: $mode)
+            Toggle("Connect after restart", isOn: $automatic)
+          }
+        }.textFieldStyle(.roundedBorder).disabled(work != nil)
+        Text(
+          once
+            ? "Enter the remote Mac’s password for one SSH sign-in. Panel won’t save it or change the saved login. Sign in manually at the lock screen."
+            : "Panel protects this login on this Mac. Approve FileVault unlock with Touch ID or this Mac’s password. Apple Screen Sharing can remember its own login. Sign in manually at the remote lock screen."
+        ).supporting()
+      }
+      if !once {
+        Divider()
+        DisclosureGroup("Set up this Mac for remote access", isExpanded: $sharing) {
+          VStack(alignment: .leading, spacing: 8) {
+            Text(
+              "Enable Remote Login and Screen Sharing for your account. Send only this Mac’s hostname, account name and public SSH key to \(peer.name)."
+            ).supporting()
+            if let local {
+              account(local.user, local.host, local.fingerprint)
+            } else {
+              Text("Enable Remote Login, then refresh.").supporting()
+            }
+            HStack {
+              Button("Sharing Settings…") {
+                if let url = URL(
+                  string: "x-apple.systempreferences:com.apple.Sharing-Settings.extension")
+                {
+                  NSWorkspace.shared.open(url)
+                }
+              }
+              Button("Refresh") {
+                local = HeadlessIdentity.local()
+                sent = false
+              }
+              Spacer()
+              Button("Send Setup Details") {
+                if let local { sent = access.share(local, with: peer.id) }
+                failure = sent ? nil : "Refresh and check the Link connection."
+              }.buttonStyle(.glass).disabled(local == nil || !access.online.contains(peer.id))
+            }
+            if sent {
+              Text("Sent. Compare the fingerprint on both Macs within five minutes.").supporting()
+            }
+          }.padding(.top, 8)
+        }.onChange(of: sharing) { _, open in
+          if open {
+            local = HeadlessIdentity.local()
+            sent = false
+          }
+        }
+      }
       if let failure { Text(failure).foregroundStyle(.orange).font(.callout) }
       HStack {
-        if access.saved[peer.id] != nil {
+        if mac != nil && !once {
           Button("Remove Login", role: .destructive) {
             do {
               try access.remove(peer.id)
@@ -99,31 +181,47 @@ struct HeadlessSetup: View {
           work?.cancel()
           access.closeSettings()
         }.keyboardShortcut(.cancelAction)
-        Button("Save", action: submit).keyboardShortcut(.defaultAction)
-          .disabled(host.isEmpty || user.isEmpty || password.isEmpty || work != nil)
+        Button(once ? "Sign In Once" : "Save", action: submit).keyboardShortcut(.defaultAction)
+          .disabled(!ready || password.isEmpty || work != nil || access.busy.contains(peer.id))
       }
     }
-    .padding(22).frame(width: 440).fixedSize(horizontal: false, vertical: true)
+    .padding(22).frame(width: 510).fixedSize(horizontal: false, vertical: true)
     .onAppear {
-      if let mac = access.saved[peer.id] {
-        host = mac.host
-        user = mac.user
+      if let mac {
         automatic = mac.automatic
         mode = mac.sharingMode
       }
     }
+    .onChange(of: offer) { _, _ in
+      confirmed = nil
+      password = ""
+    }
+    .onChange(of: confirmed) { _, _ in password = "" }
     .onDisappear {
       password = ""
       work?.cancel()
     }
   }
 
+  private func account(_ user: String, _ host: String, _ pin: String) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text("\(user)@\(host)").font(.headline)
+      Text(pin).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+    }
+  }
+
   private func submit() {
+    guard ready, work == nil else { return }
     failure = nil
-    let address = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let name = user.trimmingCharacters(in: .whitespacesAndNewlines)
     var bytes = Data(password.utf8)
     password = ""
+    if once {
+      access.signInOnce(peer.id, password: bytes)
+      bytes.resetBytes(in: bytes.indices)
+      access.closeSettings()
+      return
+    }
+    let details = confirmed
     work = Task {
       defer {
         bytes.resetBytes(in: bytes.indices)
@@ -131,13 +229,12 @@ struct HeadlessSetup: View {
       }
       do {
         try await access.save(
-          id: peer.id, host: address, user: name, password: bytes, automatic: automatic,
-          mode: mode)
+          id: peer.id, confirmed: details, password: bytes, automatic: automatic, mode: mode)
         access.closeSettings()
       } catch {
         failure =
           (error as? HeadlessError)?.localizedDescription
-          ?? HeadlessError.storage.localizedDescription
+          ?? "Setup interrupted. Check the connection and try again."
       }
     }
   }

@@ -54,34 +54,49 @@ enum LoginSSH {
     return args
   }
 
-  static func check(host: String, user: String, pin: String? = nil, route: SharingRoute? = nil)
+  static func check(_ mac: HeadlessMac, route: SharingRoute? = nil)
     async throws -> LoginProbe
   {
-    let connection = try Connection(host: host, user: user, interactive: false, route: route)
-    return try await connection.probe(pin: pin, interactive: false)
+    let connection = try Connection(mac: mac, interactive: false, route: route)
+    return try await connection.probe(pin: mac.fingerprint, interactive: false)
   }
 
   struct Login: Sendable {
     let probe: LoginProbe
     private let challenge: Connection?
+    private let expires: ContinuousClock.Instant
+    var remaining: Duration { ContinuousClock.now.duration(to: expires) }
 
     init(_ mac: HeadlessMac) async throws {
-      let connection = try Connection(host: mac.host, user: mac.user, interactive: true)
+      // End local approval before the remote SSH authentication window closes.
+      expires = ContinuousClock.now.advanced(by: .seconds(90))
+      let connection = try Connection(mac: mac, interactive: true)
       probe = try await connection.probe(pin: mac.fingerprint, interactive: true)
       challenge = probe.locked ? connection : nil
     }
 
     func respond(_ password: Data) async throws {
-      guard let challenge else { throw HeadlessError.prompt }
+      guard let challenge, remaining > .zero else { throw HeadlessError.prompt }
       try await challenge.respond(password)
     }
   }
 
+  // A manual retry is a separate, user-entered login. No Keychain access or
+  // replay of a saved password when SSH omits its FileVault banner.
+  static func signInOnce(_ mac: HeadlessMac, password: Data) async throws -> LoginProbe {
+    try LoginVault.validate(password)
+    let connection = try Connection(mac: mac, interactive: true)
+    let probe = try await connection.probe(pin: mac.fingerprint, interactive: true, manual: true)
+    try await connection.respond(password)
+    return probe
+  }
+
   // vx-bot/NOTE: The SSH connection that showed the FileVault banner must still be
   // waiting for its first password. A later connection can reach a different boot phase.
-  static func verifiedPrompt(_ log: String, pin: String) throws -> LoginProbe {
+  static func verifiedPrompt(_ log: String, pin: String, manual: Bool = false) throws -> LoginProbe
+  {
     let probe = try LoginProbe.read(log, pinned: pin)
-    if probe.locked {
+    if probe.locked || manual {
       guard log.contains("\nPANEL-ASKPASS-READY\n"),
         !log.contains("Permission denied")
       else { throw HeadlessError.prompt }
@@ -90,13 +105,23 @@ enum LoginSSH {
   }
 
   private final class Connection: Sendable {
+    private let knownHost: HeadlessKnownHost?
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
 
-    init(host: String, user: String, interactive: Bool, route: SharingRoute? = nil) throws {
+    init(mac: HeadlessMac, interactive: Bool, route: SharingRoute? = nil) throws {
+      knownHost = try mac.checkedIdentity().map(HeadlessKnownHost.init)
       process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-      process.arguments = try arguments(host: host, user: user, unlock: interactive, route: route)
+      var args = try arguments(host: mac.host, user: mac.user, unlock: interactive, route: route)
+      if let knownHost {
+        let path = knownHost.file.path
+        guard !path.contains(where: { $0.isWhitespace || "\"%\\".contains($0) }) else {
+          throw HeadlessError.storage
+        }
+        args.insert(contentsOf: ["-o", "UserKnownHostsFile=\(path)"], at: 0)
+      }
+      process.arguments = args
       var environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin"]
       if interactive {
         guard let helper = Bundle.main.path(forResource: "link-askpass", ofType: "sh")
@@ -120,12 +145,12 @@ enum LoginSSH {
       try? input.fileHandleForWriting.close()
     }
 
-    func probe(pin: String?, interactive: Bool) async throws -> LoginProbe {
+    func probe(pin: String?, interactive: Bool, manual: Bool = false) async throws -> LoginProbe {
       let log = try await read(untilPrompt: interactive)
       if interactive {
         guard let pin else { throw HeadlessError.identity }
-        let probe = try verifiedPrompt(log, pin: pin)
-        if !probe.locked { stop() }
+        let probe = try verifiedPrompt(log, pin: pin, manual: manual)
+        if !manual && !probe.locked { stop() }
         return probe
       }
       return try LoginProbe.read(log, pinned: pin)
@@ -133,6 +158,7 @@ enum LoginSSH {
 
     func respond(_ password: Data) async throws {
       try Task.checkCancellation()
+      try LoginVault.validate(password)
       guard process.isRunning else { throw HeadlessError.prompt }
       do {
         let writer = input.fileHandleForWriting
@@ -140,14 +166,14 @@ enum LoginSSH {
         try writer.write(contentsOf: Data([10]))
         try writer.close()
       } catch { throw HeadlessError.prompt }
-      let reply = try await read(untilPrompt: false)
+      let reply = try await read(untilPrompt: false, sent: true)
       guard reply.contains("\nPANEL-ASKPASS-SENT\n") else { throw HeadlessError.prompt }
       if reply.contains("Permission denied") || reply.contains("PANEL-ASKPASS-READY") {
         throw HeadlessError.password
       }
     }
 
-    private func read(untilPrompt: Bool) async throws -> String {
+    private func read(untilPrompt: Bool, sent: Bool = false) async throws -> String {
       let timeout = Task {
         try await Task.sleep(for: .seconds(14))
         stop()
@@ -162,6 +188,11 @@ enum LoginSSH {
             trace.append(bytes)
             guard trace.count < 65536 else { throw HeadlessError.unavailable }
             if untilPrompt && trace.range(of: Data("\nPANEL-ASKPASS-READY\n".utf8)) != nil { break }
+            if sent, trace.range(of: Data("\nPANEL-ASKPASS-SENT\n".utf8)) != nil,
+              String(decoding: trace, as: UTF8.self).contains("Authenticated to ")
+            {
+              break
+            }
           }
           return String(decoding: trace, as: UTF8.self)
         }.value

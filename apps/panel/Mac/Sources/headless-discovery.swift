@@ -1,5 +1,20 @@
 import Foundation
+import Network
 import dnssd
+
+@MainActor
+final class HeadlessNetwork {
+  private let monitor = NWPathMonitor()
+
+  init(changed: @escaping @MainActor @Sendable (Bool) -> Void) {
+    monitor.pathUpdateHandler = { path in
+      MainActor.assumeIsolated { changed(path.status == .satisfied) }
+    }
+    monitor.start(queue: .main)
+  }
+
+  isolated deinit { monitor.cancel() }
+}
 
 // vx-bot/NOTE: FileVault can advertise a different IPv6 address while the last
 // desktop address still resolves. Track only the explicitly configured Mac.

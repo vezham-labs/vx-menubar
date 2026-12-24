@@ -8,6 +8,7 @@ public enum Message: Codable, Equatable, Sendable {
   case accept(String, Data)
   case paired
   case levels([RemoteLevels])
+  case headlessSetup(host: String, user: String, publicKey: Data)
   case inputAllowed(Bool)
   case adjust(String, UInt8, Double)
   case ping

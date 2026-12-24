@@ -13,7 +13,13 @@ final class HeadlessAccess: ObservableObject {
   @Published private(set) var messages = [UUID: String]()
   @Published private(set) var busy = Set<UUID>()
   private var enabled = Set<UUID>()
-  private var online = Set<UUID>()
+  @Published private(set) var online = Set<UUID>()
+  @Published private(set) var offers = [UUID: HeadlessIdentity]()
+  @Published private(set) var recovery = Set<UUID>()
+  var sendDetails: (UUID, HeadlessIdentity) -> Void = { _, _ in }
+  private var offerTimers = [UUID: Task<Void, Never>]()
+  private var network: HeadlessNetwork?
+  private var connected = true
   private var jobs = [UUID: Task<Void, Never>]()
   private var discovery = [UUID: HeadlessDiscovery]()
   private var dismissed = Set<UUID>()
@@ -33,11 +39,11 @@ final class HeadlessAccess: ObservableObject {
     settings = nil
   }
 
-  func configure(_ peer: TrustedPeer) {
+  func configure(_ peer: TrustedPeer, once: Bool = false) {
     guard enabled.contains(peer.id) else { return }
-    let view = HeadlessSetup(access: self, peer: peer)
+    let view = HeadlessSetup(access: self, peer: peer, once: once)
     let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-    window.title = "Screen Sharing · \(peer.name)"
+    window.title = "Headless Access · \(peer.name)"
     window.styleMask = [.titled, .closable]
     window.isReleasedWhenClosed = false
     settings?.close()
@@ -47,25 +53,77 @@ final class HeadlessAccess: ObservableObject {
     window.makeKeyAndOrderFront(nil)
   }
 
-  func save(
-    id: UUID, host: String, user: String, password: Data, automatic: Bool, mode: ScreenSharingMode
-  ) async throws {
-    guard enabled.contains(id) else { throw CancellationError() }
-    let probe = try await LoginSSH.check(host: host, user: user)
-    try Task.checkCancellation()
-    guard enabled.contains(id) else { throw CancellationError() }
-    var mac = HeadlessMac(
-      id: id, host: host, user: user, fingerprint: probe.fingerprint, automatic: automatic,
-      preferredSharingMode: mode)
-    if let previous = saved[id], previous.binding == mac.binding {
-      mac.lastSharingHost = previous.lastSharingHost
+  func share(_ details: HeadlessIdentity, with id: UUID) -> Bool {
+    guard enabled.contains(id), online.contains(id), HeadlessIdentity.local() == details else {
+      return false
     }
-    cancel(id)
+    sendDetails(id, details)
+    return true
+  }
+
+  func receive(_ details: HeadlessIdentity, from id: UUID, lifetime: Duration = .seconds(300)) {
+    guard enabled.contains(id), online.contains(id), saved[id] == nil else { return }
+    discardOffer(id)
+    offers[id] = details
+    offerTimers[id] = Task { [weak self] in
+      do { try await Task.sleep(for: lifetime) } catch { return }
+      if !Task.isCancelled { self?.discardOffer(id) }
+    }
+  }
+
+  private func discardOffer(_ id: UUID) {
+    offerTimers.removeValue(forKey: id)?.cancel()
+    if offers[id] != nil { offers[id] = nil }
+  }
+
+  func save(
+    id: UUID, confirmed: HeadlessIdentity?, password: Data, automatic: Bool, mode: ScreenSharingMode
+  ) async throws {
+    guard enabled.contains(id), !busy.contains(id) else { throw CancellationError() }
+    try LoginVault.validate(password)
+    let previous = saved[id]
+    var mac: HeadlessMac
+    if let previous, previous.id == id, confirmed == nil {
+      mac = previous
+      mac.automatic = automatic
+      mac.preferredSharingMode = mode
+    } else {
+      guard previous == nil, let confirmed, offers[id] == confirmed, online.contains(id) else {
+        throw HeadlessError.identity
+      }
+      mac = HeadlessMac(
+        id: id, host: confirmed.host, user: confirmed.user,
+        fingerprint: confirmed.fingerprint, automatic: automatic,
+        preferredSharingMode: mode, publicHostKey: confirmed.key)
+    }
+    let probe = try await LoginSSH.check(mac)
+    try Task.checkCancellation()
+    if previous == nil {
+      guard !probe.locked else { throw HeadlessError.unavailable }
+      let routes = await SharingService.routes(mac.host)
+      var verified = false
+      for route in routes {
+        do {
+          let response = try await LoginSSH.check(mac, route: route)
+          if !response.locked {
+            verified = true
+            break
+          }
+        } catch HeadlessError.unavailable { continue }
+      }
+      guard verified else { throw HeadlessError.sharing }
+    }
+    try Task.checkCancellation()
+    guard enabled.contains(id), saved[id] == previous, !busy.contains(id),
+      confirmed == offers[id]
+    else { throw CancellationError() }
     try LoginVault.save(password, for: mac)
+    cancel(id)
+    discardOffer(id)
     saved[id] = mac
     observe(id)
     persist()
-    messages[id] = "Ready for \(host)"
+    messages[id] = "Ready for \(mac.host)"
     if automatic && probe.locked { connect(id) }
   }
 
@@ -99,7 +157,9 @@ final class HeadlessAccess: ObservableObject {
 
   func update(peers: [TrustedPeer], online: Set<UUID>, active: Bool) {
     let current = active ? Set(peers.filter(\.enabled).map(\.id)) : []
+    let online = online.intersection(current)
     let disconnected = self.online.subtracting(online)
+    for id in disconnected { discardOffer(id) }
     let started = current.subtracting(enabled)
     for id in enabled.subtracting(current) {
       discovery[id] = nil
@@ -107,8 +167,9 @@ final class HeadlessAccess: ObservableObject {
     }
     if !active { closeSettings() }
     self.enabled = current
-    self.online = online
+    if self.online != online { self.online = online }
     for id in started { observe(id) }
+    monitorNetwork()
     for id in current {
       if online.contains(id) {
         dismissed.remove(id)
@@ -122,6 +183,7 @@ final class HeadlessAccess: ObservableObject {
   private func observe(_ id: UUID) {
     discovery[id] = nil
     dismissed.remove(id)
+    defer { monitorNetwork() }
     guard enabled.contains(id), let mac = saved[id], mac.id == id, mac.automatic else { return }
     discovery[id] = HeadlessDiscovery(host: mac.host) { [weak self] in
       guard let self, !online.contains(id) else { return }
@@ -129,7 +191,30 @@ final class HeadlessAccess: ObservableObject {
     }
   }
 
+  private func monitorNetwork() {
+    if discovery.isEmpty {
+      network = nil
+      connected = true
+    } else if network == nil {
+      network = HeadlessNetwork { [weak self] up in self?.networkChanged(up) }
+    }
+  }
+
+  func networkChanged(_ up: Bool) {
+    connected = up
+    for id in discovery.keys where !online.contains(id) && !busy.contains(id) {
+      if !up {
+        jobs.removeValue(forKey: id)?.cancel()
+        if !dismissed.contains(id) { messages[id] = "Waiting for the local network…" }
+      } else if !dismissed.contains(id) {
+        messages[id] = nil
+        watch(id)
+      }
+    }
+  }
+
   func cancel(_ id: UUID) {
+    recovery.remove(id)
     if busy.contains(id) { dismissed.insert(id) }
     approvals.removeValue(forKey: id)?.invalidate()
     jobs.removeValue(forKey: id)?.cancel()
@@ -141,15 +226,18 @@ final class HeadlessAccess: ObservableObject {
   // normal screen lock must never request a password or open a remote desktop.
   private func watch(_ id: UUID) {
     guard let mac = saved[id], mac.id == id, mac.automatic, enabled.contains(id),
-      jobs[id] == nil, !dismissed.contains(id)
+      connected, jobs[id] == nil, !dismissed.contains(id)
     else { return }
     jobs[id] = Task { [weak self] in
       var normalReplies = 0
-      for _ in 0..<25 {
+      let deadline = ContinuousClock.now.advanced(by: .seconds(120))
+      while ContinuousClock.now < deadline {
         do {
           try await Task.sleep(for: .seconds(4))
+          guard ContinuousClock.now < deadline else { break }
           let login = try await LoginSSH.Login(mac)
           try Task.checkCancellation()
+          guard ContinuousClock.now < deadline else { break }
           if login.probe.locked {
             Self.logger.notice("Verified FileVault prompt detected")
             self?.connect(id, detected: login)
@@ -160,17 +248,27 @@ final class HeadlessAccess: ObservableObject {
         } catch HeadlessError.prompt {
           if !Task.isCancelled {
             Self.logger.error("FileVault SSH prompt unavailable")
+            self?.dismissed.insert(id)
+            self?.recovery.insert(id)
             self?.messages[id] = HeadlessError.prompt.localizedDescription
           }
           break
         } catch HeadlessError.identity {
-          if !Task.isCancelled { self?.messages[id] = HeadlessError.identity.localizedDescription }
+          if !Task.isCancelled {
+            self?.dismissed.insert(id)
+            self?.messages[id] = HeadlessError.identity.localizedDescription
+          }
           break
         } catch {
           if Task.isCancelled { return }
         }
       }
-      if !Task.isCancelled { self?.jobs[id] = nil }
+      if !Task.isCancelled {
+        self?.jobs[id] = nil
+        if normalReplies == 0, self?.messages[id] == nil {
+          self?.messages[id] = "Offline. Waiting for this Mac to reappear…"
+        }
+      }
     }
   }
 
@@ -178,7 +276,12 @@ final class HeadlessAccess: ObservableObject {
     connect(id, detected: nil)
   }
 
-  private func connect(_ id: UUID, detected: LoginSSH.Login?) {
+  func signInOnce(_ id: UUID, password: Data) {
+    guard recovery.contains(id) else { return }
+    connect(id, detected: nil, manual: password)
+  }
+
+  private func connect(_ id: UUID, detected: LoginSSH.Login?, manual: Data? = nil) {
     guard let mac = saved[id], mac.id == id, enabled.contains(id), !busy.contains(id) else {
       return
     }
@@ -188,16 +291,22 @@ final class HeadlessAccess: ObservableObject {
       guard let self else { return }
       do {
         messages[id] = "Checking \(mac.host)…"
-        let login: LoginSSH.Login
-        if let detected { login = detected } else { login = try await LoginSSH.Login(mac) }
+        let login: LoginSSH.Login?
+        let state: LoginProbe
+        if let manual {
+          login = nil
+          state = try await LoginSSH.signInOnce(mac, password: manual)
+        } else {
+          let session: LoginSSH.Login
+          if let detected { session = detected } else { session = try await LoginSSH.Login(mac) }
+          login = session
+          state = session.probe
+        }
         let route = try await HeadlessStartup.waitForDesktop(
-          detected: login.probe, fingerprint: mac.fingerprint,
-          probe: {
-            try await LoginSSH.check(
-              host: mac.host, user: mac.user, pin: mac.fingerprint, route: $0)
-          },
+          detected: state, fingerprint: mac.fingerprint,
+          probe: { try await LoginSSH.check(mac, route: $0) },
           unlock: {
-            try await self.unlock(mac, login: login)
+            if let login { try await self.unlock(mac, login: login) }
           },
           ready: {
             self.messages[id] = "Waiting for Screen Sharing…"
@@ -229,7 +338,9 @@ final class HeadlessAccess: ObservableObject {
       } catch {
         if !Task.isCancelled {
           Self.logger.error("Headless connection stopped")
-          dismissed.insert(id)
+          let failure = error as? HeadlessError
+          if failure != .unavailable { dismissed.insert(id) }
+          if let failure, failure.canSignInOnce { recovery.insert(id) }
           messages[id] =
             (error as? HeadlessError)?.localizedDescription ?? "Connection interrupted. Try again."
         }
@@ -241,16 +352,28 @@ final class HeadlessAccess: ObservableObject {
   }
 
   private func unlock(_ mac: HeadlessMac, login: LoginSSH.Login) async throws {
+    guard login.remaining > .zero else { throw HeadlessError.prompt }
     let context = UnlockApproval(mac)
     approvals[mac.id] = context
+    let timer = Task {
+      do { try await Task.sleep(for: login.remaining) } catch { return }
+      if !Task.isCancelled { context.invalidate() }
+    }
     defer {
+      timer.cancel()
       context.invalidate()
       if approvals[mac.id] === context { approvals[mac.id] = nil }
     }
     messages[mac.id] = "Approve on this Mac…"
-    var password = try await Task.detached(priority: .userInitiated) {
-      try context.readPassword()
-    }.value
+    var password: Data
+    do {
+      password = try await Task.detached(priority: .userInitiated) {
+        try context.readPassword()
+      }.value
+    } catch {
+      if login.remaining <= .zero { throw HeadlessError.prompt }
+      throw error
+    }
     defer { password.resetBytes(in: password.indices) }
     try Task.checkCancellation()
     Self.logger.notice("Local approval completed")
