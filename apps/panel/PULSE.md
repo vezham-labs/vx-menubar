@@ -22,6 +22,18 @@ The final signed build passed Nx lint, typecheck and build, plus 425 Panel, 23 D
 
 The warning and Cancel action were verified again on that build. Hardware behavior with a physically closed lid and a live privileged sleep change remains unverified.
 
+### Dock group on the Air · 24 December 2026
+
+Mole’s Dock inspector listed the main process, one internal Dock Extra and four external arm64 Dock Extra processes. The earlier Pulse build counted only the first two in Dock. The other four accounted for 36.21 MB of physical footprint. The native sampler now recognizes both arm64 and x86-64 external tile service paths. Each helper must match the system Dock by user, start order and both kernel ownership IDs. Each PID stays available under **Inspect** and **By PID**.
+
+| Air comparison                             |  Pulse | Mole Status |
+| ------------------------------------------ | -----: | ----------: |
+| Dock before the fix, ten paired readings   | 102 MB |      138 MB |
+| Dock after the fix, twenty paired readings | 138 MB |      138 MB |
+| Dock members after the fix                 |      6 |           6 |
+
+Both inspectors listed the same six PIDs. The full dashboard counts still differed by a median of four groups across the twenty pairs. Activity rankings and refresh times affect those counts independently of Dock membership. Pulse keeps Mole itself in the list when it qualifies. Tests covered both external helper names, while the hardware check used Apple silicon.
+
 ### Grouped process counts on the Air · 24 December 2026
 
 The earlier default included every measurable user group, while protected services usually had to be among the first 32 memory rows. The revised overview ranks both sources after grouping. It is an independent approximation of the visible Mole Desktop list. The two apps can choose different helpers and update at different times.
@@ -34,7 +46,7 @@ Each run used ten pairs of consecutive accessibility reads about two seconds apa
 | Final build during Swift tests |     145–159 |    145–156 |          3 |
 | Final build after compilation  |     149–155 |    144–166 |          6 |
 
-During a busy intermediate run the median gap reached 22 and protected totals were intermittently unavailable. With the adjusted reader, WindowServer was visible and the main Rex Server memory total was complete in all 20 final checks. A separate pair of window captures showed 152 and 156 groups. Nine of the ten leading PIDs overlapped. Pulse listed Mole among the top ten and counted 102 MB for Dock, where Mole showed 160 MB. The screenshots and per-process data remain outside the repo.
+During a busy intermediate run the median gap reached 22 and protected totals were intermittently unavailable. With the adjusted reader, WindowServer was visible and the main Rex Server memory total was complete in all 20 final checks. Before the Dock fix, a separate pair of window captures showed 152 and 156 groups. Nine of the ten leading PIDs overlapped. Pulse listed Mole among the top ten and counted 102 MB for Dock, where Mole showed 160 MB. The screenshots and per-process data remain outside the repo.
 
 ### Air comparison on 24 December 2026
 
