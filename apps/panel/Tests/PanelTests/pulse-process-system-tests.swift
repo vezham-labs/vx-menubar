@@ -78,8 +78,8 @@ struct PulseProcessSystemTests {
     #expect(sample.entries.map(\.cpu) == [12.75, 0.03125, nil, nil, 1])
   }
 
-  @Test func skippedUserRowsStillDetermineSystemRank() throws {
-    let users = (1...31).map { "\($0 + 100) 501 1M 0 0" }.joined(separator: "\n")
+  @Test func systemRowsAreIndependentOfUserMemoryRanks() throws {
+    let users = (1...200).map { "\($0 + 100) 501 1M 0 0" }.joined(separator: "\n")
     let report = "PID UID MEM %CPU POWER\n\(users)\n  \t\n450 88 1M 0 0\n451 88 1M 0 0"
     var lookedUp: [Int32] = []
     let sample = try #require(
@@ -87,8 +87,48 @@ struct PulseProcessSystemTests {
         lookedUp.append(pid)
         return task
       })
-    #expect(lookedUp == [450])
-    #expect(sample.entries.map(\.pid) == [450])
+    #expect(lookedUp == [450, 451])
+    #expect(sample.entries.map(\.pid) == [450, 451])
+  }
+
+  @Test func serviceAccountsRequireConsistentCredentials() {
+    func identity(_ uid: uid_t, _ real: uid_t, _ saved: uid_t) -> Sample.Identity? {
+      let read = Sample.Identity.reader(
+        user: 501,
+        metadata: { pid in
+          .init(
+            pid: pid, parent: 1, name: "service", uid: uid, realUID: real, savedUID: saved,
+            started: 1)
+        })
+      return read(555)
+    }
+    #expect(identity(202, 202, 202)?.uid == 202)
+    #expect(identity(88, 0, 0)?.uid == 88)
+    #expect(identity(202, 202, 501) == nil)
+    #expect(identity(202, 501, 202) == nil)
+    #expect(identity(502, 502, 502) == nil)
+    #expect(identity(0, 501, 0) == nil)
+  }
+
+  @Test func pidOneIsOnlyVisibleAsAReadOnlySystemLaunchd() throws {
+    let header = "PID UID MEM %CPU POWER\n"
+    func report(uid: uid_t, name: String) throws -> [PulseProcess] {
+      let identity = Sample.Identity(uid: uid, name: name, started: 1)
+      let result = try #require(
+        Sample.decode(
+          Data((header + "1 \(uid) 24M 0.1 0").utf8),
+          started: .now, includeRates: true
+        ) { _ in identity })
+      var probe = PulseProcesses()
+      return probe.sample(
+        [:], apps: [:], now: 1, protectedRows: result.rows(excluding: [:]) { _ in identity })
+    }
+    let rows = try report(uid: 0, name: "launchd")
+    let row = try #require(rows.first)
+    #expect(row.id == 1 && row.isSystemSnapshot)
+    #expect(PulseProcessControl.inspect(row) == nil)
+    #expect(try report(uid: 88, name: "launchd").isEmpty)
+    #expect(try report(uid: 0, name: "other").isEmpty)
   }
 
   @Test func parentLookupsAreSharedOnlyWithinOneValidationPass() {
@@ -199,7 +239,7 @@ struct PulseProcessSystemTests {
     #expect(session(path: nil) == nil)
   }
 
-  @Test func onlyValidatedSessionsExtendTheFirst32MemoryRows() throws {
+  @Test func smallSystemTasksStayReadOnlyAndOnlyVerifiedLoginsBridgeSessions() throws {
     let first = (200..<232).map { "\($0) 88 48M 0.0 0.0" }
     let rest = [
       "440 88 24M 0.0 0.1", "441 0 14M 0.0 0.1", "442 0 2600K+ 1.5 0.1", "443 502 100K 0.0 0.1",
@@ -217,7 +257,9 @@ struct PulseProcessSystemTests {
     let sample = try #require(
       Sample.decode(Data(report.utf8), started: .now, includeRates: true, identify: identify))
     let rows = sample.rows(excluding: [:], identify: identify)
-    #expect(rows.count == 33)
+    #expect(rows.count == 36)
+    #expect(rows.suffix(4).map(\.id) == [440, 441, 442, 444])
+    #expect(rows.allSatisfy { $0.isSystemSnapshot && PulseProcessControl.inspect($0) == nil })
     #expect(rows.first { $0.id == 442 }?.cpu == 1.5)
     #expect(sample.sessionParents(for: rows) == [442: 20])
     #expect(sample.sessionParents(for: rows.filter { $0.id != 442 }).isEmpty)

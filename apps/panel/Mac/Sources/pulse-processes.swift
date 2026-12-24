@@ -343,7 +343,8 @@ struct PulseProcesses: Sendable {
     var sessions: [Int32: PulseProcessGroups.Session] = [:]
     var snapshots: [Int32: PulseProcess] = [:]
     for row in protectedRows
-    where row.id > 1 && row.isSystemSnapshot && row.category == .system
+    where (row.id > 1 || (row.id == 1 && row.name == "launchd"))
+      && row.isSystemSnapshot && row.category == .system
       && row.start > 0 && current[row.id] == nil && snapshots[row.id] == nil
     {
       snapshots[row.id] = row

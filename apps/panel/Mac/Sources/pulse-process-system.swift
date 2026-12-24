@@ -18,10 +18,14 @@ struct PulseProcessSystem: Sendable {
     ) -> (Int32) -> Self? {
       var parents = [Int32: Metadata]()
       return { pid in
-        guard let process = metadata(pid), process.uid < 500, process.savedUID == 0 else {
+        guard let process = metadata(pid), process.pid == pid, process.uid < 500 else {
           return nil
         }
-        if process.realUID == 0 {
+        // Dedicated macOS services can run entirely under a service account.
+        // A setuid login still needs the separate same-user checks below.
+        if (process.realUID == 0 && process.savedUID == 0)
+          || (process.realUID == process.uid && process.savedUID == process.uid)
+        {
           return Self(uid: process.uid, name: process.name, started: process.started)
         }
         guard process.uid == 0, process.realUID == user, process.name == "login",
@@ -61,7 +65,7 @@ struct PulseProcessSystem: Sendable {
       var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
       var info = kinfo_proc()
       var size = MemoryLayout<kinfo_proc>.stride
-      guard pid > 1, sysctl(&mib, 4, &info, &size, nil, 0) == 0,
+      guard pid > 0, sysctl(&mib, 4, &info, &size, nil, 0) == 0,
         size == MemoryLayout<kinfo_proc>.stride, info.kp_proc.p_pid == pid,
         info.kp_proc.p_stat != SZOMB, info.kp_proc.p_stat != 0
       else { return nil }
@@ -120,7 +124,6 @@ struct PulseProcessSystem: Sendable {
       var scores: [Int32: Double] = [:]
       var seen: Set<Int32> = []
       var readingRows = false
-      var rank = 0
       for line in bytes.split(separator: 10) {
         var fields = Fields(rest: line)
         guard let first = fields.next() else { continue }
@@ -135,10 +138,8 @@ struct PulseProcessSystem: Sendable {
           continue
         }
 
-        let top = rank < 32
-        rank += 1
         guard let owner = fields.next(), let uid = integer(owner),
-          let pid = integer(first), pid > 1,
+          let pid = integer(first), pid > 0,
           let memory = fields.next(), let cpuField = fields.next(),
           let powerField = fields.next(), fields.next() == nil
         else { continue }
@@ -150,10 +151,11 @@ struct PulseProcessSystem: Sendable {
           if let score, scores[pid] == nil { scores[pid] = score }
           continue
         }
-        guard uid < 500, top || uid == 0,
+        // Rank after grouping. Even a small service can be a CPU or power leader.
+        guard uid < 500, pid != 1 || uid == 0,
           let size = footprint(memory), size > 0, seen.insert(pid).inserted,
           let identity = identify(pid), identity.uid == uid_t(uid),
-          top || (identity.sessionParent != nil && identity.name == "login"),
+          pid != 1 || identity.name == "launchd",
           identity.started > 0, Double(identity.started) < before
         else { continue }
 
