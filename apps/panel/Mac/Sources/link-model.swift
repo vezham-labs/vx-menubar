@@ -128,6 +128,14 @@ final class LinkModel: ObservableObject {
       if !service.isEmpty && !names.contains(service) { service = "" }
     }
     relay.send = { [weak self] in self?.connections.send($1, to: $0) }
+    relay.secureInput = { [weak self] in
+      guard let self else { return true }
+      let secure = self.secureInput()
+      if !self.online.isEmpty && secure != self.secureInputActive {
+        self.updateKeyboard(secure)
+      }
+      return secure
+    }
     relay.pauseAll = { [weak self] in self?.setPausedAll(true) }
     relay.edgeDrop.share = { [weak self] in self?.shares[$0] }
     relay.edgeDrop.review = { [weak self] id in self?.reviewTransfer(id) }
@@ -573,22 +581,29 @@ final class LinkModel: ObservableObject {
       started && mediaKeys && trusted && !cleaningScreen && !inputBlocked
       && suspensions.allSatisfy { $0 == Self.userPause }
     let live = peers.filter { $0.enabled && online.contains($0.id) }
-    let secure = !live.isEmpty && secureInput()
-    if secureInputActive != secure { secureInputActive = secure }
-    let ready = readyForInput
-    let eligible = ready && !secure ? live : []
+    let eligible = readyForInput ? live : []
     let routes = eligible.filter { $0.sendsInput(reverseInput) && availableInput.contains($0.id) }
     let hosts = Set(eligible.filter { $0.acceptsInput(reverseInput) }.map(\.id))
-    for peer in live {
-      // Only an otherwise authorized controller may learn why this Mac suspended input.
-      let paused = ready && secure && peer.acceptsInput(reverseInput)
-      let access = Message.inputAllowed(hosts.contains(peer.id), pause: paused ? .secureInput : nil)
+    relay.configure(routes: routes, hosts: hosts, mediaKeys: localKeys)
+    updateKeyboard(!live.isEmpty && secureInput())
+  }
+
+  private func updateKeyboard(_ secure: Bool) {
+    if secureInputActive != secure { secureInputActive = secure }
+    relay.updateKeyboard(localSecure: secure, securePeers: secureInputPeers)
+    let ready = readyForInput
+    for peer in peers where peer.enabled && online.contains(peer.id) {
+      // The permission bit controls pointer entry. Share the keyboard pause
+      // only on an authorized input route, never with a display-only peer.
+      let accepts = ready && peer.acceptsInput(reverseInput)
+      let sends = ready && peer.sendsInput(reverseInput) && availableInput.contains(peer.id)
+      let paused = secure && (accepts || sends)
+      let access = Message.inputAllowed(accepts, pause: paused ? .secureInput : nil)
       if advertised[peer.id] != access {
         advertised[peer.id] = access
         connections.send(access, to: peer.id)
       }
     }
-    relay.configure(routes: routes, hosts: hosts, mediaKeys: localKeys)
   }
 
   func setRemote(_ peer: TrustedPeer, _ target: RemoteLevels, _ key: Control, _ value: Double) {
@@ -614,7 +629,7 @@ final class LinkModel: ObservableObject {
       shares[id]?.receive(wire)
     case .inputAllowed(let permitted, let pause):
       if pause == .secureInput { secureInputPeers.insert(id) } else { secureInputPeers.remove(id) }
-      if permitted && pause == nil { availableInput.insert(id) } else { availableInput.remove(id) }
+      if permitted { availableInput.insert(id) } else { availableInput.remove(id) }
       configureInput()
     case .leave(let fraction):
       if relay.receiving == id {
@@ -634,7 +649,7 @@ final class LinkModel: ObservableObject {
       adjust(target, key, value)
       acknowledge.insert(id)
     case .enter, .move, .button, .scroll, .gesture, .key, .media:
-      guard peer.acceptsInput(reverseInput), readyForInput, !secureInput() else {
+      guard peer.acceptsInput(reverseInput), readyForInput else {
         if case .enter = message { connections.send(.leave(0.5), to: id) }
         configureInput()
         return

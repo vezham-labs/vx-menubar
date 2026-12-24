@@ -48,21 +48,32 @@ struct LinkMenuTests {
     #expect(stopped.state == .paused)
   }
 
-  @Test func secureInputOnlyOverridesAnIdleLiveConnection() {
-    func resolve(online: Set<UUID>, paused: Bool = false, controlling: UUID? = nil)
-      -> LinkMenuStatus
-    {
+  @Test func lockFollowsOnlyTheActivePointerRoute() {
+    var a = air
+    var m = mini
+    a.input = true
+    m.input = true
+    func resolve(
+      local: Bool = false, remote: Set<UUID> = [], controlling: UUID? = nil,
+      receiving: UUID? = nil, paused: Bool = false
+    ) -> LinkMenuStatus {
       .resolve(
-        phase: .linked, paused: paused, peers: [mini, air], online: online,
-        controlling: controlling, receiving: nil, secureInputOn: "this Mac")
+        phase: .linked, paused: paused, peers: [a, m], online: [a.id, m.id],
+        controlling: controlling, receiving: receiving, localSecure: local, securePeers: remote)
     }
-    #expect(
-      resolve(online: [mini.id])
-        == LinkMenuStatus(
-          state: .secureInput, detail: "Connected to Mini · Secure Input on this Mac"))
-    #expect(resolve(online: []).state == .disconnected)
-    #expect(resolve(online: [mini.id], paused: true).state == .paused)
-    #expect(resolve(online: [air.id, mini.id], controlling: air.id).state == .controlling)
+    #expect(resolve(local: true).state.lock == .local)
+    #expect(resolve(remote: [m.id]).state.lock == .remote)
+    #expect(resolve(local: true, remote: [m.id]).state.lock == .both)
+    #expect(resolve(local: true, paused: true).state == .paused)
+    #expect(resolve(remote: [m.id], receiving: a.id).state == .receiving)
+    let sending = resolve(remote: [m.id], controlling: m.id)
+    #expect(sending.state == LinkMenuState(mode: .controlling, lock: .remote))
+    #expect(sending.detail.contains("Controlling Mini · Secure Input on Mini"))
+    let receiving = resolve(local: true, remote: [a.id], receiving: a.id)
+    #expect(receiving.state == LinkMenuState(mode: .receiving, lock: .both))
+    #expect(receiving.detail.contains("Receiving input from Air"))
+    m.input = false
+    #expect(resolve(remote: [m.id]).state == .connected)
   }
 
   @Test func inputTemporarilyOverridesNormalMenuPreferences() {
@@ -74,7 +85,10 @@ struct LinkMenuTests {
         link: state, visible: true, icon: icon, character: character, transfer: transfer,
         awake: awake)
     }
-    for state: LinkMenuState in [.controlling, .receiving, .secureInput] {
+    for state: LinkMenuState in [
+      .controlling, .receiving, .init(mode: .connected, lock: .local),
+      .init(mode: .connected, lock: .remote),
+    ] {
       #expect(selection(state, icon: false) == .link(state))
       #expect(selection(state, character: .hare) == .link(state))
       #expect(selection(state, transfer: true, awake: true) == .link(state))
@@ -92,22 +106,24 @@ struct LinkMenuTests {
   @Test func badgeReservesItsOwnSpaceAndButtonOwnsInput() {
     let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 140, height: 24))
     let image = NSImage(size: NSSize(width: 18, height: 18))
-    for state: LinkMenuState in [
-      .connecting, .connected, .paused, .controlling, .receiving, .secureInput, .connected,
-    ] {
+    var entries: [(LinkMenuState, CGFloat)] = [
+      (.connecting, 18), (.connected, 18), (.paused, 30), (.controlling, 18), (.receiving, 38),
+    ]
+    for mode: LinkMenuState.Mode in [.connected, .controlling, .receiving] {
+      let base: CGFloat = mode == .receiving ? 38 : 18
+      entries += [
+        (.init(mode: mode, lock: .local), base + 14),
+        (.init(mode: mode, lock: .remote), base + 26),
+        (.init(mode: mode, lock: .both), base + 40),
+      ]
+    }
+    for (state, width) in entries {
       let badge = LinkMenuBadge(rootView: LinkMenuGlyph(state: state, panel: image))
       badge.attach(to: button)
       button.layoutSubtreeIfNeeded()
       #expect(badge.hitTest(.zero) == nil)
-      let width: CGFloat =
-        switch state {
-        case .receiving: 38
-        case .secureInput: 32
-        case .paused: 30
-        default: 18
-        }
       #expect(badge.frame.width == width)
-      #expect(badge.frame.height == (state == .receiving ? 22 : 18))
+      #expect(badge.frame.height == (state.mode == .receiving ? 22 : 18))
       #expect(badge.frame.midY == button.bounds.midY)
       #expect(button.image?.size == badge.frame.size)
       #expect(button.bounds.contains(badge.frame))

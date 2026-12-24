@@ -33,6 +33,8 @@ final class InputRelay {
   var send: (UUID, Message) -> Void = { _, _ in }
   var changed: () -> Void = {}
   var interrupted: () -> Void = {}
+  var secureInput: () -> Bool = { IsSecureEventInputEnabled() }
+  private var securePeers = Set<UUID>()
   var pauseAll: () -> Void = {}
   var media: (Int, Bool, Bool) -> Bool = { _, _, _ in false }
   var canMirror: () -> Bool = { false }
@@ -74,19 +76,11 @@ final class InputRelay {
   func configure(routes: [TrustedPeer], hosts: Set<UUID>, mediaKeys: Bool) {
     if controlling == nil { cursor.release() }
     if let controlling, !routes.contains(controlling) {
-      if IsSecureEventInputEnabled() {
-        log.notice("Controller released for secure input")
-      } else {
-        log.notice("Controller released after route changed")
-      }
+      log.notice("Controller released after route changed")
       releaseController()
     }
     if let receiving, !hosts.contains(receiving) {
-      if IsSecureEventInputEnabled() {
-        log.notice("Receiver released for secure input")
-      } else {
-        log.notice("Receiver released after route changed")
-      }
+      log.notice("Receiver released after route changed")
       releaseReceiver()
     }
     let reinstall =
@@ -117,7 +111,15 @@ final class InputRelay {
     }
   }
 
+  func updateKeyboard(localSecure: Bool, securePeers: Set<UUID>) {
+    self.securePeers = securePeers
+    if let receiving, localSecure || securePeers.contains(receiving) {
+      target.releaseKeyboard()
+    }
+  }
+
   func stop() {
+    securePeers.removeAll()
     configure(routes: [], hosts: [], mediaKeys: false)
   }
 
@@ -127,11 +129,7 @@ final class InputRelay {
       restore(localFraction)
     }
     if receiving == id {
-      if IsSecureEventInputEnabled() {
-        log.notice("Receiver released for secure input")
-      } else {
-        log.notice("Receiver released after peer became unavailable")
-      }
+      log.notice("Receiver released after peer became unavailable")
       releaseReceiver()
     }
   }
@@ -199,6 +197,14 @@ final class InputRelay {
       return
     }
     guard receiving == id, target.active else { return }
+    // Check again at delivery. A password field can gain focus while input is in flight.
+    if secureInput() || securePeers.contains(id) {
+      target.releaseKeyboard()
+      switch message {
+      case .key, .media: return
+      default: break
+      }
+    }
     switch message {
     case .leave:
       log.notice("Receiver released at controller request")
@@ -230,14 +236,39 @@ final class InputRelay {
       && flags.intersection(relevant) == [.maskCommand, .maskControl, .maskAlternate]
   }
 
+  @discardableResult
+  private func checkPauseShortcut(_ event: CGEvent) -> Bool {
+    let code = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
+    guard Self.isPauseShortcut(code, flags: event.flags) else { return false }
+    releaseController()
+    Task { @MainActor [weak self] in self?.pauseAll() }
+    return true
+  }
+
+  enum KeyboardAction { case local, suppress, forward }
+
+  // Leave local secure entry entirely to macOS. With a remote-only lock, avoid
+  // accidentally typing into a background window on the controlling Mac.
+  static func keyboardAction(localSecure: Bool, remoteSecure: Bool) -> KeyboardAction {
+    if localSecure { return .local }
+    return remoteSecure ? .suppress : .forward
+  }
+
   private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
     if receiving != nil { return false }
-    if IsSecureEventInputEnabled() {
-      if controlling != nil { log.notice("Controller released for secure input") }
-      releaseController()
-      return false
+    let systemKey = type.rawValue == NSEvent.EventType.systemDefined.rawValue
+    let localSecure = secureInput()
+    if systemKey || type == .keyDown || type == .keyUp || type == .flagsChanged {
+      let remoteSecure = controlling.map { securePeers.contains($0.id) } ?? false
+      switch Self.keyboardAction(localSecure: localSecure, remoteSecure: remoteSecure) {
+      case .local: return false
+      case .suppress:
+        if type == .keyDown { checkPauseShortcut(event) }
+        return true
+      case .forward: break
+      }
     }
-    if type.rawValue == NSEvent.EventType.systemDefined.rawValue {
+    if systemKey {
       guard let ns = NSEvent(cgEvent: event), ns.type == .systemDefined,
         ns.subtype.rawValue == NX_SUBTYPE_AUX_CONTROL_BUTTONS,
         let key = LinkMediaKey(data: ns.data1)
@@ -323,12 +354,8 @@ final class InputRelay {
         send(id, .scroll(packet))
       }
     case .keyDown, .keyUp, .flagsChanged:
+      if type == .keyDown && checkPauseShortcut(event) { return true }
       let key = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
-      if type == .keyDown && Self.isPauseShortcut(key, flags: event.flags) {
-        releaseController()
-        Task { @MainActor [weak self] in self?.pauseAll() }
-        return true
-      }
       var down = type == .keyDown
       if type == .flagsChanged {
         guard let pressed = RemotePointer.modifierDown(key, flags: event.flags) else {

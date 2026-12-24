@@ -246,7 +246,7 @@ private struct InputSharing: View {
         PrivacyButton()
       } else if let location = link.secureInputLocation(for: peer) {
         Text(
-          "\(Image(systemName: "lock.fill")) Secure Input on \(location) has paused switching. Switching resumes automatically."
+          "\(Image(systemName: "lock.fill")) Secure Input on \(location) has paused keyboard sharing. You can still move and click the pointer."
         ).supporting()
       } else if !link.inputBlocked {
         if accepting {
@@ -310,7 +310,7 @@ extension LinkModel {
     if pausedAll { return "Paused" }
     if controllingID != nil { return "Controlling" }
     if receivingID != nil { return "Receiving" }
-    if menuStatus.state == .secureInput { return "Secure Input" }
+    if menuStatus.state.lock != nil { return "Secure Input" }
     switch state {
     case .inviting: return "Pairing"
     case .connecting: return "Connecting…"

@@ -217,6 +217,7 @@ struct RemoteKeys {
   }
 
   mutating func release() -> [Stroke] {
+    guard !held.isEmpty else { return [] }
     let reversed = held.reversed()
     let order =
       reversed.filter { Self.modifiers[$0] == nil } + reversed.filter { Self.modifiers[$0] != nil }
@@ -424,8 +425,13 @@ final class RemotePointer {
     for press in cursor.buttons.reversed() {
       button(press.right, down: false, count: press.count)
     }
-    for stroke in keyboard.release() { send(stroke) }
+    releaseKeyboard()
     active = false
+  }
+
+  // End only previously accepted strokes. A drag or scroll can outlive keyboard access.
+  func releaseKeyboard() {
+    for stroke in keyboard.release() { send(stroke) }
   }
 }
 

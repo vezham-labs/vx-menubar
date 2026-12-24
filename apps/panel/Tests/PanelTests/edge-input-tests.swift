@@ -368,6 +368,7 @@ func verticalReturnIgnoresDraggingAndLateralMotion(_ edge: Edge) {
   let target = RemotePointer(
     gestures: receiver, bounds: { remoteArea }, post: { outputs.append($0) })
   let relay = InputRelay(target: target)
+  relay.secureInput = { false }
   let peer = UUID()
   var sent = [Message]()
   relay.send = { id, message in
@@ -418,4 +419,66 @@ func verticalReturnIgnoresDraggingAndLateralMotion(_ edge: Edge) {
   #expect(
     outputs.last(where: { $0.type == .scrollWheel })?.getIntegerValueField(
       .scrollWheelEventScrollPhase) == 8)
+}
+
+@Test @MainActor func protectedKeysStayLocalAndRemoteOnlyLocksDoNotTypeLocally() {
+  #expect(InputRelay.keyboardAction(localSecure: true, remoteSecure: false) == .local)
+  #expect(InputRelay.keyboardAction(localSecure: true, remoteSecure: true) == .local)
+  #expect(InputRelay.keyboardAction(localSecure: false, remoteSecure: true) == .suppress)
+  #expect(InputRelay.keyboardAction(localSecure: false, remoteSecure: false) == .forward)
+}
+
+@Test(arguments: KeyboardLock.allCases)
+@MainActor func secureInputKeepsPointerAndReleasesOnlyHeldKeys(_ lock: KeyboardLock) {
+  var events = [CGEvent]()
+  let target = RemotePointer(bounds: { remoteArea }, post: { events.append($0) })
+  let relay = InputRelay(target: target)
+  let peer = UUID()
+  var secure = false
+  var media = [Int]()
+  relay.secureInput = { secure }
+  relay.media = { key, _, _ in
+    media.append(key)
+    return true
+  }
+  relay.configure(routes: [], hosts: [peer], mediaKeys: false)
+  relay.receive(.enter(0.5, .full), from: peer)
+  relay.receive(.key(56, true, 0, false), from: peer)
+  relay.receive(.key(12, true, 0, false), from: peer)
+  relay.receive(.button(false, true, 1), from: peer)
+  events.removeAll()
+
+  secure = lock.local
+  if lock.remote { relay.updateKeyboard(localSecure: secure, securePeers: [peer]) }
+  // A protected field can gain focus before the next status poll.
+  relay.receive(.key(13, true, 0, false), from: peer)
+  relay.receive(.key(56, true, 0, false), from: peer)
+  relay.receive(.media(2), from: peer)
+  relay.receive(.move(17, 0), from: peer)
+  relay.receive(.button(false, false, 1), from: peer)
+  relay.receive(.scroll(ScrollPacket(x: 0, y: 2)), from: peer)
+  #expect(
+    events.map(\.type) == [.keyUp, .flagsChanged, .leftMouseDragged, .leftMouseUp, .scrollWheel])
+  #expect(events.suffix(3).allSatisfy { $0.flags.isEmpty })
+  #expect(media.isEmpty)
+  #expect(target.active && relay.receiving == peer)
+  relay.receive(.leave(0.5), from: peer)
+  events.removeAll()
+  relay.receive(.enter(0.5, .full), from: peer)
+  relay.receive(.button(false, true, 1), from: peer)
+  relay.receive(.button(false, false, 1), from: peer)
+  relay.receive(.key(12, true, 0, false), from: peer)
+  #expect(events.map(\.type) == [.mouseMoved, .leftMouseDown, .leftMouseUp])
+
+  secure = false
+  relay.updateKeyboard(localSecure: false, securePeers: [])
+  events.removeAll()
+  relay.receive(.key(12, true, 0, true), from: peer)
+  relay.receive(.key(12, true, 0, false), from: peer)
+  relay.receive(.key(12, false, 0, false), from: peer)
+  relay.receive(.media(2), from: peer)
+  #expect(events.map(\.type) == [.keyDown, .keyUp])
+  #expect(media == [2])
+  relay.stop()
+  #expect(relay.receiving == nil && !target.active)
 }

@@ -1,19 +1,32 @@
 import AppKit
 import SwiftUI
 
-enum LinkMenuState: Equatable {
-  case disconnected, connecting, connected, controlling, receiving, paused, secureInput
+enum KeyboardLock: CaseIterable {
+  case local, remote, both
 
-  var activeInput: Bool { self == .controlling || self == .receiving }
-  var hasIndicator: Bool { self != .disconnected }
-  var height: CGFloat { self == .receiving ? 22 : 18 }
+  var local: Bool { self != .remote }
+  var remote: Bool { self != .local }
+}
+
+struct LinkMenuState: Equatable {
+  enum Mode { case disconnected, connecting, connected, controlling, receiving, paused }
+  let mode: Mode
+  var lock: KeyboardLock?
+
+  static let disconnected = Self(mode: .disconnected)
+  static let connecting = Self(mode: .connecting)
+  static let connected = Self(mode: .connected)
+  static let controlling = Self(mode: .controlling)
+  static let receiving = Self(mode: .receiving)
+  static let paused = Self(mode: .paused)
+
+  var activeInput: Bool { mode == .controlling || mode == .receiving }
+  var hasIndicator: Bool { mode != .disconnected }
+  var height: CGFloat { mode == .receiving ? 22 : 18 }
   var width: CGFloat {
-    switch self {
-    case .receiving: 38
-    case .paused: 30
-    case .secureInput: 32
-    default: 18
-    }
+    let base: CGFloat = mode == .receiving ? 38 : mode == .paused ? 30 : 18
+    guard let lock else { return base }
+    return base + (lock.local ? 14 : 0) + (lock.remote ? 26 : 0)
   }
 }
 
@@ -38,7 +51,7 @@ struct LinkMenuGlyph: View {
       .resizable().renderingMode(.template)
       .frame(width: 18, height: 18)
       .overlay {
-        switch state {
+        switch state.mode {
         case .connecting:
           ZStack {
             if !reduceMotion {
@@ -53,12 +66,14 @@ struct LinkMenuGlyph: View {
           .frame(width: 5, height: 5)
           .offset(x: 5.25, y: 5.9)
         case .connected:
-          Circle().fill(.green).frame(width: 4, height: 4).offset(x: 5.25, y: 5.9)
+          if state.lock == nil {
+            Circle().fill(.green).frame(width: 4, height: 4).offset(x: 5.25, y: 5.9)
+          }
         case .controlling:
           arrow.foregroundStyle(mint)
         case .receiving:
           arrow
-        case .disconnected, .paused, .secureInput:
+        case .disconnected, .paused:
           EmptyView()
         }
       }
@@ -74,12 +89,38 @@ struct LinkMenuGlyph: View {
     }
     .stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
     .frame(width: 7.5, height: 3.5)
-    .scaleEffect(x: state == .receiving ? -1 : 1, y: 1)
-    .offset(x: 3.25, y: state == .receiving ? 5.9 : 6.4)
+    .scaleEffect(x: state.mode == .receiving ? -1 : 1, y: 1)
+    .offset(x: 3.25, y: state.mode == .receiving ? 5.9 : 6.4)
+  }
+
+  private func padlock(_ color: Color) -> some View {
+    Image(systemName: "lock.fill")
+      .font(.system(size: 12, weight: .semibold))
+      .foregroundStyle(color)
+      .frame(width: 12)
   }
 
   var body: some View {
-    if state == .receiving {
+    HStack(spacing: 2) {
+      role
+      if let lock = state.lock {
+        if lock.local {
+          padlock(scheme == .dark ? .orange : Color(red: 0.67, green: 0.31, blue: 0))
+        }
+        if lock.remote {
+          let blue = scheme == .dark ? Color(red: 0.34, green: 0.73, blue: 1) : Color.blue
+          Image(systemName: "arrow.right")
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(blue)
+            .frame(width: 10)
+          padlock(blue)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private var role: some View {
+    if state.mode == .receiving {
       let shape = RoundedRectangle(cornerRadius: 6)
       let tint =
         scheme == .dark
@@ -88,7 +129,7 @@ struct LinkMenuGlyph: View {
       let material: Glass = reduceTransparency || contrast == .increased ? .regular : .clear
       glyph
         .foregroundStyle(scheme == .dark ? Color.white : Color(red: 0.05, green: 0.17, blue: 0.16))
-        .frame(width: state.width, height: state.height)
+        .frame(width: 38, height: state.height)
         // macOS 26 can discard the material's tint. Keep the color beneath native glass.
         .glassEffect(material, in: shape)
         .background(tint, in: shape)
@@ -98,14 +139,6 @@ struct LinkMenuGlyph: View {
         Image(systemName: "pause.fill")
           .font(.system(size: 10, weight: .semibold))
           .frame(width: 10)
-      }
-    } else if state == .secureInput {
-      HStack(spacing: 2) {
-        glyph
-        Image(systemName: "lock.fill")
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(scheme == .dark ? Color.orange : Color(red: 0.67, green: 0.31, blue: 0))
-          .frame(width: 12)
       }
     } else {
       glyph
