@@ -5,6 +5,53 @@ import Testing
 @testable import Panel
 
 struct PulseBatteryFlowTests {
+  @Test func graphSeparatesAdapterInputFromIdlePackAndRating() throws {
+    let keys: [String: Any] = [
+      kIOPSCurrentCapacityKey: 95.0, kIOPSMaxCapacityKey: 100.0,
+      kIOPSPowerSourceStateKey: kIOPSACPowerValue, kIOPSIsChargingKey: false,
+    ]
+    let plugged = try #require(
+      PulseNativeBattery(
+        keys: keys, data: nil, cycles: nil, centidegrees: nil,
+        telemetry: ["BatteryPower": 0, "SystemPowerIn": 11800]))
+    var frame = PulseFrame(
+      snapshot: .sample(battery: plugged.info), gpu: nil, speed: nil, connection: nil,
+      thermalState: "normal", processes: [], activity: .init(camera: nil, microphone: nil))
+    frame.sensors = PulseSensors(
+      battery: plugged, batteryVolts: 12, batteryAmps: 0, systemWatts: 9, adapterWatts: 24)
+    var history = PulseHistory()
+    history.append(frame)
+    history.append(frame)
+    #expect(plugged.info.stateLabel == "plugged in, not charging")
+    #expect(frame.supplyPower?.source == .adapter)
+    #expect(history.supply == [11.8, 11.8])
+    #expect(history.power == [0, 0])
+
+    frame.sensors.battery = nil
+    history.append(frame)
+    #expect(frame.supplyPower?.source == .system)
+    #expect(history.supply == [9])
+    frame.sensors.systemWatts = nil
+    history.append(frame)
+    #expect(history.supply.isEmpty)
+    #expect(frame.supplyPower == nil)
+
+    frame.snapshot = .sample(battery: .sample("discharging"))
+    frame.sensors.batteryAmps = -0.5
+    history.append(frame)
+    #expect(frame.supplyPower?.source == .battery)
+    #expect(history.supply == [6])
+  }
+
+  @Test func chargingShowsMeasuredInputAndDischargeIgnoresOldAdapterSamples() {
+    let charging = PulseSupplyPower(status: "charging", input: 21, pack: 10, system: 11)
+    #expect(charging?.watts == 21)
+    let portable = PulseSupplyPower(status: "discharging", input: 21, pack: 5, system: 11)
+    #expect(portable?.watts == 5)
+    #expect(PulseSupplyPower(status: nil, input: 12, pack: 2, system: 10) == nil)
+    #expect(PulseSupplyPower(status: "ac", input: .nan, pack: 0, system: .infinity) == nil)
+  }
+
   @Test func controllerAndPackCanReportDifferentPowerLevels() {
     let flow = PulseBatteryFlow(
       telemetry: [

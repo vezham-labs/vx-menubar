@@ -53,7 +53,7 @@ struct PulseBattery: View {
   let percent: Double
   let frame: PulseFrame
   let history: PulseHistory
-  var minimumHeight: CGFloat?
+  var dashboard = false
   @State private var expanded = false
   @Environment(\.colorSchemeContrast) private var contrast
 
@@ -80,8 +80,11 @@ struct PulseBattery: View {
 
   private var summary: String {
     let time = battery.estimate(to: frame.sensors.chargeLimit) ?? battery.timeEstimate
-    let power = frame.batteryWatts.flatMap { $0 >= 0.05 ? String(format: "%.1f W", $0) : nil }
-    return [battery.stateLabel, power, time, frame.lowPower ? "low power" : nil]
+    let supply = frame.supplyPower
+    var state = battery.stateLabel
+    if supply?.source == .battery { state = nil }
+    if supply?.source == .adapter && state == "plugged in, not charging" { state = "not charging" }
+    return [supply?.label, state, time, frame.lowPower ? "low power" : nil]
       .compactMap { $0 }.joined(separator: " · ")
   }
 
@@ -90,7 +93,7 @@ struct PulseBattery: View {
       Button {
         expanded.toggle()
       } label: {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: dashboard ? 3 : 4) {
           HStack(spacing: 6) {
             Image(
               systemName: charging
@@ -105,8 +108,12 @@ struct PulseBattery: View {
               .font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit()
               .layoutPriority(1)
           }
+          if dashboard && frame.supplyPower != nil {
+            PulseTrend(series: history.supply, color: .mint, autoscale: true, shaded: true)
+              .frame(height: 15).accessibilityHidden(true)
+          }
           if !summary.isEmpty {
-            Text(summary).font(.caption).lineLimit(1).minimumScaleFactor(0.85)
+            Text(summary).font(.caption).monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
           }
           let overview = battery.overview(
             limit: frame.sensors.chargeLimit, adapter: frame.sensors.adapterWatts)
@@ -115,8 +122,8 @@ struct PulseBattery: View {
               .lineLimit(2).minimumScaleFactor(0.9).fixedSize(horizontal: false, vertical: true)
           }
         }
-        .padding(.horizontal, 15).padding(.vertical, 10)
-        .frame(minHeight: minimumHeight, alignment: .leading)
+        .padding(.horizontal, 15).padding(.vertical, dashboard ? 7 : 10)
+        .frame(minHeight: dashboard ? PulseTiles.rowHeight : nil, alignment: .leading)
         .contentShape(PanelView.cardShape)
         .background {
           GeometryReader { proxy in

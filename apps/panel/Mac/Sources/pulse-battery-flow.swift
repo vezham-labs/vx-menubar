@@ -35,3 +35,37 @@ struct PulseBatteryFlow: Sendable {
     }
   }
 }
+
+// vx-bot/NOTE: The graph follows the measured supply. Never plot a rated
+// adapter capacity or connect two different power sources with a line.
+struct PulseSupplyPower: Sendable {
+  enum Source: String, Sendable {
+    case adapter = "from adapter"
+    case battery = "from battery"
+    case system = "system load"
+  }
+
+  let source: Source
+  let watts: Double
+  var label: String { String(format: "%.1f W ", watts) + source.rawValue }
+
+  init?(status: String?, input: Double?, pack: Double?, system: Double?) {
+    switch status?.lowercased() {
+    case "discharging":
+      guard let pack, pack.isFinite, pack >= 0 else { return nil }
+      source = .battery
+      watts = pack
+    case "ac", "ac attached", "charging", "charged":
+      if let input, input.isFinite, input > 0 {
+        source = .adapter
+        watts = input
+      } else if let system, system.isFinite, system > 0 {
+        source = .system
+        watts = system
+      } else {
+        return nil
+      }
+    default: return nil
+    }
+  }
+}

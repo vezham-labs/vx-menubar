@@ -44,7 +44,7 @@ struct PulseExtraReadingsTests {
     func label(_ state: String) -> String? {
       PulseSnapshot.Battery.sample(state).stateLabel
     }
-    #expect(label("AC") == "on power adapter")
+    #expect(label("AC") == "plugged in, not charging")
     #expect(label("charging") == "charging")
     #expect(label("discharging") == "on battery")
     #expect(label("") == nil)

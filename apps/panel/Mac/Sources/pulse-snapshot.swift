@@ -73,7 +73,7 @@ struct PulseSnapshot: Sendable {
         !state.isEmpty
       else { return nil }
       switch state {
-      case "ac", "ac attached": return "on power adapter"
+      case "ac", "ac attached": return "plugged in, not charging"
       case "discharging": return "on battery"
       default: return state
       }
@@ -146,6 +146,13 @@ struct PulseFrame: Sendable {
     return snapshot.temperature
   }
 
+  var supplyPower: PulseSupplyPower? {
+    let flow = sensors.battery?.flow
+    return PulseSupplyPower(
+      status: snapshot.batteries?.first?.status, input: flow?.adapterWatts,
+      pack: batteryWatts ?? flow?.batteryWatts.map { abs($0) }, system: sensors.systemWatts)
+  }
+
   var batteryWatts: Double? {
     if let volts = sensors.batteryVolts, let amps = sensors.batteryAmps {
       return abs(volts * amps)
@@ -190,6 +197,8 @@ struct PulseHistory {
   private(set) var diskLoad = PulseDiskLoad()
   private(set) var cpuLoad = PulseCPUAdvisory()
   private(set) var power = [Double]()
+  private(set) var supply = [Double]()
+  private var supplySource: PulseSupplyPower.Source?
   private var temperatures = [(ContinuousClock.Instant, Double)]()
   private var sensor: String?
   var peak: Double? { temperatures.map { $0.1 }.max() }
@@ -204,6 +213,12 @@ struct PulseHistory {
     diskLoad.append(frame.snapshot.diskIo, at: time)
     cpuLoad.append(frame.snapshot.cpu?.usage, at: time)
     Self.add(frame.batteryWatts, to: &power)
+    let input = frame.supplyPower
+    if input?.source != supplySource {
+      supply.removeAll(keepingCapacity: true)
+      supplySource = input?.source
+    }
+    Self.add(input?.watts, to: &supply)
     Self.add(frame.snapshot.memory?.usedPercent, to: &memory)
     Self.add(frame.gpu, to: &gpu)
     Self.add(frame.speed?.download, to: &download)

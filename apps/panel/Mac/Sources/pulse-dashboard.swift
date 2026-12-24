@@ -67,7 +67,7 @@ private struct PulseDashboard: View {
                   if let battery = frame.snapshot.batteries?.first, let percent = battery.percent {
                     PulseBattery(
                       battery: battery, percent: percent, frame: frame, history: pulse.history,
-                      minimumHeight: PulseTiles.rowHeight)
+                      dashboard: true)
                   }
                 }.frame(width: min(364, max(312, size.size.width * 0.32)))
                 PulseTiles(
