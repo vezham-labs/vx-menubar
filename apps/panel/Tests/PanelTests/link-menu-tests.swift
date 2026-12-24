@@ -86,22 +86,30 @@ struct LinkMenuTests {
     #expect(selection(.connecting) == .link(.connecting))
     #expect(selection(.connected) == .link(.connected))
     #expect(selection(.disconnected) == .panel)
-    #expect(selection(.paused) == .panel)
+    #expect(selection(.paused) == .link(.paused))
   }
 
   @Test func badgeReservesItsOwnSpaceAndButtonOwnsInput() {
     let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 140, height: 24))
     let image = NSImage(size: NSSize(width: 18, height: 18))
     for state: LinkMenuState in [
-      .connecting, .connected, .controlling, .receiving, .secureInput, .connected,
+      .connecting, .connected, .paused, .controlling, .receiving, .secureInput, .connected,
     ] {
       let badge = LinkMenuBadge(rootView: LinkMenuGlyph(state: state, panel: image))
       badge.attach(to: button)
       button.layoutSubtreeIfNeeded()
       #expect(badge.hitTest(.zero) == nil)
-      let width: CGFloat = state == .receiving ? 38 : state == .secureInput ? 32 : 18
+      let width: CGFloat =
+        switch state {
+        case .receiving: 38
+        case .secureInput: 32
+        case .paused: 30
+        default: 18
+        }
       #expect(badge.frame.width == width)
-      #expect(button.image?.size.width == badge.frame.width)
+      #expect(badge.frame.height == (state == .receiving ? 22 : 18))
+      #expect(badge.frame.midY == button.bounds.midY)
+      #expect(button.image?.size == badge.frame.size)
       #expect(button.bounds.contains(badge.frame))
       badge.removeFromSuperview()
       #expect(badge.superview == nil)

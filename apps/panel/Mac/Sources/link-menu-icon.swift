@@ -5,10 +5,12 @@ enum LinkMenuState: Equatable {
   case disconnected, connecting, connected, controlling, receiving, paused, secureInput
 
   var activeInput: Bool { self == .controlling || self == .receiving }
-  var hasIndicator: Bool { self != .disconnected && self != .paused }
+  var hasIndicator: Bool { self != .disconnected }
+  var height: CGFloat { self == .receiving ? 22 : 18 }
   var width: CGFloat {
     switch self {
     case .receiving: 38
+    case .paused: 30
     case .secureInput: 32
     default: 18
     }
@@ -73,7 +75,7 @@ struct LinkMenuGlyph: View {
     .stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
     .frame(width: 7.5, height: 3.5)
     .scaleEffect(x: state == .receiving ? -1 : 1, y: 1)
-    .offset(x: 3.25, y: 6.4)
+    .offset(x: 3.25, y: state == .receiving ? 5.9 : 6.4)
   }
 
   var body: some View {
@@ -86,11 +88,17 @@ struct LinkMenuGlyph: View {
       let material: Glass = reduceTransparency || contrast == .increased ? .regular : .clear
       glyph
         .foregroundStyle(scheme == .dark ? Color.white : Color(red: 0.05, green: 0.17, blue: 0.16))
-        .frame(width: state.width)
-        .frame(maxHeight: 25)
+        .frame(width: state.width, height: state.height)
         // macOS 26 can discard the material's tint. Keep the color beneath native glass.
         .glassEffect(material, in: shape)
         .background(tint, in: shape)
+    } else if state == .paused {
+      HStack(spacing: 2) {
+        glyph
+        Image(systemName: "pause.fill")
+          .font(.system(size: 10, weight: .semibold))
+          .frame(width: 10)
+      }
     } else if state == .secureInput {
       HStack(spacing: 2) {
         glyph
@@ -116,14 +124,14 @@ final class LinkMenuBadge: NSHostingView<LinkMenuGlyph> {
     setAccessibilityElement(false)
     button.addSubview(self)
     let width = rootView.state.width
-    let spacer = NSImage(size: NSSize(width: width, height: 18))
+    let spacer = NSImage(size: NSSize(width: width, height: rootView.state.height))
     spacer.accessibilityDescription = "Panel"
     button.image = spacer
     NSLayoutConstraint.activate([
       trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -6),
       centerYAnchor.constraint(equalTo: button.centerYAnchor),
       widthAnchor.constraint(equalToConstant: width),
-      heightAnchor.constraint(equalTo: button.heightAnchor, constant: -2),
+      heightAnchor.constraint(equalToConstant: rootView.state.height),
     ])
   }
 }
