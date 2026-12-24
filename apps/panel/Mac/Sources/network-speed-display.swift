@@ -2,7 +2,9 @@ import AppKit
 
 @MainActor
 final class NetworkSpeedDisplay {
-  private weak var button: NSStatusBarButton?
+  private weak var item: NSStatusItem?
+  private var button: NSStatusBarButton? { item?.button }
+  private var readingWidth: CGFloat = 0
   private var sampling: Task<Void, Never>?
   var onCPU: ((Double?) -> Void)?
   private var currentMetrics: [PulseMetric] = []
@@ -13,8 +15,22 @@ final class NetworkSpeedDisplay {
   private var lastSpeed: NetworkSpeed?
   private var lastSample: PulseMenuSample?
 
-  init(button: NSStatusBarButton) {
-    self.button = button
+  init(item: NSStatusItem) {
+    self.item = item
+  }
+
+  // Fixed outer insets match the hosted Panel and Pulse icons. The attributed
+  // title already reserves the space between the readings and the icon.
+  static func length(readings: CGFloat, icon: CGFloat?) -> CGFloat {
+    guard readings > 0 else { return NSStatusItem.variableLength }
+    return ceil(readings) + 2 * 6 + (icon.map { $0 + 2 } ?? 0)
+  }
+
+  private func fit() {
+    guard let item, let button else { return }
+    let icon = button.imagePosition == .imageTrailing ? button.image?.size.width : nil
+    let length = Self.length(readings: currentSpeed ? readingWidth : 0, icon: icon)
+    if item.length != length { item.length = length }
   }
 
   deinit { sampling?.cancel() }
@@ -34,6 +50,8 @@ final class NetworkSpeedDisplay {
     if positionChanged { button?.imagePosition = position }
     guard currentSpeed != enabled || currentMetrics != selected || animating != animate else {
       if (positionChanged || styleChanged) && text { render() }
+      // Role and lock changes can resize just the trailing icon.
+      fit()
       return
     }
     currentSpeed = enabled
@@ -52,6 +70,7 @@ final class NetworkSpeedDisplay {
       button?.title = ""
       button?.setAccessibilityValue(nil)
     }
+    fit()
     guard text || animate else { return }
     sampling = Task.detached(priority: .utility) { [weak self] in
       var network = NetworkSpeedSampler()
@@ -84,6 +103,8 @@ final class NetworkSpeedDisplay {
       trailingIcon: button.imagePosition == .imageTrailing, colors: colors, layout: layout)
     guard !button.attributedTitle.isEqual(to: title) else { return }
     button.attributedTitle = title
+    readingWidth = title.size().width
+    fit()
     button.setAccessibilityValue(
       Self.spokenReadings(
         lastSample, metrics: currentMetrics, speed: lastSpeed, withSpeed: currentSpeed))

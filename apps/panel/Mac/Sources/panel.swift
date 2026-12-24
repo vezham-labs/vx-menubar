@@ -55,7 +55,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     self.item = item
     guard let button = item.button else { return }
-    networkSpeed = NetworkSpeedDisplay(button: button)
+    networkSpeed = NetworkSpeedDisplay(item: item)
     networkSpeed?.onCPU = { [weak self] load in
       guard let self else { return }
       lastCPU = load

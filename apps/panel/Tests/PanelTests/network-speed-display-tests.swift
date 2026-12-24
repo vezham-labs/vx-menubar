@@ -20,6 +20,28 @@ import Testing
     }
   }
 
+  @Test func speedAndEveryLinkBadgeFitWithoutChangingTheOuterInsets() throws {
+    for rate in [0.0, 999, 999_000, 9_990_000, 999_000_000, 999_000_000_000] {
+      let speed = NetworkSpeed(download: rate, upload: 0)
+      let title = NetworkSpeedDisplay.readings(
+        nil, metrics: [], speed: speed, withSpeed: true, trailingIcon: true)
+      let font = try #require(title.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+      let width = (speed.downloadText as NSString).size(withAttributes: [.font: font]).width
+      #expect(width <= 46)
+      #expect(abs(title.size().width - 50) < 0.1)
+      for mode: LinkMenuState.Mode in [.connected, .controlling, .receiving] {
+        for lock: KeyboardLock? in [nil, .local, .remote, .both] {
+          let state = LinkMenuState(mode: mode, lock: lock)
+          let length = NetworkSpeedDisplay.length(readings: title.size().width, icon: state.width)
+          #expect(length == 64 + state.width)
+        }
+      }
+    }
+    #expect(NetworkSpeed(download: 9_999_999, upload: 0).downloadText == "10 MB/s")
+    #expect(NetworkSpeedDisplay.length(readings: 46, icon: nil) == 58)
+    #expect(NetworkSpeedDisplay.length(readings: 0, icon: 18) == NSStatusItem.variableLength)
+  }
+
   @Test func trailingIconAddsFourPointsWithoutChangingColumns() throws {
     for metrics: [PulseMetric] in [
       [], [.processor], [.processor, .memory], [.processor, .memory, .gpu],

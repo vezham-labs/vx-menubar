@@ -102,7 +102,8 @@ extension NetworkSpeedDisplay {
     // vx-bot/NOTE: Fixed column ends keep adjacent status items still as values change.
     var right: CGFloat = 0
     if withSpeed {
-      right = 49
+      // 999 MB/s is the widest three-digit rate at 9.5 pt.
+      right = 46
       style.addTabStop(NSTextTab(textAlignment: .right, location: right))
       rows[0] = "\t" + (speed?.downloadText ?? "—")
       rows[1] = "\t" + (speed?.uploadText ?? "—")

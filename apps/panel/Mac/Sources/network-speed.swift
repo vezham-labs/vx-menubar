@@ -16,7 +16,7 @@ struct NetworkSpeed: Equatable, Sendable {
       value /= 1_000
       unit = next
     }
-    let digits = value < 10 && unit != "B/s" ? "%.1f" : "%.0f"
+    let digits = value < 9.95 && unit != "B/s" ? "%.1f" : "%.0f"
     return String(format: digits, value) + " " + unit
   }
 }
