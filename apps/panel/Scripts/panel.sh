@@ -21,9 +21,10 @@ const {core} = parse(readFileSync('vx.app.yaml', 'utf8'))
 const {targets: {macos}} = parse(readFileSync('vx.deploy.yaml', 'utf8'))
 console.log(JSON.stringify({
   CFBundleExecutable: 'Panel', CFBundleIdentifier: macos.bundleIdentifier,
-  CFBundleName: core.name, CFBundleDisplayName: core.shortName,
+  CFBundleName: core.shortName, CFBundleDisplayName: core.shortName,
   CFBundleShortVersionString: String(core.version), CFBundleVersion: '1',
   CFBundleIconFile: 'Panel', CFBundlePackageType: 'APPL', LSUIElement: true,
+  LSApplicationCategoryType: 'public.app-category.utilities',
   LSMinimumSystemVersion: macos.deploymentTarget, NSHighResolutionCapable: true,
   NSBonjourServices: ['_vx-panel._tcp'],
   NSLocalNetworkUsageDescription: 'Find Macs for Link and reconnect to your trusted Macs on the local network.'

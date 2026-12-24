@@ -6,7 +6,9 @@ Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. 
 
 | Field                      | Value                                                                             |
 | -------------------------- | --------------------------------------------------------------------------------- |
-| App name / short name      | Vezham Panel / Panel                                                              |
+| App Store name             | Vezham Panel                                                                      |
+| Mac short name             | Panel                                                                             |
+| Mac bundle category        | Utilities                                                                         |
 | Developer team             | Vezham Technologies Private Limited (`P9W66784XL`)                                |
 | Explicit bundle ID         | `app.vezham.panel`                                                                |
 | App Store Connect Apple ID | [6851804112](https://appstoreconnect.apple.com/apps/6851804112/distribution/info) |
@@ -14,7 +16,9 @@ Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. 
 | Platform                   | macOS only, minimum macOS 26                                                      |
 | Primary language           | English (U.S.) (`en-US`)                                                          |
 
-The App Store Connect record was created with Full Access and a 1.0 draft in **Prepare for Submission**. [vx.app.yaml](vx.app.yaml) sets the version of the local build. [vx.deploy.yaml](vx.deploy.yaml) records the store identifiers and the macOS release settings. Development builds use Apple Development signing. [Direct distribution](HEADLESS.md#direct-distribution) uses Developer ID and notarization without submitting a Mac App Store build.
+The Mac uses `core.shortName` from [vx.app.yaml](vx.app.yaml) for both `CFBundleName` and `CFBundleDisplayName`. The full name stays in `core.name` and App Store Connect.
+
+The App Store Connect record was created with Full Access and a 1.0 draft in **Prepare for Submission**. `core.version` sets the version of the local build. [vx.deploy.yaml](vx.deploy.yaml) records the store identifiers and the macOS release settings. Development builds use Apple Development signing. [Direct distribution](HEADLESS.md#direct-distribution) uses Developer ID and notarization without submitting a Mac App Store build.
 
 ## Local build
 

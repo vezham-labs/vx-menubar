@@ -110,7 +110,7 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     let title =
       attention
       ? "Panel • Review transfer"
-      : (model.link.state == .idle ? "Vezham Panel" : "Panel • Link enabled")
+      : (model.link.state == .idle ? "Panel" : "Panel • Link enabled")
     let help = model.showNetworkSpeed ? title + "\nDownload on top, upload below" : title
     if item.button?.toolTip != help { item.button?.toolTip = help }
     let icon = options.showIcon || (options.metrics.isEmpty && !model.showNetworkSpeed)

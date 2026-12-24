@@ -42,6 +42,10 @@ identity=$(signing_identity)
 sign_panel "$staged"
 
 if [[ "$task" == check-signing ]]; then
+  for key in CFBundleName CFBundleDisplayName; do
+    [[ "$(plutil -extract "$key" raw "$staged/Contents/Info.plist")" == "$productName" ]] \
+      || fail "$key must match the short product name $productName."
+  done
   next="$(dirname "$staged")/Next.app"
   ditto "$staged" "$next"
   plutil -replace CFBundleVersion -string 2 "$next/Contents/Info.plist"
