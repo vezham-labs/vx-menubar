@@ -82,7 +82,7 @@ final class PulseModel: ObservableObject {
     job?.cancel()
     job = nil
     frame = nil
-    history = PulseHistory()
+    history.endSession()
   }
 }
 

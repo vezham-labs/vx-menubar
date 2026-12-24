@@ -39,6 +39,12 @@ extension PulseFrame {
   var cpuHelp: String {
     let cpu = snapshot.cpu
     var lines = [cpu?.perCoreEstimated == true ? "Estimated per-core usage" : "Per-core usage"]
+    if let die = sensors.dieTemperature {
+      lines.append(String(format: "Highest PMU die sensor %.1f°C", die))
+    }
+    if let cpu = sensors.cpuTemperature {
+      lines.append(String(format: "CPU sensor average %.1f°C", cpu))
+    }
     if let load = cpu?.load1, load.isFinite, load >= 0 {
       lines.append(String(format: "1-minute load %.2f", load))
     }

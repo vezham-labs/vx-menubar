@@ -48,7 +48,7 @@ struct PulseTiles: View {
     let efficiency = min(cpu?.perCore?.count ?? 0, max(0, cpu?.eCoreCount ?? 0))
     return PulseTile(
       title: "CPU", icon: "cpu", tint: .mint,
-      detail: positiveTemperature(frame.sensors.cpuTemperature ?? snapshot.thermal?.cpuTemp),
+      detail: positiveTemperature(frame.processorTemperature),
       reading: cpu?.displayedUsage.map { "\($0)%" } ?? "—", caption: caption
     ) {
       HStack(alignment: .bottom, spacing: 3) {
@@ -143,12 +143,13 @@ struct PulseTiles: View {
   private var thermal: some View {
     let temp = frame.temperature
     let peak = temp == nil ? nil : history.peak.map { "5-min peak " + positiveTemperature($0) }
+    let source = frame.thermalState == "fair" ? "macOS fair" : temp?.sensor
     return PulseTile(
       title: "Thermal", icon: "thermometer.medium", tint: .mint,
-      detail: temp == nil ? "" : frame.thermalState,
+      detail: temp == nil ? "" : frame.temperatureBand,
       reading: temp.map { positiveTemperature($0.degrees) } ?? frame.thermalState,
-      caption: temp.map { [$0.sensor, peak].compactMap { $0 }.joined(separator: " · ") }
-        ?? "macOS thermal state"
+      caption: temp == nil
+        ? "macOS thermal state" : [source, peak].compactMap { $0 }.joined(separator: " · ")
     ) {
       if let temp {
         ProgressView(value: min(100, temp.degrees), total: 100)
@@ -156,7 +157,7 @@ struct PulseTiles: View {
       }
     }
     .help(
-      [snapshot.hardware?.cpuModel, temp?.sensor, frame.thermalState, peak]
+      [snapshot.hardware?.cpuModel, temp?.sensor, "macOS pressure \(frame.thermalState)", peak]
         .compactMap { $0 }.joined(separator: " · "))
   }
 

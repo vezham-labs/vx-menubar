@@ -30,6 +30,11 @@ struct PulseThermometer {
   private let client: IOHIDEventSystemClient
   private let sensors: [IOHIDServiceClient]
   private let gpuSensors: [IOHIDServiceClient]
+  private let dieSensors: [IOHIDServiceClient]
+
+  static func isDieSensor(_ name: String) -> Bool {
+    name.wholeMatch(of: /PMU2? tdie[0-9]+/) != nil
+  }
 
   init?() {
     guard let client = Self.create?(kCFAllocatorDefault)?.takeRetainedValue(),
@@ -42,6 +47,7 @@ struct PulseThermometer {
     self.client = client
     var cpu = [IOHIDServiceClient]()
     var gpu = [IOHIDServiceClient]()
+    var die = [IOHIDServiceClient]()
     for service in services {
       guard let name = IOHIDServiceClientCopyProperty(service, "Product" as CFString) as? String
       else { continue }
@@ -49,24 +55,35 @@ struct PulseThermometer {
         cpu.append(service)
       } else if name.hasPrefix("GPU MTR Temp Sensor") {
         gpu.append(service)
+      } else if Self.isDieSensor(name) {
+        die.append(service)
       }
     }
     sensors = cpu
     gpuSensors = gpu
+    dieSensors = die
   }
 
   func read() -> Double? { average(sensors) }
   func readGPU() -> Double? { average(gpuSensors) }
 
   private func average(_ sensors: [IOHIDServiceClient]) -> Double? {
-    guard let event = Self.event, let value = Self.value else { return nil }
+    let degrees = readings(sensors)
+    return degrees.isEmpty ? nil : degrees.reduce(0, +) / Double(degrees.count)
+  }
+
+  // vx-bot/NOTE: Keep the PMU die reading separate from the CPU core mean
+  // that feeds health scoring. Ignore calibration and device channels.
+  func readDie() -> Double? { readings(dieSensors).max() }
+
+  private func readings(_ sensors: [IOHIDServiceClient]) -> [Double] {
+    guard let event = Self.event, let value = Self.value else { return [] }
     let temperature: UInt32 = 15
-    let degrees = sensors.compactMap { sensor -> Double? in
+    return sensors.compactMap { sensor -> Double? in
       guard let sample = event(sensor, temperature, nil, 0)?.takeRetainedValue() else { return nil }
       let celsius = value(sample, temperature << 16)
       return (1...130).contains(celsius) ? celsius : nil
     }
-    return degrees.isEmpty ? nil : degrees.reduce(0, +) / Double(degrees.count)
   }
 }
 

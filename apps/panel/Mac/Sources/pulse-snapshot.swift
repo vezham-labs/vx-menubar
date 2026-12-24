@@ -142,8 +142,23 @@ struct PulseFrame: Sendable {
   var lowPower = false
 
   var temperature: (sensor: String, degrees: Double)? {
-    if let degrees = sensors.cpuTemperature, degrees > 0 { return ("CPU", degrees) }
+    if let die = sensors.dieTemperature, (1...130).contains(die) { return ("PMU die", die) }
+    if let degrees = sensors.cpuTemperature, (1...130).contains(degrees) { return ("CPU", degrees) }
     return snapshot.temperature
+  }
+
+  var processorTemperature: Double? {
+    guard let t = temperature, t.sensor == "PMU die" || t.sensor == "CPU" else { return nil }
+    return t.degrees
+  }
+
+  // Thermal pressure is a macOS system assessment, independent of the
+  // temperature band. Never suppress serious or critical system pressure.
+  var temperatureBand: String {
+    guard let degrees = processorTemperature, thermalState == "normal" || thermalState == "fair"
+    else { return thermalState }
+    if degrees > 95 { return "hot" }
+    return degrees > 85 ? "warm" : "normal"
   }
 
   var supplyPower: PulseSupplyPower? {
@@ -203,13 +218,22 @@ struct PulseHistory {
   private var sensor: String?
   var peak: Double? { temperatures.map { $0.1 }.max() }
 
+  // Keep only timestamped thermal samples when both views close. The
+  // next live frame expires old samples before the dashboard is published.
+  mutating func endSession() {
+    var fresh = Self()
+    fresh.temperatures = temperatures
+    fresh.sensor = sensor
+    self = fresh
+  }
+
   mutating func append(_ frame: PulseFrame, at time: ContinuousClock.Instant = .now) {
     if let temp = frame.temperature {
       if sensor != temp.sensor { temperatures.removeAll(keepingCapacity: true) }
       sensor = temp.sensor
       temperatures.append((time, temp.degrees))
     }
-    temperatures.removeAll { $0.0.duration(to: time) >= .seconds(300) }
+    temperatures.removeAll { $0.0 > time || $0.0.duration(to: time) >= .seconds(300) }
     diskLoad.append(frame.snapshot.diskIo, at: time)
     cpuLoad.append(frame.snapshot.cpu?.usage, at: time)
     Self.add(frame.batteryWatts, to: &power)

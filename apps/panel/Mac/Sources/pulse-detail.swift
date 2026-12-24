@@ -48,6 +48,9 @@ struct PulseDetails: View {
       }
       row("disk read", PulseFormat.transfer(frame.snapshot.diskIo?.readRate))
       row("disk write", PulseFormat.transfer(frame.snapshot.diskIo?.writeRate))
+      row("macOS thermal pressure", frame.thermalState)
+      row("PMU die · highest", sensors.dieTemperature.map { String(format: "%.1f°C", $0) })
+      row("CPU average · health", sensors.cpuTemperature.map { String(format: "%.1f°C", $0) })
       if let temp = frame.temperature, let peak = history.peak {
         row(temp.sensor + " peak · last 5 min", String(format: "%.1f°C", peak))
       }
