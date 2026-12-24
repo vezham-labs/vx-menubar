@@ -176,6 +176,8 @@ Use **Panel Settings → Link** or the saved Mac’s **Screen Sharing → Set Up
 6. If Screen Sharing asks you to sign in, use the remote Mac’s account. Choose **Remember password** if you want Apple to save that connection on the controlling Mac. The hostname and IPv6 address can each require this once. A new address or network interface can cause another prompt.
 7. If you see the remote Mac’s lock screen, sign in there too. This step opens the desktop. Panel does not enter your password into the remote screen.
 
+Choose **Sharing type** on each Mac’s Link card or during setup. **Standard** is the default. **High Performance** requests one virtual display on supported Macs. **Ask Every Time** leaves the choice to Apple’s Screen Sharing app. Changes apply to the next manual or automatic connection. The two presets use undocumented Screen Sharing URL options. If macOS ignores them, use Apple’s chooser. You still sign in manually at the lock screen.
+
 Panel keeps the encrypted password and a wrapped Secure Enclave key in a separate local Keychain item. The controlling Mac needs a Secure Enclave. Panel never puts the password in an SSH argument, a connection URL or a preference. **Edit → Remove Login** removes the stored credential. Forgetting the Mac removes it too. Update the saved login after changing the remote password.
 
 Panel checks briefly when Link disconnects, starts or resumes, and when the saved hostname advertises a new address. If a check times out or you cancel approval, use **Open Screen Sharing**. Pausing Link or locking the controlling Mac cancels the check. A changed or missing host key stops the connection. Verify the Mac independently before setting it up again. This feature cannot turn on a powered-off Mac.

@@ -1,6 +1,30 @@
 import Foundation
 import Network
 
+enum ScreenSharingMode: String, CaseIterable, Codable, Sendable {
+  case standard
+  case highPerformance
+  case askEveryTime
+
+  var title: String {
+    switch self {
+    case .standard: "Standard"
+    case .highPerformance: "High Performance"
+    case .askEveryTime: "Ask Every Time"
+    }
+  }
+
+  // vx-bot/NOTE: These are Screen Sharing's session URL options. Leave the URL
+  // unqualified for Apple's chooser. macOS can ignore undocumented options.
+  var queryItems: [URLQueryItem]? {
+    guard self != .askEveryTime else { return nil }
+    return [
+      URLQueryItem(name: "quality", value: self == .standard ? "adaptive" : "high"),
+      URLQueryItem(name: "numVirtualDisplays", value: self == .standard ? "0" : "1"),
+    ]
+  }
+}
+
 enum SharingRoute: Sendable, Equatable {
   case ipv4(IPv4Address)
   case ipv6(IPv6Address)

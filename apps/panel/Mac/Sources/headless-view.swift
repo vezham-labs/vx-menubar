@@ -1,6 +1,18 @@
 import LinkKit
 import SwiftUI
 
+private struct SharingModePicker: View {
+  @Binding var selection: ScreenSharingMode
+
+  var body: some View {
+    Picker("Sharing type", selection: $selection) {
+      ForEach(ScreenSharingMode.allCases, id: \.self) { mode in
+        Text(mode.title).tag(mode)
+      }
+    }.pickerStyle(.menu)
+  }
+}
+
 struct HeadlessControl: View {
   @ObservedObject var access: HeadlessAccess
   let peer: TrustedPeer
@@ -16,6 +28,12 @@ struct HeadlessControl: View {
       }
       if let mac = access.saved[peer.id] {
         Text("\(mac.user)@\(mac.host)").lineLimit(1).truncationMode(.middle).font(.callout)
+        SharingModePicker(
+          selection: Binding(
+            get: { mac.sharingMode },
+            set: { access.setSharingMode(peer.id, $0) }
+          )
+        ).controlSize(.small).disabled(access.busy.contains(peer.id))
         Toggle(
           "Connect after restart",
           isOn: Binding(
@@ -44,6 +62,7 @@ struct HeadlessSetup: View {
   @State private var user = ""
   @State private var password = ""
   @State private var automatic = true
+  @State private var mode: ScreenSharingMode = .standard
   @State private var failure: String?
   @State private var work: Task<Void, Never>?
 
@@ -58,10 +77,11 @@ struct HeadlessSetup: View {
         TextField("Local hostname", text: $host, prompt: Text("mac-mini.local"))
         TextField("Account name", text: $user)
         SecureField("Remote password", text: $password)
+        SharingModePicker(selection: $mode)
         Toggle("Connect after restart", isOn: $automatic)
       }.textFieldStyle(.roundedBorder).disabled(work != nil)
       Text(
-        "Panel protects this login on this Mac. Approve FileVault unlock with Touch ID or this Mac’s password. Apple Screen Sharing may ask you to sign in separately."
+        "Panel protects this login on this Mac. Approve FileVault unlock with Touch ID or this Mac’s password. Sign in manually at the remote Mac’s lock screen."
       ).supporting()
       if let failure { Text(failure).foregroundStyle(.orange).font(.callout) }
       HStack {
@@ -89,6 +109,7 @@ struct HeadlessSetup: View {
         host = mac.host
         user = mac.user
         automatic = mac.automatic
+        mode = mac.sharingMode
       }
     }
     .onDisappear {
@@ -110,7 +131,8 @@ struct HeadlessSetup: View {
       }
       do {
         try await access.save(
-          id: peer.id, host: address, user: name, password: bytes, automatic: automatic)
+          id: peer.id, host: address, user: name, password: bytes, automatic: automatic,
+          mode: mode)
         access.closeSettings()
       } catch {
         failure =

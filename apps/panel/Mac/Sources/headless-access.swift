@@ -47,13 +47,19 @@ final class HeadlessAccess: ObservableObject {
     window.makeKeyAndOrderFront(nil)
   }
 
-  func save(id: UUID, host: String, user: String, password: Data, automatic: Bool) async throws {
+  func save(
+    id: UUID, host: String, user: String, password: Data, automatic: Bool, mode: ScreenSharingMode
+  ) async throws {
     guard enabled.contains(id) else { throw CancellationError() }
     let probe = try await LoginSSH.check(host: host, user: user)
     try Task.checkCancellation()
     guard enabled.contains(id) else { throw CancellationError() }
-    let mac = HeadlessMac(
-      id: id, host: host, user: user, fingerprint: probe.fingerprint, automatic: automatic)
+    var mac = HeadlessMac(
+      id: id, host: host, user: user, fingerprint: probe.fingerprint, automatic: automatic,
+      preferredSharingMode: mode)
+    if let previous = saved[id], previous.binding == mac.binding {
+      mac.lastSharingHost = previous.lastSharingHost
+    }
     cancel(id)
     try LoginVault.save(password, for: mac)
     saved[id] = mac
@@ -65,6 +71,12 @@ final class HeadlessAccess: ObservableObject {
 
   private func persist() {
     defaults.set(try? JSONEncoder().encode(saved), forKey: Self.storageKey)
+  }
+
+  func setSharingMode(_ id: UUID, _ mode: ScreenSharingMode) {
+    guard let mac = saved[id], !busy.contains(id), mac.sharingMode != mode else { return }
+    saved[id]?.preferredSharingMode = mode
+    persist()
   }
 
   func setAutomatic(_ id: UUID, _ value: Bool) {

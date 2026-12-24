@@ -10,6 +10,9 @@ struct HeadlessMac: Codable, Equatable, Sendable {
   let fingerprint: String
   var automatic: Bool
   var lastSharingHost: String?
+  var preferredSharingMode: ScreenSharingMode?
+
+  var sharingMode: ScreenSharingMode { preferredSharingMode ?? .standard }
 
   static func validHost(_ host: String) -> Bool {
     host.wholeMatch(of: /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local/) != nil
@@ -29,6 +32,7 @@ struct HeadlessMac: Codable, Equatable, Sendable {
     components.scheme = "vnc"
     components.user = user
     components.host = host
+    components.queryItems = sharingMode.queryItems
     return components.url
   }
 }
