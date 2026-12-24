@@ -14,10 +14,13 @@ enum SharingRoute: Sendable, Equatable {
     }
   }
 
+  func sharingHost(for mac: HeadlessMac) -> String {
+    if case .ipv4 = self { return mac.host }
+    return address
+  }
+
   func url(for mac: HeadlessMac) -> URL? {
     guard let url = mac.sharingURL else { return nil }
-    // vx-bot/NOTE: Apple associates saved logins with the hostname. Override it
-    // only when Screen Sharing would otherwise select an unresponsive IPv4 address.
     if case .ipv4 = self { return url }
     guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
     parts.host = "[\(address)]"
@@ -26,6 +29,18 @@ enum SharingRoute: Sendable, Equatable {
 }
 
 enum SharingService {
+  // vx-bot/NOTE: Screen Sharing saves a separate login per destination. A previous
+  // host is only a preference among fresh RFB responses, never a connection target.
+  static func ordered(_ available: [SharingRoute], for mac: HeadlessMac) -> [SharingRoute] {
+    guard let previous = mac.lastSharingHost,
+      let index = available.firstIndex(where: { $0.sharingHost(for: mac) == previous }),
+      index != available.startIndex
+    else { return available }
+    var routes = available
+    routes.insert(routes.remove(at: index), at: 0)
+    return routes
+  }
+
   static func routes(_ host: String) async -> [SharingRoute] {
     async let v4 = greeting(host, version: .v4)
     async let v6 = greeting(host, version: .v6)

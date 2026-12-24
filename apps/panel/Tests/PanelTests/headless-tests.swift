@@ -253,3 +253,45 @@ private let accepted =
     #expect((error as? HeadlessError) == .sharing)
   }
 }
+
+@Test func headlessReusesTheLastScreenSharingHostOnlyWhenItResponds() throws {
+  var mac = HeadlessMac(
+    id: UUID(), host: "lab.local", user: "test", fingerprint: examplePin, automatic: true)
+  let scoped = SharingRoute.ipv6(try #require(IPv6Address("fe80::1%lo0")))
+  let other = SharingRoute.ipv6(try #require(IPv6Address("2001:db8::2")))
+  let available = [exampleRoute, scoped]
+  #expect(SharingService.ordered(available, for: mac) == available)
+  let originalBinding = mac.binding
+  mac.lastSharingHost = scoped.sharingHost(for: mac)
+  let restored = try JSONDecoder().decode(HeadlessMac.self, from: JSONEncoder().encode(mac))
+  #expect(restored.binding == originalBinding)
+  #expect(SharingService.ordered(available, for: restored) == [scoped, exampleRoute])
+  #expect(SharingService.ordered([exampleRoute, other], for: restored) == [exampleRoute, other])
+  #expect(SharingService.ordered([], for: restored).isEmpty)
+  mac.lastSharingHost = exampleRoute.sharingHost(for: mac)
+  #expect(mac.lastSharingHost == mac.host)
+  #expect(SharingService.ordered([scoped, exampleRoute], for: mac) == available)
+  mac.lastSharingHost = "other.local"
+  #expect(SharingService.ordered(available, for: mac) == available)
+}
+
+@Test @MainActor func headlessPreferredIPv6StillRequiresTheSavedHostKey() async throws {
+  let scoped = SharingRoute.ipv6(try #require(IPv6Address("fe80::1%lo0")))
+  let mac = HeadlessMac(
+    id: UUID(), host: "lab.local", user: "test", fingerprint: examplePin,
+    automatic: true, lastSharingHost: scoped.address)
+  var probes = [SharingRoute]()
+  do {
+    try await HeadlessStartup.waitForDesktop(
+      detected: LoginProbe(fingerprint: examplePin, locked: false), fingerprint: examplePin,
+      probe: { route in
+        probes.append(route)
+        return LoginProbe(fingerprint: "changed", locked: false)
+      }, unlock: { Issue.record("Unexpected unlock") },
+      ready: { SharingService.ordered([exampleRoute, scoped], for: mac) })
+    Issue.record("Opened Screen Sharing on a changed host")
+  } catch {
+    #expect((error as? HeadlessError) == .identity)
+  }
+  #expect(probes == [scoped])
+}

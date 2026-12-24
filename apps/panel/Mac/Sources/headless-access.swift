@@ -189,7 +189,8 @@ final class HeadlessAccess: ObservableObject {
           },
           ready: {
             self.messages[id] = "Waiting for Screen Sharing…"
-            return await SharingService.routes(mac.host)
+            let routes = await SharingService.routes(mac.host)
+            return SharingService.ordered(routes, for: mac)
           })
         try Task.checkCancellation()
         guard let url = route.url(for: mac) else { throw HeadlessError.address }
@@ -202,7 +203,17 @@ final class HeadlessAccess: ObservableObject {
         _ = try await NSWorkspace.shared.open(
           [url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
         Self.logger.notice("Opened native Screen Sharing")
-        if !Task.isCancelled { messages[id] = "Screen Sharing opened" }
+        try Task.checkCancellation()
+        if let current = saved[id], current.binding == mac.binding {
+          let host = route.sharingHost(for: mac)
+          if current.lastSharingHost != host {
+            saved[id]?.lastSharingHost = host
+            persist()
+            messages[id] = "If Screen Sharing asks, choose Remember password for this address."
+          } else {
+            messages[id] = "Screen Sharing opened"
+          }
+        }
       } catch {
         if !Task.isCancelled {
           Self.logger.error("Headless connection stopped")

@@ -9,6 +9,7 @@ struct HeadlessMac: Codable, Equatable, Sendable {
   let user: String
   let fingerprint: String
   var automatic: Bool
+  var lastSharingHost: String?
 
   static func validHost(_ host: String) -> Bool {
     host.wholeMatch(of: /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local/) != nil
