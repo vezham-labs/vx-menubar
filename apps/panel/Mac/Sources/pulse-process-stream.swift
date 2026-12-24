@@ -9,11 +9,14 @@ final class PulseProcessStream: Sendable {
     let latest = Mutex<PulseProcessSystem?>(nil)
   }
 
+  // A busy system can delay top beyond the four-second freshness limit.
+  // Let a late report finish before restarting. Never extend a reading's life.
+  private static let stallTimeout = DispatchTimeInterval.seconds(10)
   private let storage = Storage()
   private let task: Task<Void, Never>
 
   init() {
-    task = Task.detached(priority: .utility) { [storage] in
+    task = Task.detached(priority: .medium) { [storage] in
       while !Task.isCancelled {
         try? await Self.read(into: storage)
         if Task.isCancelled { return }
@@ -36,9 +39,9 @@ final class PulseProcessStream: Sendable {
       "-stats", "pid,uid,mem,cpu,power",
     ]
     process.environment = ["LC_ALL": "C"]
-    // Sampling is user-visible while the menu is open. Utility priority
-    // keeps up with the one-second interval without competing with UI work.
-    process.qualityOfService = .utility
+    // Match normal application priority while Pulse is visible. At utility
+    // priority the report can starve behind builds and lose protected rows.
+    process.qualityOfService = .default
     process.standardInput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     let pipe = Pipe()
@@ -52,7 +55,7 @@ final class PulseProcessStream: Sendable {
 
     // vx-bot/NOTE: Sleep between reports. Only the pipe's read source touches
     // its descriptor, including closing it after the last event has finished.
-    let queue = DispatchQueue(label: "app.vezham.panel.process-stream", qos: .utility)
+    let queue = DispatchQueue(label: "app.vezham.panel.process-stream", qos: .default)
     let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
     let timeout = DispatchSource.makeTimerSource(queue: queue)
     let (chunks, writer) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingOldest(8))
@@ -69,7 +72,7 @@ final class PulseProcessStream: Sendable {
     }
     source.setCancelHandler { try? reader.close() }
     timeout.setEventHandler { writer.finish() }
-    timeout.schedule(deadline: .now() + .seconds(5))
+    timeout.schedule(deadline: .now() + stallTimeout)
     timeout.activate()
     source.activate()
     defer {
@@ -90,7 +93,7 @@ final class PulseProcessStream: Sendable {
         storage.latest.withLock { $0 = report }
         // Only accept processes already alive before the measurement.
         started = received
-        timeout.schedule(deadline: .now() + .seconds(5))
+        timeout.schedule(deadline: .now() + stallTimeout)
         includeRates = true
       }
     }

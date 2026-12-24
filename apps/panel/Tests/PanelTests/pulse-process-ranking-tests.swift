@@ -36,8 +36,21 @@ struct PulseProcessRankingTests {
     var reused = [row(8, 50), row(9, 5, start: 2)]
     ranking.update(&reused, at: now + .milliseconds(3500))
     #expect(!reused[1].inOverview)
-    ranking.update(&rows, at: now + .seconds(4))
+    ranking.update(&rows, at: now + .seconds(6))
     #expect(!rows[1].inOverview)
+  }
+
+  @Test func aDelayedUpdateKeepsOnlyTheRankOfAnActiveTask() {
+    let now = ContinuousClock.now
+    var ranking = PulseProcessRanking(limit: 1)
+    var rows = [row(8, 50), row(9, 5, 20)]
+    ranking.update(&rows, at: now)
+    rows[1] = row(9, 2, 0)
+    ranking.update(&rows, at: now + .seconds(5))
+    #expect(rows[1].inOverview && rows[1].cpu == 0 && rows[1].bytes == 2)
+    rows.removeLast()
+    ranking.update(&rows, at: now + .milliseconds(5500))
+    #expect(rows.map(\.id) == [8])
   }
 
   @Test func sortingPinsAndInspectionRespectTheFullSample() {

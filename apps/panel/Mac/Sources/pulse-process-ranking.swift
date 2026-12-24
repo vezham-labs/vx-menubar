@@ -28,7 +28,9 @@ struct PulseProcessRanking: Sendable {
   mutating func update(_ rows: inout [PulseProcess], at now: ContinuousClock.Instant) {
     // A short window keeps a busy task visible between intermittent bursts.
     // Peaks avoid adding the same system report twice during a session refresh.
-    samples.removeAll { now < $0.time || now - $0.time >= .seconds(4) }
+    // Keep five typical 1.2 s updates. Only the current rows are eligible,
+    // and only their live values are displayed, even if an update runs late.
+    samples.removeAll { now < $0.time || now - $0.time >= .seconds(6) }
     var active = [PulseProcess.Identity: Peak]()
     for row in rows {
       let cpu = row.cpu ?? 0
