@@ -22,6 +22,23 @@ The final signed build passed Nx lint, typecheck and build, plus 425 Panel, 23 D
 
 The warning and Cancel action were verified again on that build. Hardware behavior with a physically closed lid and a live privileged sleep change remains unverified.
 
+### Process ranking on the Air · 24 December 2026
+
+Mole’s quiet lists included rows with zero CPU and power. In a 179-group list, 72 of the 79 rows below the first 100 by memory fell within a range of 556 consecutive process IDs. Pulse now breaks measured zero ties by descending displayed PID. This approximates the observed ordering. Mole’s exact selection rule is unconfirmed.
+
+Both Swift rankers received the same grouped native samples. Each sample was compared with the nearest Mole Status count within 650 ms after excluding the first six seconds of the run. The table shows absolute differences in group counts.
+
+| Run                | Pairs | Original median | Updated median | Original mean | Updated mean |
+| ------------------ | ----: | --------------: | -------------: | ------------: | -----------: |
+| During compilation |    58 |             6.5 |              3 |          9.97 |         3.78 |
+| After compilation  |    61 |              22 |             11 |         20.61 |        10.36 |
+
+The updated rule changed 27 totals in the first run and 42 in the second. All 69 moved closer to Mole. These samples overlap in time and do not establish the exact ranking formula. Shorter windows changed more rows between samples and did not consistently reduce the gap in separate replays.
+
+Separately, the original and updated apps were each checked twice against Mole. Median gaps were 3 and 4 before, then 4 and 4 after. The final 44 one-second pairs matched three times and differed by up to 20 groups. During that run Mole changed from 168 to 146 while Pulse changed from 148 to 149. The two dashboards sample independently, and equal counts can still include different processes.
+
+To repeat the live check, open both dashboards, clear search and pins, turn on the Grouped filter in Pulse and sort both lists by memory. Allow the native sampler to warm up, then record both headers together each second. Keep both windows visible. The comparison tools, screen captures and raw readings stay outside the repository.
+
 ### Dock group on the Air · 24 December 2026
 
 Mole’s Dock inspector listed the main process, one internal Dock Extra and four external arm64 Dock Extra processes. The earlier Pulse build counted only the first two in Dock. The other four accounted for 36.21 MB of physical footprint. The native sampler now recognizes both arm64 and x86-64 external tile service paths. Each helper must match the system Dock by user, start order and both kernel ownership IDs. Each PID stays available under **Inspect** and **By PID**.
@@ -137,7 +154,7 @@ The sixteen follow-up items below use macOS services, SwiftUI and AppKit. These 
 
 ### How to interpret the new readings
 
-- **Grouped** starts with the 100 largest groups by physical memory and up to 100 active groups, ranked by peak CPU over the last six seconds with peak power as the first tie-breaker. A group in both lists counts once. Idle rows never fill unused activity slots. Pinned groups stay visible and inspecting a group keeps it available while its rank changes.
+- **Grouped** combines the 100 largest groups by physical memory with up to 100 groups ranked by recent activity. Positive peak CPU over six seconds comes first, with peak power breaking ties. If slots remain, groups with complete zero CPU and power readings qualify in descending order of displayed PID. Missing rates and partial group readings cannot qualify as zero. A group in both lists counts once. Pinned groups stay visible and inspecting a group keeps it available while its rank changes.
 - Use the filter beside **Grouped** to show every measured group. Search includes the full sample even with the filter on. **By PID** and numeric searches show individual tasks. Filtering leaves the measured energy denominator and Pulse health score unchanged.
 - Some AutoFill, Open and Save, Quick Look, appearance and Dock helpers start under launchd. For the supported system executable paths, Pulse requires matching resource and jetsam coalition IDs, a unique eligible client of the same user and a compatible start time. Dock Extra can only join the system Dock. Grouping affects display totals and leaves individual tasks available by PID.
 - Pulse measures ordinary tasks directly. Between full dashboard refreshes, the existing 300 ms CPU checks compare the signed-in user’s real-UID process IDs. A new verified login or the loss of a tracked login triggers a process update without advancing sensor history or resetting the CPU and power measurement window. A first shell can reveal a login that had no visible child yet. A new session gets one follow-up reading to catch the first allocation even if the shell keeps the same PID. Commands inside an established session use the regular 1.2-second refresh. Full refreshes also cover missing or inconclusive change hints. While the menu is open, one native macOS `/usr/bin/top` reader requests PID, user ID, memory, CPU and power every second for up to 4,096 tasks. Each valid protected service is eligible, including small CPU and power users. PID 1 is eligible only for the read-only root launchd snapshot. The reader stops when the last active Pulse view closes or minimizes.
