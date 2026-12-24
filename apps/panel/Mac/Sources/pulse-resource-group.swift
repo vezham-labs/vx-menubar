@@ -8,10 +8,11 @@ struct PulseResourceGroup: Hashable {
   let jetsam: UInt64
 
   private static let dock = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
-  // vx-bot/NOTE: A Dock tile can run in its own architecture-specific
-  // service. Its display name refers to the tile's app, even though Dock owns it.
-  private static let dockExtras = Set(
+  // vx-bot/NOTE: launchd can start DockHelper separately from the tile
+  // services. Resolve each by its exact binary and both Dock coalition IDs.
+  private static let dockServices = Set(
     [
+      "DockHelper",
       "com.apple.dock.extra",
       "com.apple.dock.external.extra.arm64",
       "com.apple.dock.external.extra.x86-64",
@@ -19,7 +20,7 @@ struct PulseResourceGroup: Hashable {
       "/System/Library/CoreServices/Dock.app/Contents/XPCServices/\(name).xpc/Contents/MacOS/\(name)"
     })
 
-  private static let services = dockExtras.union([
+  private static let services = dockServices.union([
     "/System/Library/Frameworks/QuickLookUI.framework/Versions/A/XPCServices/QuickLookUIService.xpc/Contents/MacOS/QuickLookUIService",
     "/System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/com.apple.appkit.xpc.openAndSavePanelService.xpc/Contents/MacOS/com.apple.appkit.xpc.openAndSavePanelService",
     "/System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/ThemeWidgetControlViewService.xpc/Contents/MacOS/ThemeWidgetControlViewService",
@@ -75,7 +76,7 @@ struct PulseResourceGroup: Hashable {
     var result = [Int32: Int32]()
     for (pid, group) in helpers {
       guard let helper = readings[pid], let path = helper.executable else { continue }
-      let matches = dockExtras.contains(path) ? docks[group] : clients[group]
+      let matches = dockServices.contains(path) ? docks[group] : clients[group]
       guard let matches, matches.count == 1, let app = matches.first,
         let start = readings[app]?.start, start <= helper.start
       else { continue }

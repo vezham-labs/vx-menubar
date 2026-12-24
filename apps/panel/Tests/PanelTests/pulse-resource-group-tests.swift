@@ -86,6 +86,22 @@ struct PulseResourceGroupTests {
     #expect(owners == [11: 10, 12: 10, 13: 10, 14: 10, 15: 10, 16: 10])
   }
 
+  @Test func dockHelperRequiresTheExactServiceAndMatchingDockLifetime() {
+    let package = "/System/Library/CoreServices/Dock.app/Contents"
+    let helper = package + "/XPCServices/DockHelper.xpc/Contents/MacOS/DockHelper"
+    let rows: [Int32: Row] = [
+      10: row(package + "/MacOS/Dock", 2), 11: row(helper, 3), 12: row(helper, 4),
+      13: row(helper, 1), 14: row("/tmp" + helper, 5), 15: row(helper, 6, user: 502),
+      16: row(helper, 7, parent: 99), 17: row(helper, 8),
+    ]
+    let owners = Group.clients(readings: rows, appPaths: [:], user: 501) { pid, _ in
+      if pid == 12 { return Group(resource: 51, jetsam: 78) }
+      if pid == 17 { return nil }
+      return pair
+    }
+    #expect(owners == [11: 10])
+  }
+
   @Test func externalTilesRequireAnUnambiguousLiveDockFromTheSameUser() {
     let package = "/System/Library/CoreServices/Dock.app/Contents"
     let host = row(package + "/MacOS/Dock", 2)
