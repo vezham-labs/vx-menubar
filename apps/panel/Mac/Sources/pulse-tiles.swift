@@ -142,12 +142,13 @@ struct PulseTiles: View {
 
   private var thermal: some View {
     let temp = frame.temperature
-    let peak = history.peak.map { " · peak " + positiveTemperature($0) } ?? ""
+    let peak = temp == nil ? nil : history.peak.map { "5-min peak " + positiveTemperature($0) }
     return PulseTile(
       title: "Thermal", icon: "thermometer.medium", tint: .mint,
       detail: temp == nil ? "" : frame.thermalState,
       reading: temp.map { positiveTemperature($0.degrees) } ?? frame.thermalState,
-      caption: temp.map { $0.sensor + peak } ?? "macOS thermal state"
+      caption: temp.map { [$0.sensor, peak].compactMap { $0 }.joined(separator: " · ") }
+        ?? "macOS thermal state"
     ) {
       if let temp {
         ProgressView(value: min(100, temp.degrees), total: 100)
@@ -155,7 +156,7 @@ struct PulseTiles: View {
       }
     }
     .help(
-      [snapshot.hardware?.cpuModel, temp?.sensor, frame.thermalState]
+      [snapshot.hardware?.cpuModel, temp?.sensor, frame.thermalState, peak]
         .compactMap { $0 }.joined(separator: " · "))
   }
 

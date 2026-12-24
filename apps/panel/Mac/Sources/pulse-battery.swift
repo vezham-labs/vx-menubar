@@ -16,6 +16,38 @@ extension PulseSnapshot.Battery {
   }
 }
 
+extension PulseFrame {
+  var batteryPowerHelp: [String] {
+    var lines = [String]()
+    if let rating = sensors.adapterWatts { lines.append("Adapter rating \(rating) W") }
+    let flow = sensors.battery?.flow
+    if let input = flow?.adapterWatts {
+      lines.append(String(format: "Adapter input %.1f W", input))
+    }
+    if let watts = sensors.systemWatts {
+      lines.append(String(format: "System power %.1f W", watts))
+    }
+    if let watts = flow?.batteryWatts {
+      if abs(watts) < 0.05 {
+        lines.append("Battery flow 0.0 W")
+      } else {
+        let direction = watts < 0 ? "from battery" : "to battery"
+        lines.append(String(format: "Controller flow %.1f W ", abs(watts)) + direction)
+      }
+    }
+    if let volts = sensors.batteryVolts {
+      lines.append(String(format: "Battery voltage %.2f V", volts))
+    }
+    if let amps = sensors.batteryAmps {
+      lines.append(String(format: "Battery current %.3f A", amps))
+    }
+    if let watts = batteryWatts {
+      lines.append(String(format: "Pack power (voltage × current) %.1f W", watts))
+    }
+    return lines
+  }
+}
+
 struct PulseBattery: View {
   let battery: PulseSnapshot.Battery
   let percent: Double
@@ -42,15 +74,7 @@ struct PulseBattery: View {
     if let value = frame.snapshot.thermal?.batteryTemp, (1...100).contains(value) {
       lines.append(String(format: "Battery temperature %.1f°C", value))
     }
-    if let watts = frame.sensors.systemWatts {
-      lines.append(String(format: "System power %.1f W", watts))
-    }
-    if let volts = frame.sensors.batteryVolts {
-      lines.append(String(format: "Battery voltage %.2f V", volts))
-    }
-    if let amps = frame.sensors.batteryAmps {
-      lines.append(String(format: "Battery current %.3f A", amps))
-    }
+    lines.append(contentsOf: frame.batteryPowerHelp)
     return lines.joined(separator: "\n")
   }
 
@@ -109,7 +133,6 @@ struct PulseBattery: View {
       }
       .buttonStyle(.plain)
       .accessibilityElement(children: .combine)
-      .accessibilityHint(expanded ? "Hide battery details" : "Show battery details")
       .help(help)
       if expanded { details }
     }

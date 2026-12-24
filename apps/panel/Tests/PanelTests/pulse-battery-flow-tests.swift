@@ -44,6 +44,33 @@ struct PulseBatteryFlowTests {
     #expect(supplement.adapterWatts == nil)
   }
 
+  @Test func cardHelpDistinguishesAdapterInputControllerFlowAndPackPower() throws {
+    var frame = PulseFrame(
+      snapshot: .sample(), gpu: nil, speed: nil, connection: nil,
+      thermalState: "normal", processes: [], activity: .init(camera: nil, microphone: nil))
+    frame.sensors = PulseSensors(batteryVolts: 12, batteryAmps: 1, adapterWatts: 24)
+    #expect(frame.batteryPowerHelp.contains("Adapter rating 24 W"))
+    #expect(!frame.batteryPowerHelp.contains { $0.contains("Adapter input") })
+    #expect(frame.batteryPowerHelp.contains("Pack power (voltage × current) 12.0 W"))
+
+    let keys: [String: Any] = [
+      kIOPSCurrentCapacityKey: 50.0, kIOPSMaxCapacityKey: 100.0,
+      kIOPSPowerSourceStateKey: kIOPSACPowerValue,
+    ]
+    for (flow, label) in [
+      (11000, "Controller flow 11.0 W to battery"),
+      (-2000, "Controller flow 2.0 W from battery"),
+      (0, "Battery flow 0.0 W"),
+    ] {
+      frame.sensors.battery = try #require(
+        PulseNativeBattery(
+          keys: keys, data: nil, cycles: nil, centidegrees: nil,
+          telemetry: ["SystemPowerIn": 19500, "BatteryPower": flow]))
+      #expect(frame.batteryPowerHelp.contains("Adapter input 19.5 W"))
+      #expect(frame.batteryPowerHelp.contains(label))
+    }
+  }
+
   @Test func unknownMeasurementsRemainAbsent() {
     for input: [String: Any]? in [
       nil, [:], ["SystemLoad": 5000, "Watts": 24],
