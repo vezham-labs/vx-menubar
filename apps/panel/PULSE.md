@@ -22,6 +22,30 @@ The final signed build passed Nx lint, typecheck and build, plus 425 Panel, 23 D
 
 The warning and Cancel action were verified again on that build. Hardware behavior with a physically closed lid and a live privileged sleep change remains unverified.
 
+### Air comparison on 24 December 2026
+
+We opened Pulse and Mole Status together on the M1 MacBook Air and sampled their accessibility values in sequence. We also captured each app’s menu separately. Panel used its native sampler, Liquid Glass and existing health formula. All screenshots stayed outside the repository.
+
+| Reading                              | Pulse                             | Mole Status                       |
+| ------------------------------------ | --------------------------------- | --------------------------------- |
+| Health after the build               | 60, fair                          | 60, fair                          |
+| CPU                                  | 15%, load 4.7                     | 15%, load 4.7                     |
+| Memory and swap                      | 5.76 GB and 1.9 GB                | 5.76 GB and 1.9 GB                |
+| Battery                              | 54%, 15.5 W, 2 h 32 min remaining | 54%, 15.5 W, 2 h 32 min remaining |
+| Available storage                    | 4.0 GB                            | 4 GB                              |
+| Rex Server, PID 13022                | 532 MB, 149 processes             | 532 MB                            |
+| Rex Server, PID 32913                | 46 MB, 4 processes                | 46 MB                             |
+| Process rows                         | 222                               | 148                               |
+| CPU temperature and five-minute peak | 73°C and 90°C                     | 74°C and 83°C                     |
+
+The first five groups by memory appeared in the same order. Nine of the top ten PIDs were common to both lists. Pulse included Mole in its top ten. The full lists and sampling windows differ. During the build, Pulse scored 40 while Mole scored 50. Neither app’s instantaneous score predicts an exact match on every refresh. Maintenance counters are local to Panel.
+
+In the dashboard, ⌘F focused the search field. Searching by the displayed name returned both Rex Server totals. Searching for 13022 selected the individual process list and returned one row. A nonexistent name returned zero rows and clearing the search restored the list. For grouped services the PID column shows the lowest current service PID, excluding helpers. Sorting uses that displayed PID. Pins and selection still use the oldest service’s identity and start time. Individual actions still verify the target.
+
+The battery tooltip distinguishes the adapter rating, adapter input, controller flow and pack power calculated from voltage and current. Discharge was visible on the Air. Tests covered charging, zero flow and missing readings. The thermal card identifies the rolling five-minute peak. The timed closed-lid warning opened and Cancel closed it. The system sleep flag stayed at zero. The override was never activated.
+
+On the unlocked Air, the two previously failing tests for slider keyboard editing and paired file transfer passed alone and in the full run. The signed build passed lint, typecheck and all 449 Panel, 23 Display Kit and 35 Link Kit tests.
+
 ## Air dashboard follow-up
 
 Pulse and Mole Desktop were checked on the same M1 Air with the menus opened in turn and both process views sampled together. The health formula, CPU windows and native Liquid Glass controls stay in place. The two apps can have different update times. Clean and its local history remain independent of Mole Desktop.
