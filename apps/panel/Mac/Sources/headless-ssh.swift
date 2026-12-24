@@ -33,81 +33,131 @@ enum LoginSSH {
       "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
       "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "ControlPath=none",
       "-o", "NumberOfPasswordPrompts=1", "-o", "PubkeyAuthentication=no",
-      "-o", "KbdInteractiveAuthentication=no", "-o", "ClearAllForwardings=yes",
+      "-o", unlock ? "KbdInteractiveAuthentication=yes" : "KbdInteractiveAuthentication=no", "-o",
+      "ClearAllForwardings=yes",
       "-o", unlock ? "BatchMode=no" : "BatchMode=yes",
-      "-o", unlock ? "PreferredAuthentications=password" : "PreferredAuthentications=none",
+      "-o",
+      unlock
+        ? "PreferredAuthentications=keyboard-interactive,password"
+        : "PreferredAuthentications=none",
       "-l", user, host,
     ]
   }
 
-  static func check(host: String, user: String, pin: String? = nil, password: Data? = nil)
-    async throws -> LoginProbe
-  {
-    let process = Process()
-    let input = Pipe()
-    let output = Pipe()
-    let supplied = password != nil
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-    process.arguments = try arguments(host: host, user: user, unlock: supplied)
-    var environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin"]
-    if supplied {
-      guard pin != nil, let helper = Bundle.main.path(forResource: "link-askpass", ofType: "sh")
-      else { throw HeadlessError.storage }
-      environment["SSH_ASKPASS_REQUIRE"] = "force"
-      environment["SSH_ASKPASS"] = helper
+  static func check(host: String, user: String, pin: String? = nil) async throws -> LoginProbe {
+    let connection = try Connection(host: host, user: user, interactive: false)
+    return try await connection.probe(pin: pin, interactive: false)
+  }
+
+  struct Login: Sendable {
+    let probe: LoginProbe
+    private let challenge: Connection?
+
+    init(_ mac: HeadlessMac) async throws {
+      let connection = try Connection(host: mac.host, user: mac.user, interactive: true)
+      probe = try await connection.probe(pin: mac.fingerprint, interactive: true)
+      challenge = probe.locked ? connection : nil
     }
-    process.environment = environment
-    process.standardInput = input
-    process.standardError = output
-    process.standardOutput = FileHandle.nullDevice
-    let writer = input.fileHandleForWriting
-    _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-    try Task.checkCancellation()
-    try process.run()
-    let timeout = Task {
-      try await Task.sleep(for: .seconds(14))
-      if process.isRunning { process.terminate() }
-      try? writer.close()
+
+    func respond(_ password: Data) async throws {
+      guard let challenge else { throw HeadlessError.prompt }
+      try await challenge.respond(password)
     }
-    defer {
-      timeout.cancel()
-      try? writer.close()
-      if process.isRunning { process.terminate() }
+  }
+
+  // vx-bot/NOTE: The SSH connection that showed the FileVault banner must still be
+  // waiting for its first password. A later connection can reach a different boot phase.
+  static func verifiedPrompt(_ log: String, pin: String) throws -> LoginProbe {
+    let probe = try LoginProbe.read(log, pinned: pin)
+    if probe.locked {
+      guard log.contains("\nPANEL-ASKPASS-READY\n"),
+        !log.contains("Permission denied")
+      else { throw HeadlessError.prompt }
     }
-    return try await withTaskCancellationHandler {
-      let result = try await Task.detached(priority: .userInitiated) {
-        var trace = Data()
-        var sent = false
-        while true {
-          let bytes = output.fileHandleForReading.availableData
-          if bytes.isEmpty { break }
-          trace.append(bytes)
-          guard trace.count < 65536 else { throw HeadlessError.unavailable }
-          if let password, !sent {
-            let log = String(decoding: trace, as: UTF8.self)
-            // vx-bot/NOTE: Verify the host and FileVault banner again on this exact
-            // connection. No password goes into arguments, the environment or a shell session.
-            if let state = try? LoginProbe.read(log, pinned: pin) {
-              guard state.locked else { return state }
-              try writer.write(contentsOf: password)
-              try writer.write(contentsOf: Data([10]))
-              try writer.close()
-              sent = true
-            }
-          }
-        }
-        let log = String(decoding: trace, as: UTF8.self)
-        let response = try LoginProbe.read(log, pinned: pin)
-        if supplied && (!sent || log.contains("Permission denied")) {
-          throw HeadlessError.password
-        }
-        return response
-      }.value
+    return probe
+  }
+
+  private final class Connection: Sendable {
+    private let process = Process()
+    private let input = Pipe()
+    private let output = Pipe()
+
+    init(host: String, user: String, interactive: Bool) throws {
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+      process.arguments = try arguments(host: host, user: user, unlock: interactive)
+      var environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin"]
+      if interactive {
+        guard let helper = Bundle.main.path(forResource: "link-askpass", ofType: "sh")
+        else { throw HeadlessError.storage }
+        environment["SSH_ASKPASS_REQUIRE"] = "force"
+        environment["SSH_ASKPASS"] = helper
+      }
+      process.environment = environment
+      process.standardInput = input
+      process.standardError = output
+      process.standardOutput = FileHandle.nullDevice
+      _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
       try Task.checkCancellation()
-      return result
-    } onCancel: {
+      try process.run()
+    }
+
+    deinit { stop() }
+
+    private func stop() {
       if process.isRunning { process.terminate() }
-      try? writer.close()
+      try? input.fileHandleForWriting.close()
+    }
+
+    func probe(pin: String?, interactive: Bool) async throws -> LoginProbe {
+      let log = try await read(untilPrompt: interactive)
+      if interactive {
+        guard let pin else { throw HeadlessError.identity }
+        let probe = try verifiedPrompt(log, pin: pin)
+        if !probe.locked { stop() }
+        return probe
+      }
+      return try LoginProbe.read(log, pinned: pin)
+    }
+
+    func respond(_ password: Data) async throws {
+      try Task.checkCancellation()
+      guard process.isRunning else { throw HeadlessError.prompt }
+      do {
+        let writer = input.fileHandleForWriting
+        try writer.write(contentsOf: password)
+        try writer.write(contentsOf: Data([10]))
+        try writer.close()
+      } catch { throw HeadlessError.prompt }
+      let reply = try await read(untilPrompt: false)
+      guard reply.contains("\nPANEL-ASKPASS-SENT\n") else { throw HeadlessError.prompt }
+      if reply.contains("Permission denied") || reply.contains("PANEL-ASKPASS-READY") {
+        throw HeadlessError.password
+      }
+    }
+
+    private func read(untilPrompt: Bool) async throws -> String {
+      let timeout = Task {
+        try await Task.sleep(for: .seconds(14))
+        stop()
+      }
+      defer { timeout.cancel() }
+      return try await withTaskCancellationHandler {
+        let log = try await Task.detached(priority: .userInitiated) { [output] in
+          var trace = Data()
+          while true {
+            let bytes = output.fileHandleForReading.availableData
+            if bytes.isEmpty { break }
+            trace.append(bytes)
+            guard trace.count < 65536 else { throw HeadlessError.unavailable }
+            if untilPrompt && trace.range(of: Data("\nPANEL-ASKPASS-READY\n".utf8)) != nil { break }
+          }
+          return String(decoding: trace, as: UTF8.self)
+        }.value
+        try Task.checkCancellation()
+        return log
+      } onCancel: {
+        self.stop()
+      }
     }
   }
 }

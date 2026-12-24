@@ -33,7 +33,8 @@ struct HeadlessMac: Codable, Equatable, Sendable {
 }
 
 enum HeadlessError: LocalizedError {
-  case address, unavailable, identity, storage, approval, password, timeout, sharing, unsupported
+  case address, unavailable, identity, storage, approval, prompt, password, timeout, sharing,
+    unsupported
   var errorDescription: String? {
     switch self {
     case .address: "Enter a local hostname and the short account name on that Mac."
@@ -42,6 +43,7 @@ enum HeadlessError: LocalizedError {
       "SSH identity unverified. Check the host key with the other Mac before connecting in Terminal."
     case .storage: "Keychain couldn’t access this login. Set up Screen Sharing again."
     case .approval: "Unlock canceled. Choose Connect to try again."
+    case .prompt: "The verified FileVault prompt closed. Connect again to request a new one."
     case .password: "The Mac is still locked. Check the saved password before retrying."
     case .timeout: "The Mac hasn’t finished starting. Connect again when it’s available."
     case .sharing: "Check that Screen Sharing is enabled for this account."

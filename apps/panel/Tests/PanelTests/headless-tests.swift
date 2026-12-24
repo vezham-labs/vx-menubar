@@ -35,6 +35,7 @@ private let accepted =
   #expect(flags.contains("StrictHostKeyChecking=yes"))
   #expect(flags.contains("NumberOfPasswordPrompts=1"))
   #expect(flags.contains("-N"))
+  #expect(flags.contains("PreferredAuthentications=keyboard-interactive,password"))
   #expect(!flags.contains("BatchMode=yes"))
   let probe = try LoginSSH.arguments(host: "lab.local", user: "lab-mac", unlock: false)
   #expect(probe.contains("PreferredAuthentications=none"))
@@ -179,5 +180,23 @@ private let accepted =
       #expect((error as? HeadlessError) == failure)
     }
     #expect(checks == (failure == .identity ? 1 : 0))
+  }
+}
+
+@Test func headlessPasswordRequiresSameSessionBannerPinAndWaitingHelper() throws {
+  let normal =
+    accepted + "debug1: Authentications that can continue: keyboard-interactive,password\r\n"
+  let locked = normal + "This system is locked. To unlock it, use a local account.\r\n"
+  let prompt = "\nPANEL-ASKPASS-READY\n"
+  #expect(try !LoginSSH.verifiedPrompt(normal + prompt, pin: examplePin).locked)
+  #expect(try LoginSSH.verifiedPrompt(locked + prompt, pin: examplePin).locked)
+  #expect(throws: HeadlessError.prompt) {
+    try LoginSSH.verifiedPrompt(locked, pin: examplePin)
+  }
+  #expect(throws: HeadlessError.identity) {
+    try LoginSSH.verifiedPrompt(locked + prompt, pin: "wrong")
+  }
+  #expect(throws: HeadlessError.prompt) {
+    try LoginSSH.verifiedPrompt(locked + "Permission denied" + prompt, pin: examplePin)
   }
 }

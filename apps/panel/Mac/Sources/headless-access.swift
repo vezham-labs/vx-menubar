@@ -59,7 +59,7 @@ final class HeadlessAccess: ObservableObject {
     observe(id)
     persist()
     messages[id] = "Ready for \(host)"
-    if automatic && probe.locked { connect(id, detected: probe) }
+    if automatic && probe.locked { connect(id) }
   }
 
   private func persist() {
@@ -135,10 +135,10 @@ final class HeadlessAccess: ObservableObject {
       for _ in 0..<25 {
         do {
           try await Task.sleep(for: .seconds(4))
-          let probe = try await LoginSSH.check(host: mac.host, user: mac.user, pin: mac.fingerprint)
+          let login = try await LoginSSH.Login(mac)
           try Task.checkCancellation()
-          if probe.locked {
-            self?.connect(id, detected: probe)
+          if login.probe.locked {
+            self?.connect(id, detected: login)
             return
           }
           normalReplies += 1
@@ -158,7 +158,7 @@ final class HeadlessAccess: ObservableObject {
     connect(id, detected: nil)
   }
 
-  private func connect(_ id: UUID, detected: LoginProbe?) {
+  private func connect(_ id: UUID, detected: LoginSSH.Login?) {
     guard let mac = saved[id], mac.id == id, enabled.contains(id), !busy.contains(id) else {
       return
     }
@@ -168,11 +168,13 @@ final class HeadlessAccess: ObservableObject {
       guard let self else { return }
       do {
         messages[id] = "Checking \(mac.host)…"
+        let login: LoginSSH.Login
+        if let detected { login = detected } else { login = try await LoginSSH.Login(mac) }
         try await HeadlessStartup.waitForDesktop(
-          detected: detected, fingerprint: mac.fingerprint,
+          detected: login.probe, fingerprint: mac.fingerprint,
           probe: { try await LoginSSH.check(host: mac.host, user: mac.user, pin: mac.fingerprint) },
           unlock: {
-            try await self.unlock(mac)
+            try await self.unlock(mac, login: login)
           },
           ready: {
             self.messages[id] = "Waiting for Screen Sharing…"
@@ -197,7 +199,7 @@ final class HeadlessAccess: ObservableObject {
     }
   }
 
-  private func unlock(_ mac: HeadlessMac) async throws {
+  private func unlock(_ mac: HeadlessMac, login: LoginSSH.Login) async throws {
     let context = UnlockApproval(mac)
     approvals[mac.id] = context
     defer {
@@ -211,15 +213,11 @@ final class HeadlessAccess: ObservableObject {
     defer { password.resetBytes(in: password.indices) }
     try Task.checkCancellation()
     messages[mac.id] = "Unlocking FileVault…"
-    _ = try await LoginSSH.check(
-      host: mac.host, user: mac.user, pin: mac.fingerprint, password: password)
+    try await login.respond(password)
     try Task.checkCancellation()
   }
 }
 
-// vx-bot/NOTE: Use the verified discovery result for approval. A second probe during
-// boot may already look like normal SSH. LoginSSH checks the key and FileVault banner
-// again on the connection carrying the password, even if a different client unlocks first.
 @MainActor
 enum HeadlessStartup {
   static func waitForDesktop(
