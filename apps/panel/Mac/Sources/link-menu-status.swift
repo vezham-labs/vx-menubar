@@ -41,8 +41,10 @@ extension LinkModel {
     guard peer.enabled, online.contains(peer.id),
       peer.sendsInput(reverseInput) || peer.acceptsInput(reverseInput)
     else { return nil }
-    if secureInputActive { return "this Mac" }
-    return nil
+    if peer.sendsInput(reverseInput) && secureInputPeers.contains(peer.id) {
+      return secureInputActive ? "this Mac and \(peer.name)" : peer.name
+    }
+    return secureInputActive ? "this Mac" : nil
   }
 
   var menuStatus: LinkMenuStatus {

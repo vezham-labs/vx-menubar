@@ -3,13 +3,17 @@ import Foundation
 import Network
 import Security
 
+public enum InputPause: String, Codable, Sendable {
+  case secureInput
+}
+
 public enum Message: Codable, Equatable, Sendable {
   case offer(UUID, String, Data)
   case accept(String, Data)
   case paired
   case levels([RemoteLevels])
   case headlessSetup(host: String, user: String, publicKey: Data)
-  case inputAllowed(Bool)
+  case inputAllowed(Bool, pause: InputPause? = nil)
   case adjust(String, UInt8, Double)
   case ping
   case enter(Double, Edge)

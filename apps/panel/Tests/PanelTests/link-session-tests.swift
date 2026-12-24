@@ -286,12 +286,22 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   secure = false
   link.retryInput()
   #expect(link.menuStatus.state == .connected)
+  pool.message(mac.id, .inputAllowed(false))
+  #expect(link.menuStatus.state == .connected)
+  pool.message(mac.id, .inputAllowed(false, pause: .secureInput))
+  #expect(link.menuStatus.detail == "Connected to Mini · Secure Input on Mini")
+  #expect(link.availableInput.isEmpty)
+  pool.message(mac.id, .inputAllowed(true))
+  #expect(link.menuStatus.state == .connected)
+  pool.message(mac.id, .inputAllowed(true, pause: .secureInput))
+  #expect(link.availableInput.isEmpty)
   secure = true
   link.retryInput()
-  #expect(link.menuStatus.state == .secureInput)
+  #expect(link.menuStatus.detail == "Connected to Mini · Secure Input on this Mac and Mini")
   pool.status(mac.id, false)
   #expect(link.menuStatus.state == .disconnected)
   #expect(!link.secureInputActive)
+  #expect(link.secureInputPeers.isEmpty)
 }
 
 @Test @MainActor func remotePermissionCannotGrantLocalControl() throws {
@@ -308,6 +318,8 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   pool.status(mac.id, true)
   pool.message(mac.id, .inputAllowed(true))
   #expect(link.availableInput == [mac.id])
+  pool.message(mac.id, .inputAllowed(false, pause: .secureInput))
+  #expect(link.menuStatus.state == .connected)
   pool.message(mac.id, .enter(0.5, .full))
   #expect(link.receivingID == nil && link.controllingID == nil)
   #expect(link.peers.first?.input == false && link.reverseInput.isEmpty)

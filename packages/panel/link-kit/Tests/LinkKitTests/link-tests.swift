@@ -4,7 +4,8 @@ import Testing
 @testable import LinkKit
 
 @Test(arguments: [
-  Message.adjust("Display", 1, 0.5), .inputAllowed(true), .enter(0.35, .upper),
+  Message.adjust("Display", 1, 0.5), .inputAllowed(true), .inputAllowed(false, pause: .secureInput),
+  .enter(0.35, .upper),
   .move(-9, 40), .button(false, true, 1), .key(12, true, 0, false), .media(2),
   .scroll(ScrollPacket(x: 1, y: -2, phase: 2)), .leave(0.5),
 ])

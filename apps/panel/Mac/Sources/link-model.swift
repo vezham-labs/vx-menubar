@@ -70,10 +70,11 @@ final class LinkModel: ObservableObject {
   private var timer: Task<Void, Never>?
   private var lastLevels = [UUID: [RemoteLevels]]()
   private var acknowledge = Set<UUID>()
-  private var advertised = [UUID: Bool]()
+  private var advertised = [UUID: Message]()
   private let relay = InputRelay()
   @Published private(set) var inputBlocked = false
   @Published private(set) var secureInputActive = false
+  @Published private(set) var secureInputPeers = Set<UUID>()
   private var cleaningScreen = false
   func setCleaningScreen(_ active: Bool) {
     guard active != cleaningScreen else { return }
@@ -81,10 +82,10 @@ final class LinkModel: ObservableObject {
     configureInput()
   }
 
-  private func safeInput(secure: Bool) -> Bool {
+  private var readyForInput: Bool {
     started && accessible && !cleaningScreen && !inputBlocked && pairing == nil
       && suspensions.isEmpty
-      && !secure && !recordingShortcut()
+      && !recordingShortcut()
   }
 
   init(
@@ -526,6 +527,7 @@ final class LinkModel: ObservableObject {
       }
       if targetMac == id { targetMac = nil }
       availableInput.remove(id)
+      secureInputPeers.remove(id)
       remote[id] = nil
       advertised[id] = nil
       lastLevels[id] = nil
@@ -573,14 +575,17 @@ final class LinkModel: ObservableObject {
     let live = peers.filter { $0.enabled && online.contains($0.id) }
     let secure = !live.isEmpty && secureInput()
     if secureInputActive != secure { secureInputActive = secure }
-    let eligible = safeInput(secure: secure) ? live : []
+    let ready = readyForInput
+    let eligible = ready && !secure ? live : []
     let routes = eligible.filter { $0.sendsInput(reverseInput) && availableInput.contains($0.id) }
     let hosts = Set(eligible.filter { $0.acceptsInput(reverseInput) }.map(\.id))
     for peer in live {
-      let permitted = hosts.contains(peer.id)
-      if advertised[peer.id] != permitted {
-        advertised[peer.id] = permitted
-        connections.send(.inputAllowed(permitted), to: peer.id)
+      // Only an otherwise authorized controller may learn why this Mac suspended input.
+      let paused = ready && secure && peer.acceptsInput(reverseInput)
+      let access = Message.inputAllowed(hosts.contains(peer.id), pause: paused ? .secureInput : nil)
+      if advertised[peer.id] != access {
+        advertised[peer.id] = access
+        connections.send(access, to: peer.id)
       }
     }
     relay.configure(routes: routes, hosts: hosts, mediaKeys: localKeys)
@@ -607,8 +612,9 @@ final class LinkModel: ObservableObject {
       headless.receive(details, from: id)
     case .transfer(let wire):
       shares[id]?.receive(wire)
-    case .inputAllowed(let permitted):
-      if permitted { availableInput.insert(id) } else { availableInput.remove(id) }
+    case .inputAllowed(let permitted, let pause):
+      if pause == .secureInput { secureInputPeers.insert(id) } else { secureInputPeers.remove(id) }
+      if permitted && pause == nil { availableInput.insert(id) } else { availableInput.remove(id) }
       configureInput()
     case .leave(let fraction):
       if relay.receiving == id {
@@ -628,7 +634,7 @@ final class LinkModel: ObservableObject {
       adjust(target, key, value)
       acknowledge.insert(id)
     case .enter, .move, .button, .scroll, .gesture, .key, .media:
-      guard peer.acceptsInput(reverseInput), safeInput(secure: secureInput()) else {
+      guard peer.acceptsInput(reverseInput), readyForInput, !secureInput() else {
         if case .enter = message { connections.send(.leave(0.5), to: id) }
         configureInput()
         return
