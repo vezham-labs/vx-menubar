@@ -26,6 +26,7 @@ struct PulseProcessList: View {
   @State private var search = ""
   @FocusState private var searchFocused: Bool
   @State private var individual = false
+  @State private var overview = true
   @State private var selectedMember: PulseProcess.Identity?
   @State private var order = PulseProcessOrder()
   @State private var selected: PulseProcess.Identity?
@@ -50,8 +51,13 @@ struct PulseProcessList: View {
   private var searchingPID: Bool { !query.isEmpty && query.allSatisfy(\.isNumber) }
   private var byPID: Bool { expanded && (individual || searchingPID) }
 
+  private var filtering: Bool { expanded && overview && !byPID && query.isEmpty }
+
   var body: some View {
-    let rows = byPID ? processes.flatMap(\.individualRows) : processes
+    let rows =
+      byPID
+      ? processes.flatMap(\.individualRows)
+      : order.visibleGroups(processes, filtered: filtering, selected: selected)
     let matches =
       expanded
       ? order.rows(rows, search: query)
@@ -156,13 +162,27 @@ struct PulseProcessList: View {
           }
           .contentShape(Rectangle())
         }
-        .help(expanded ? "Show top processes" : "Show all processes")
+        .help(expanded ? "Show top processes" : "Expand processes")
       }
       Button(action: openMonitor) { Image(systemName: "arrow.up.right.square") }
         .accessibilityLabel("Open Activity Monitor").help("Open Activity Monitor")
       Spacer(minLength: 0)
       if expanded {
         if dashboard { searchField.frame(maxWidth: 240) }
+        if !byPID && query.isEmpty {
+          Button {
+            overview.toggle()
+          } label: {
+            Image(
+              systemName: overview
+                ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+          }
+          .accessibilityLabel(overview ? "Show all groups" : "Show top groups")
+          .help(
+            overview
+              ? "Showing the top 100 groups by memory and up to 100 by recent activity, plus pins. Show all groups."
+              : "Showing all groups. Show top memory and activity groups.")
+        }
         Button {
           individual.toggle()
         } label: {

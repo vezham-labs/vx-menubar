@@ -1,13 +1,22 @@
 import Darwin
 
-// vx-bot/NOTE: These two XPC services have launchd as their parent. For
+// vx-bot/NOTE: These XPC services have launchd as their parent. For
 // display totals only, require both kernel IDs and one eligible app. A
 // resource coalition alone can contain several unrelated processes.
 struct PulseResourceGroup: Hashable {
   let resource: UInt64
   let jetsam: UInt64
 
+  private static let dock = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+  private static let dockExtra =
+    "/System/Library/CoreServices/Dock.app/Contents/XPCServices/com.apple.dock.extra.xpc/Contents/MacOS/com.apple.dock.extra"
+
   private static let services: Set<String> = [
+    dockExtra,
+    "/System/Library/Frameworks/QuickLookUI.framework/Versions/A/XPCServices/QuickLookUIService.xpc/Contents/MacOS/QuickLookUIService",
+    "/System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/com.apple.appkit.xpc.openAndSavePanelService.xpc/Contents/MacOS/com.apple.appkit.xpc.openAndSavePanelService",
+    "/System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/ThemeWidgetControlViewService.xpc/Contents/MacOS/ThemeWidgetControlViewService",
+    "/System/Volumes/Preboot/Cryptexes/OS/System/Library/PrivateFrameworks/SafariPlatformSupport.framework/Versions/A/XPCServices/com.apple.SafariPlatformSupport.Helper.xpc/Contents/MacOS/com.apple.SafariPlatformSupport.Helper",
     "/System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService",
     "/System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/XPCServices/SetStoreUpdateService.xpc/Contents/MacOS/SetStoreUpdateService",
   ]
@@ -50,10 +59,18 @@ struct PulseResourceGroup: Hashable {
       else { continue }
       clients[group, default: []].append(pid)
     }
+    // Dock is an accessory. Only its own embedded service can join it.
+    var docks = [Self: [Int32]]()
+    for (pid, record) in readings where record.executable == dock && record.ownerID == user {
+      guard record.start > 0, let group = lookup(pid, record.start) else { continue }
+      docks[group, default: []].append(pid)
+    }
     var result = [Int32: Int32]()
     for (pid, group) in helpers {
-      guard let matches = clients[group], matches.count == 1, let app = matches.first,
-        let start = readings[app]?.start, let helper = readings[pid], start <= helper.start
+      guard let helper = readings[pid] else { continue }
+      let matches = helper.executable == dockExtra ? docks[group] : clients[group]
+      guard let matches, matches.count == 1, let app = matches.first,
+        let start = readings[app]?.start, start <= helper.start
       else { continue }
       result[pid] = app
     }

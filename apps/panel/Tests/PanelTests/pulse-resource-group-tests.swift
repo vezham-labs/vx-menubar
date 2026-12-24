@@ -34,6 +34,41 @@ struct PulseResourceGroupTests {
     #expect(owners == [11: 10, 12: 10])
   }
 
+  @Test func identicalSystemHelpersSplitByVerifiedAppBeforeToolGrouping() {
+    let autofill =
+      "/System/Volumes/Preboot/Cryptexes/OS/System/Library/PrivateFrameworks/SafariPlatformSupport.framework/Versions/A/XPCServices/com.apple.SafariPlatformSupport.Helper.xpc/Contents/MacOS/com.apple.SafariPlatformSupport.Helper"
+    let second = "/Applications/Second.app"
+    let rows: [Int32: Row] = [
+      10: row(app + "/Contents/MacOS/Example", 1),
+      11: row(second + "/Contents/MacOS/Second", 2),
+      12: row(autofill, 3), 13: row(autofill, 4), 14: row(autofill, 5),
+      15: row("/tmp" + autofill, 6),
+    ]
+    let owners = Group.clients(readings: rows, appPaths: [10: app, 11: second], user: 501) {
+      pid, _ in
+      switch pid {
+      case 11, 13: return Group(resource: 51, jetsam: 78)
+      case 14: return nil
+      default: return pair
+      }
+    }
+    #expect(owners == [12: 10, 13: 11])
+  }
+
+  @Test func dockExtrasRequireTheRealDockAndMatchingKernelIDs() {
+    let dock = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+    let extra =
+      "/System/Library/CoreServices/Dock.app/Contents/XPCServices/com.apple.dock.extra.xpc/Contents/MacOS/com.apple.dock.extra"
+    let rows: [Int32: Row] = [
+      10: row(app + "/Contents/MacOS/Example", 1), 11: row(dock, 2),
+      12: row(extra, 3), 13: row(extra, 4), 14: row(extra, 1), 15: row("/tmp" + extra, 5),
+    ]
+    let owners = Group.clients(readings: rows, appPaths: [10: app], user: 501) { pid, _ in
+      pid == 13 ? Group(resource: 51, jetsam: 78) : pair
+    }
+    #expect(owners == [12: 11])
+  }
+
   @Test func ambiguousAndMissingClientsStaySeparate() {
     let client = row(app + "/Contents/MacOS/Example", 1)
     let rows: [Int32: Row] = [10: client, 11: client, 12: row(metal, 3)]
