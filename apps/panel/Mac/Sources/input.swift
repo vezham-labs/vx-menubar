@@ -297,6 +297,7 @@ final class RemotePointer {
     cursor.enter(at: fraction, from: edge, in: bounds)
     active = true
     mouse(.mouseMoved)
+    gestures.pages.moved(to: cursor.point)
   }
 
   private func mouse(_ kind: CGEventType, press: RemoteCursor.Press? = nil, delta: CGPoint = .zero)
