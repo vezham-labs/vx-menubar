@@ -79,7 +79,7 @@ struct LinkMenuGlyph: View {
         .frame(width: state.width)
         .frame(maxHeight: 25)
         .glassEffect(
-          material.tint(tint.opacity(scheme == .dark ? 0.28 : 0.20)),
+          material.tint(tint.opacity(scheme == .dark ? 0.18 : 0.20)),
           in: .rect(cornerRadius: 6))
     } else {
       glyph
