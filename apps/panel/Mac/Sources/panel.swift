@@ -28,7 +28,6 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
   private let dashboard = PulseDashboardController()
   private var motionSettings: AnyCancellable?
   private var lastCPU: Double?
-  private var state: AnyCancellable?
   private var liveLink: AnyCancellable?
   private var visibility: AnyCancellable?
   private var window: ControlWindow?
@@ -76,17 +75,6 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     button.target = self
     button.action = #selector(togglePanel)
     button.sendAction(on: [.leftMouseDown, .rightMouseDown])
-    state = model.link.$state.combineLatest(model.link.$attention).sink {
-      [weak self, weak button] state, attention in
-      if !attention.isEmpty {
-        button?.image = NSImage(
-          systemSymbolName: "tray.and.arrow.down.fill", accessibilityDescription: "Panel transfer")
-        self?.item?.isVisible = true
-        return
-      }
-      let name = state == .idle ? "slider.vertical.3" : "link.circle.fill"
-      button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "Panel")
-    }
     let changes = model.$screens.map { screens in
       Publishers.MergeMany(screens.map(\.objectWillChange))
     }.switchToLatest()
@@ -125,15 +113,9 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     } else {
       pulseSymbol.hide()
     }
-    if !attention && character == nil {
-      let name =
-        cup
-        ? "cup.and.saucer.fill"
-        : (model.link.state == .idle ? "slider.vertical.3" : "link.circle.fill")
-      if item.button?.image?.accessibilityDescription != (cup ? "Panel Awake" : "Panel") {
-        item.button?.image = NSImage(
-          systemSymbolName: name, accessibilityDescription: cup ? "Panel Awake" : "Panel")
-      }
+    if character == nil {
+      let image = PanelMenuIcon.image(transfer: attention, awake: cup)
+      if item.button?.image !== image { item.button?.image = image }
     }
     networkSpeed?.setEnabled(
       visible && model.showNetworkSpeed,

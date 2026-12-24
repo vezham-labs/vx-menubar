@@ -1,6 +1,29 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+enum PanelMenuIcon {
+  private static let panel = Bundle.main.url(forResource: "MenuBarTemplate", withExtension: "svg")
+    .flatMap { loadTemplate($0) }
+  private static let transferIcon = NSImage(
+    systemSymbolName: "tray.and.arrow.down.fill", accessibilityDescription: "Panel transfer")
+  private static let awakeIcon = NSImage(
+    systemSymbolName: "cup.and.saucer.fill", accessibilityDescription: "Panel Awake")
+
+  static func loadTemplate(_ url: URL) -> NSImage? {
+    guard let image = NSImage(contentsOf: url), image.isValid else { return nil }
+    image.isTemplate = true
+    image.accessibilityDescription = "Panel"
+    return image
+  }
+
+  static func image(transfer: Bool, awake: Bool) -> NSImage? {
+    if transfer { return transferIcon }
+    if awake { return awakeIcon }
+    return panel
+  }
+}
+
 enum PulseCharacter: String, CaseIterable, Codable {
   case waveform = "Waveform"
   case hare = "Hare"
@@ -58,7 +81,13 @@ struct PulseCharacterSettings: View {
           options.animateIcon = $0 != nil
         })
     ) {
-      Label("Panel / Link", systemImage: "slider.vertical.3").tag(PulseCharacter?.none)
+      Label {
+        Text("Panel")
+      } icon: {
+        if let image = PanelMenuIcon.image(transfer: false, awake: false) {
+          Image(nsImage: image)
+        }
+      }.tag(PulseCharacter?.none)
       ForEach(PulseCharacter.allCases, id: \.self) { icon in
         Label(icon.rawValue, systemImage: icon.symbol).tag(Optional(icon))
       }

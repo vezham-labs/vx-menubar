@@ -5,6 +5,24 @@ import Testing
 
 @MainActor
 struct PulseSymbolTests {
+  @Test func panelUsesMonochromeMenuArtwork() throws {
+    let source = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .appending(path: "Mac/Resources/MenuBarTemplate.svg")
+    let icon = try #require(PanelMenuIcon.loadTemplate(source))
+    #expect(icon.size == NSSize(width: 18, height: 18))
+    #expect(icon.isTemplate)
+    #expect(icon.accessibilityDescription == "Panel")
+  }
+
+  @Test func transferTakesPriorityOverAwake() {
+    #expect(
+      PanelMenuIcon.image(transfer: true, awake: true)?.accessibilityDescription == "Panel transfer"
+    )
+    #expect(
+      PanelMenuIcon.image(transfer: false, awake: true)?.accessibilityDescription == "Panel Awake")
+  }
+
   @Test func animationTracksLoadInStableSpeedBands() {
     #expect(PulseSymbol.cadence(nil) == PulseSymbol.cadence(0))
     #expect(PulseSymbol.cadence(5) == PulseSymbol.cadence(15))

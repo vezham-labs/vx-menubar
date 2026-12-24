@@ -66,7 +66,8 @@ In Panel, select **This Mac** if a linked Mac is selected, then click **Pulse**.
 
 Pulse samples this Mac directly, even without Mole CLI or Mole Desktop. The first two readings establish a baseline for CPU activity and disk rates. While Pulse is open, the dashboard refreshes every 1.2 seconds after warm-up. Pulse checks CPU activity every 300 ms and can update the CPU tile and health score together between dashboard refreshes. Click its heading to see CPU usage to two decimal places, score deductions, clock speeds, memory, swap, disk rates and power readings. The tile rounds CPU usage to a whole percent. Pulse calculates the score before that rounding. After closing Pulse, the main tile can show the last score for up to one minute. Hardware support varies. The native sensor reader uses undocumented, read-only macOS interfaces for some readings. See [Pulse verification and limits](PULSE.md) before distributing a build.
 
-- **Menu bar icon** offers Panel / Link, Waveform, Hare, Bird, Runner and Fan. Pause, play or flip a character. Reduce Motion keeps it still. Add **System power** or **Fan speed (RPM)** as readings where supported.
+- **Panel artwork** uses the layered P from `Mac/Resources/AppIcon.icon`. AppKit renders the matching `MenuBarTemplate.svg` in the system foreground color.
+- **Menu bar icon** offers Panel, Waveform, Hare, Bird, Runner and Fan. Pause, play or flip a character. Reduce Motion keeps it still. Add **System power** or **Fan speed (RPM)** as readings where supported.
 - Select the diagonal arrows beside the score or **View → Open Pulse Dashboard** to open a resizable window. It keeps updating while you use another app. The menu and window share one sampler. Minimizing or closing the window pauses the sampler if the menu is closed.
 - The heading shows a leading reason for deductions. **Free space** reports immediately free bytes. When macOS reports additional reclaimable storage, **Available** includes that estimate. Hover for the immediately free amount used in scoring. A red storage bar warns that free space is low. The card shows the busier disk rate and the window shows both reads and writes.
 - Click the **Pulse** heading for the Mac model, core counts, clocks, memory, power and drive details. Neural Engine and DRAM power appear when the chip exposes those meters. Hover over the compact cards for a quick breakdown. Alerts and sustained activity checks leave the score unchanged.
@@ -123,7 +124,7 @@ Custom shortcuts and optional F14/F15 brightness keys work independently of the 
 
 ### Network speed
 
-Panel shows download on the top line and upload on the bottom line, followed by any selected readings and the Panel or Link icon. Hover for the order. VoiceOver names both directions. The menu bar uses monochrome text by default.
+Panel shows download on the top line and upload on the bottom line, followed by any selected readings and the selected menu bar icon. The default Panel mark stays visible while Link is active. Hover over it for Link status. VoiceOver names both directions. The menu bar uses monochrome text by default.
 
 Under **Preferences → Menu → Network speed** or **Preferences → Pulse → Network speed**, choose separate **Download** and **Upload** colors. The Network graph in Pulse uses these colors even when menu bar speeds are hidden. Its numbers stay neutral. Both lines are solid. Where they run together, Pulse dashes only the overlapping part of upload so both colors remain visible.
 

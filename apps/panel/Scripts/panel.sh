@@ -23,7 +23,7 @@ console.log(JSON.stringify({
   CFBundleExecutable: 'Panel', CFBundleIdentifier: macos.bundleIdentifier,
   CFBundleName: core.shortName, CFBundleDisplayName: core.shortName,
   CFBundleShortVersionString: String(core.version), CFBundleVersion: '1',
-  CFBundleIconFile: 'Panel', CFBundlePackageType: 'APPL', LSUIElement: true,
+  CFBundlePackageType: 'APPL', LSUIElement: true,
   LSApplicationCategoryType: 'public.app-category.utilities',
   LSMinimumSystemVersion: macos.deploymentTarget, NSHighResolutionCapable: true,
   NSBonjourServices: ['_vx-panel._tcp'],
@@ -31,8 +31,11 @@ console.log(JSON.stringify({
 }))
 JS
     plutil -convert xml1 -o "$generated/Info.plist" "$generated/Info.json"
-    swift Scripts/icon.swift "$generated/Panel.iconset"
-    iconutil -c icns "$generated/Panel.iconset" -o "$generated/Panel.icns"
+    xcrun actool --compile "$generated" --platform macosx --target-device mac \
+      --minimum-deployment-target "$(plutil -extract LSMinimumSystemVersion raw "$generated/Info.plist")" \
+      --app-icon AppIcon --output-partial-info-plist "$generated/IconInfo.plist" \
+      --output-format human-readable-text --warnings --notices Mac/Resources/AppIcon.icon
+    /usr/libexec/PlistBuddy -c "Merge $generated/IconInfo.plist" "$generated/Info.plist"
     ;;
   build-mac|check-signing)
     swift build --scratch-path "$scratch" --jobs 4 -c release --product Panel
@@ -42,7 +45,8 @@ JS
     mkdir -p "$contents/MacOS" "$contents/Resources"
     install -m 755 "$scratch/release/Panel" "$contents/MacOS/Panel"
     cp "$generated/Info.plist" "$contents/"
-    cp "$generated/Panel.icns" Mac/Resources/MonitorControl-License.txt "$contents/Resources/"
+    cp "$generated/AppIcon.icns" "$generated/Assets.car" Mac/Resources/MenuBarTemplate.svg \
+      Mac/Resources/MonitorControl-License.txt "$contents/Resources/"
     install -m 755 Mac/Resources/link-askpass.sh "$contents/Resources/link-askpass.sh"
     bash Scripts/sign.sh "$task" "$stage/Panel.app" "$app"
     ;;
