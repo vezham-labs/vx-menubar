@@ -69,6 +69,49 @@ struct PulseResourceGroupTests {
     #expect(owners == [12: 11])
   }
 
+  @Test func dockOwnsInternalAndExternalTilesWithoutSplittingTheSameExecutable() {
+    let package = "/System/Library/CoreServices/Dock.app/Contents"
+    func tile(_ name: String) -> String {
+      "\(package)/XPCServices/\(name).xpc/Contents/MacOS/\(name)"
+    }
+    let arm = tile("com.apple.dock.external.extra.arm64")
+    let intel = tile("com.apple.dock.external.extra.x86-64")
+    let rows: [Int32: Row] = [
+      10: row(package + "/MacOS/Dock", 1),
+      11: row(tile("com.apple.dock.extra"), 2),
+      12: row(arm, 3), 13: row(arm, 4), 14: row(arm, 5), 15: row(arm, 6),
+      16: row(intel, 7),
+    ]
+    let owners = Group.clients(readings: rows, appPaths: [:], user: 501) { _, _ in pair }
+    #expect(owners == [11: 10, 12: 10, 13: 10, 14: 10, 15: 10, 16: 10])
+  }
+
+  @Test func externalTilesRequireAnUnambiguousLiveDockFromTheSameUser() {
+    let package = "/System/Library/CoreServices/Dock.app/Contents"
+    let host = row(package + "/MacOS/Dock", 2)
+    let name = "com.apple.dock.external.extra.arm64"
+    let tile = "\(package)/XPCServices/\(name).xpc/Contents/MacOS/\(name)"
+    var rows: [Int32: Row] = [
+      10: row(app + "/Contents/MacOS/Example", 1), 11: host,
+      12: row(tile, 3), 13: row(tile, 1), 14: row(tile, 4, user: 502),
+      15: row(tile, 5, parent: 10), 16: row("/tmp" + tile, 6), 17: row(tile + ".other", 7),
+      18: row(tile, 8), 19: row(tile, 9),
+    ]
+    func owners() -> [Int32: Int32] {
+      Group.clients(readings: rows, appPaths: [10: app], user: 501) { pid, _ in
+        if pid == 18 { return Group(resource: 51, jetsam: 78) }
+        if pid == 19 { return nil }
+        return pair
+      }
+    }
+    #expect(owners() == [12: 11])
+    rows[20] = host
+    #expect(owners().isEmpty)
+    rows[11] = nil
+    rows[20] = nil
+    #expect(owners().isEmpty)
+  }
+
   @Test func ambiguousAndMissingClientsStaySeparate() {
     let client = row(app + "/Contents/MacOS/Example", 1)
     let rows: [Int32: Row] = [10: client, 11: client, 12: row(metal, 3)]

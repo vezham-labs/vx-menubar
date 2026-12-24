@@ -8,18 +8,25 @@ struct PulseResourceGroup: Hashable {
   let jetsam: UInt64
 
   private static let dock = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
-  private static let dockExtra =
-    "/System/Library/CoreServices/Dock.app/Contents/XPCServices/com.apple.dock.extra.xpc/Contents/MacOS/com.apple.dock.extra"
+  // vx-bot/NOTE: A Dock tile can run in its own architecture-specific
+  // service. Its display name refers to the tile's app, even though Dock owns it.
+  private static let dockExtras = Set(
+    [
+      "com.apple.dock.extra",
+      "com.apple.dock.external.extra.arm64",
+      "com.apple.dock.external.extra.x86-64",
+    ].map { name in
+      "/System/Library/CoreServices/Dock.app/Contents/XPCServices/\(name).xpc/Contents/MacOS/\(name)"
+    })
 
-  private static let services: Set<String> = [
-    dockExtra,
+  private static let services = dockExtras.union([
     "/System/Library/Frameworks/QuickLookUI.framework/Versions/A/XPCServices/QuickLookUIService.xpc/Contents/MacOS/QuickLookUIService",
     "/System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/com.apple.appkit.xpc.openAndSavePanelService.xpc/Contents/MacOS/com.apple.appkit.xpc.openAndSavePanelService",
     "/System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/ThemeWidgetControlViewService.xpc/Contents/MacOS/ThemeWidgetControlViewService",
     "/System/Volumes/Preboot/Cryptexes/OS/System/Library/PrivateFrameworks/SafariPlatformSupport.framework/Versions/A/XPCServices/com.apple.SafariPlatformSupport.Helper.xpc/Contents/MacOS/com.apple.SafariPlatformSupport.Helper",
     "/System/Library/Frameworks/Metal.framework/Versions/A/XPCServices/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService",
     "/System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/XPCServices/SetStoreUpdateService.xpc/Contents/MacOS/SetStoreUpdateService",
-  ]
+  ])
 
   // vx-bot/REF: Apple's XNU bsd/sys/proc_info_private.h, proc_pidcoalitioninfo.
   // Keep the read-only request isolated. Reject a different layout, a
@@ -59,7 +66,7 @@ struct PulseResourceGroup: Hashable {
       else { continue }
       clients[group, default: []].append(pid)
     }
-    // Dock is an accessory. Only its own embedded service can join it.
+    // Dock is an accessory. Only its own embedded services can join it.
     var docks = [Self: [Int32]]()
     for (pid, record) in readings where record.executable == dock && record.ownerID == user {
       guard record.start > 0, let group = lookup(pid, record.start) else { continue }
@@ -67,8 +74,8 @@ struct PulseResourceGroup: Hashable {
     }
     var result = [Int32: Int32]()
     for (pid, group) in helpers {
-      guard let helper = readings[pid] else { continue }
-      let matches = helper.executable == dockExtra ? docks[group] : clients[group]
+      guard let helper = readings[pid], let path = helper.executable else { continue }
+      let matches = dockExtras.contains(path) ? docks[group] : clients[group]
       guard let matches, matches.count == 1, let app = matches.first,
         let start = readings[app]?.start, start <= helper.start
       else { continue }
