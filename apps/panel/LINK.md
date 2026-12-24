@@ -116,6 +116,8 @@ To verify the page numbers independently from saved title crops, run `swift apps
 - Name frames `<trial>-<frame>.pgm` using the unique numeric trial from the CSV and zero-based sample order within that trial. Keep the `Title match` column. Leave the value empty for an unreadable title. The checker verifies every existing label against its crop and rejects corrupt, ambiguous, reused or unaccounted-for samples.
 - Exit 2 means the recording could not be verified. Exit 1 means the samples include a defect. The tool reads only the recorded files and leaves Preview alone.
 
+For the full sequential fixture, append `--require-sequence` after the crop directory. Record each display and each source separately. Use trials 0–7 for 10 → 12 through 24 → 26 and 8–15 for 27 → 25 through 13 → 11. Start the clock at zero on each trial. The checker rejects interrupted runs, skipped or reordered trials, and mixed sources. A short run can still be inspected without this option. Check that Preview restored the original mode and closed the fixture separately.
+
 On 19 December 2026 we tested the eight forward turns from 10 to 26 in a generated 28-page PDF on each display. These turns all require a counter correction in Panel. We compared generated scrolls through the local receiver with direct requests for the intended page in Preview. For four direct requests on each display, we first brought both destination thumbnails into view for at least a second and confirmed the original page was still selected.
 
 | Display | Receiver turns with flicker | Receiver turns with white pages | Direct turns with white pages, thumbnails prepared | Direct turns with white pages, no preparation |

@@ -194,12 +194,13 @@ struct TitleCrops {
   }
 }
 
-let args = CommandLine.arguments
+let sequence = CommandLine.arguments.last == "--require-sequence"
+let args = Array(CommandLine.arguments.dropLast(sequence ? 1 : 0))
 let useCrops = args.count == 5 && args[3] == "--title-crops"
 let checkSync = (args.count == 3 || useCrops) && args[2] == "--check-spread-sync"
-guard args.count == 2 || checkSync else {
+guard sequence ? useCrops && checkSync : args.count == 2 || checkSync else {
   print(
-    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync [--title-crops directory]]"
+    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync [--title-crops directory [--require-sequence]]]"
   )
   exit(2)
 }
@@ -224,6 +225,7 @@ guard !frames.rows.isEmpty, Set(fields).isSubset(of: frames.columns.map(\.name))
 
 var turns: [[String]: Turn] = [:]
 var largestGap = 0.0
+var lastTrial: Int?
 for (index, row) in frames.rows.enumerated() {
   let key = keys.compactMap { row[$0] as? String }
   func number(_ field: String) -> Double? { (row[field] as? String).flatMap(Double.init) }
@@ -236,6 +238,13 @@ for (index, row) in frames.rows.enumerated() {
     (0...100).contains(left), (0...100).contains(right)
   else { invalid("Invalid sample or unrecognized title at row \(index + 2)") }
 
+  if sequence {
+    guard let trial = Int(key[3]), trial >= 0, trial < 16,
+      trial == (lastTrial ?? -1) + 1 || trial == lastTrial,
+      trial == lastTrial || ms == 0
+    else { invalid("Out-of-order fixture trial or missing initial timestamp at row \(index + 2)") }
+    lastTrial = trial
+  }
   var turn = turns[key] ?? Turn(start: start, target: target)
   let measured = titles?.read(
     trial: key[3], frame: turn.frameCount, annotated: row["Title match"] as? String)
@@ -257,6 +266,24 @@ for (index, row) in frames.rows.enumerated() {
   }
   turn.observe(page: label, white: max(left, right) >= 80, time: ms)
   turns[key] = turn
+}
+
+// A lost focus or a stopped recorder can leave a valid, clean prefix.
+// A full fixture run needs every forward and backward correction, in order.
+if sequence {
+  let forward = Array(stride(from: 10, through: 24, by: 2))
+  let backward = Array(stride(from: 27, through: 13, by: -2))
+  let expected = forward + backward
+  guard let first = turns.keys.first, turns.count == expected.count else {
+    invalid("Expected eight forward and eight backward turns in one recording")
+  }
+  for (index, start) in expected.enumerated() {
+    var key = first
+    key[3] = String(index)
+    guard let turn = turns[key], turn.start == start,
+      turn.target == start + (index < forward.count ? 2 : -2), turn.frameCount >= 2
+    else { invalid("Missing or incorrect fixture turn \(index)") }
+  }
 }
 
 titles?.report()
