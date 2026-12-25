@@ -185,6 +185,8 @@ Bring Preview to the front on the receiving Mac. Place the pointer over the PDF 
 
 On the receiving Mac, **Panel Settings → Link → Smooth Two Pages turns in Preview** is an optional experiment. It starts off. It needs Screen Recording access for Panel on that Mac. With it on, a linked pointer resting over a fitted spread or starting a swipe can briefly capture the front Preview window. Panel holds the previous image over the window while Preview draws the new spread and counter. Images stay in memory on that Mac. Link never sends them or opens the PDF. The hold can make the turn feel slower. If a frame is unavailable in time, the original page action runs and the other number may briefly appear.
 
+For smoother first swipes, also turn on **Keep a frame ready before swiping**. This is a separate opt-in on the receiving Mac. When Link can receive input from a connected sender and a fitted Two Pages window is in front, Panel can start capturing that window before you move the pointer. macOS may show its recording indicator while you read. Pausing Link, locking the Mac or leaving the fitted view clears the prepared frame. The first swipe can still arrive before capture starts.
+
 ### Pause and reconnect
 
 Use **Pause** for one Mac or **Pause All** for every connection. While controlling another Mac, press **Control–Option–Command–Delete** to return immediately and pause all connections on the controller. **Resume All** restores the previously enabled Macs. **Forget Mac** removes the local key and input permissions.
