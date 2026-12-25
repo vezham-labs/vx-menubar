@@ -8,6 +8,7 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
   private let lock = NSLock()
   private var latest: CVPixelBuffer?
   private var still: CGImage?
+  private var stillPage: Int?
   private var accepting = true
   private var since: UInt64 = 0
 
@@ -25,6 +26,7 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
     lock.withLock {
       guard accepting, tick >= since, status != SCFrameStatus.idle.rawValue else { return }
       still = nil
+      stillPage = nil
       latest = status == SCFrameStatus.complete.rawValue ? buffer.imageBuffer : nil
     }
   }
@@ -33,6 +35,7 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
     lock.withLock {
       latest = nil
       still = nil
+      stillPage = nil
       since = mach_absolute_time()
       if stop { accepting = false }
     }
@@ -40,9 +43,29 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
 
   var needsFrame: Bool { lock.withLock { accepting && latest == nil && still == nil } }
 
-  func supplyIfEmpty(_ image: CGImage) {
+  // A watchdog or a failed refresh can leave a previously active stream
+  // reporting only idle samples. Never reuse an image from a prior hold.
+  var needsRecovery: Bool {
+    lock.withLock { accepting && since != 0 && latest == nil && still == nil }
+  }
+
+  // A selection can change without moving the fitted spread, for example
+  // when the user selects the right page. Never hold that old counter.
+  func checkSelection(_ page: Int?) {
     lock.withLock {
-      if accepting, latest == nil, still == nil { still = image }
+      if let page, let stillPage, page != stillPage {
+        still = nil
+        self.stillPage = nil
+      }
+    }
+  }
+
+  func supplyIfEmpty(_ image: CGImage, page: Int? = nil) {
+    lock.withLock {
+      if accepting, latest == nil, still == nil {
+        still = image
+        stillPage = page
+      }
     }
   }
 
@@ -67,6 +90,7 @@ protocol PreviewTransitioning: AnyObject {
   func discardPreload()
   func present(_ target: PreviewTransition.Target, wait: Duration) async -> Int?
   func finish(_ token: Int)
+  func leavePreview()
   func cancel()
 }
 
@@ -83,6 +107,7 @@ final class PreviewTransition: PreviewTransitioning {
     let pid: pid_t
     let frame: CGRect
     let point: CGPoint
+    var selection: Int?
   }
 
   struct Layout {
@@ -117,7 +142,23 @@ final class PreviewTransition: PreviewTransitioning {
     let frames: PreviewFrames
     let stream: SCStream
     let filter: SCContentFilter
+    let screen: CGDirectDisplayID
   }
+
+  // A window-only filter is a capture description. It has no image,
+  // stream or output queue. It may be reused on an immediate return only
+  // after checking the current owner, fitted layout and screen again.
+  private struct Resume {
+    let window: CGWindowID
+    let pid: pid_t
+    let frame: CGRect
+    let filter: SCContentFilter
+    let screen: CGDirectDisplayID
+    let expires: ContinuousClock.Instant
+  }
+
+  private var resume: Resume?
+  private var permission: Task<Bool, Never>?
 
   private struct Candidate {
     let pid: pid_t
@@ -136,6 +177,8 @@ final class PreviewTransition: PreviewTransitioning {
   private var settle: Task<Void, Never>?
   private var generation = 0
   private var preloaded = false
+  private var verified: ContinuousClock.Instant?
+  private static let checkInterval = Duration.milliseconds(45)
   private var showing: Target?
   private var preparing: Target?
 
@@ -159,6 +202,13 @@ final class PreviewTransition: PreviewTransitioning {
     return w
   }()
 
+  private static func screen(_ id: CGDirectDisplayID) -> NSScreen? {
+    NSScreen.screens.first {
+      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        == id
+    }
+  }
+
   private static func top(_ t: Target) -> CGWindowID? {
     guard PreviewPage.active == t.pid, let first = NSScreen.screens.first else { return nil }
     let p = CGPoint(x: t.point.x, y: first.frame.maxY - t.point.y)
@@ -181,8 +231,32 @@ final class PreviewTransition: PreviewTransitioning {
   // Limit the lookup to one window at the requested point.
   // Do not start a stream until the fitted spread and focus are confirmed.
   func locate(pid: pid_t, at point: CGPoint) {
-    guard Self.enabled, feed == nil, preparing == nil, PreviewPage.active == pid else { return }
-    if let search, search.0 == pid, search.1 == point { return }
+    guard Self.enabled, PreviewPage.active == pid else { return }
+    // The prior turn may have spent most of the idle allowance in Preview.
+    // Renew at contact, before AX can suspend us. The expiry task continues
+    // to check front window, bounds and owner throughout the new swipe.
+    if let feed {
+      if feed.pid == pid, feed.frame.contains(point), showing == nil,
+        UserDefaults.standard.bool(forKey: Self.readyKey)
+      {
+        armExpiry(for: Target(pid: pid, frame: feed.frame, point: point), id: feed.window)
+      }
+      return
+    }
+    guard preparing == nil else { return }
+    // Keep the in-flight lookup across pointer movement. Prepare checks
+    // the live window identity at both points before reusing this work.
+    if let resume, resume.pid == pid, resume.frame.contains(point),
+      ContinuousClock.now < resume.expires
+    {
+      if permission == nil {
+        permission = Task.detached(priority: .userInitiated) {
+          !Task.isCancelled && CGPreflightScreenCaptureAccess()
+        }
+      }
+      return
+    }
+    if search?.0 == pid { return }
     clearListing()
     search = (pid, point)
     pending = Task {
@@ -212,6 +286,9 @@ final class PreviewTransition: PreviewTransitioning {
   }
 
   private func clearListing() {
+    resume = nil
+    permission?.cancel()
+    permission = nil
     pending?.cancel()
     listingExpiry?.cancel()
     search = nil
@@ -228,6 +305,10 @@ final class PreviewTransition: PreviewTransitioning {
     }
     if let feed, feed.window == id, feed.pid == t.pid, feed.frame == t.frame {
       armExpiry(for: t, id: id)
+      feed.frames.checkSelection(t.selection)
+      if setup == nil, refresh == nil, feed.frames.needsRecovery {
+        refreshIfIdle(t)
+      }
       return
     }
     if let preparing, preparing.pid == t.pid, preparing.frame == t.frame,
@@ -236,7 +317,24 @@ final class PreviewTransition: PreviewTransitioning {
       return
     }
     if feed != nil || preparing != nil { cancel() }
-    locate(pid: t.pid, at: t.point)
+    if let search, search.0 == t.pid, search.1 != t.point {
+      let prior = Target(pid: t.pid, frame: t.frame, point: search.1)
+      if !t.frame.contains(search.1) || Self.top(prior) != id { clearListing() }
+    }
+    let plan = resume
+    resume = nil
+    let reuse = plan.flatMap { previous -> Resume? in
+      guard previous.window == id, previous.pid == t.pid, previous.frame == t.frame,
+        ContinuousClock.now < previous.expires, UserDefaults.standard.bool(forKey: Self.readyKey),
+        permission != nil, let first = NSScreen.screens.first,
+        let screen = Self.screen(previous.screen),
+        Layout(
+          target: t, screen: screen.frame, primaryHeight: first.frame.maxY,
+          scale: screen.backingScaleFactor) != nil
+      else { return nil }
+      return previous
+    }
+    if reuse == nil { locate(pid: t.pid, at: t.point) }
     preparing = t
     setup = Task { [weak self] in
       guard let self else { return }
@@ -247,21 +345,27 @@ final class PreviewTransition: PreviewTransitioning {
           self.clearListing()
         }
       }
-      guard let candidate = await self.pending?.value, !Task.isCancelled, Self.enabled,
-        let first = NSScreen.screens.first,
-        candidate.pid == t.pid, candidate.window.windowID == id, candidate.window.frame == t.frame,
-        Self.top(t) == id, Self.matches(t, id: id),
-        let screen = NSScreen.screens.first(where: {
-          ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-            == candidate.display.displayID
-        }),
+      let filter: SCContentFilter
+      let screenID: CGDirectDisplayID
+      if let reuse {
+        guard await self.permission?.value == true, !Task.isCancelled,
+          UserDefaults.standard.bool(forKey: Self.readyKey)
+        else { return }
+        screenID = reuse.screen
+        filter = reuse.filter
+      } else {
+        guard let candidate = await self.pending?.value, !Task.isCancelled,
+          candidate.pid == t.pid, candidate.window.windowID == id, candidate.window.frame == t.frame
+        else { return }
+        screenID = candidate.display.displayID
+        filter = SCContentFilter(display: candidate.display, including: [candidate.window])
+      }
+      guard !Task.isCancelled, Self.enabled, let first = NSScreen.screens.first,
+        Self.top(t) == id, Self.matches(t, id: id), let screen = Self.screen(screenID),
         let layout = Layout(
           target: t, screen: screen.frame, primaryHeight: first.frame.maxY,
           scale: screen.backingScaleFactor)
       else { return }
-      // Use the display's color space, limiting the filter AND crop to
-      // the exact Preview window. Never capture a whole display.
-      let filter = SCContentFilter(display: candidate.display, including: [candidate.window])
       let config = SCStreamConfiguration()
       config.width = layout.width
       config.height = layout.height
@@ -283,7 +387,7 @@ final class PreviewTransition: PreviewTransitioning {
       } catch { return }
       self.feed = Feed(
         window: id, pid: t.pid, frame: t.frame, layout: layout, frames: output, stream: stream,
-        filter: filter)
+        filter: filter, screen: screenID)
       self.armExpiry(for: t, id: id)
       do {
         try await stream.startCapture()
@@ -301,6 +405,12 @@ final class PreviewTransition: PreviewTransitioning {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
         guard !Task.isCancelled, let self else { return }
+        if PreviewPage.active != t.pid, Self.enabled,
+          UserDefaults.standard.bool(forKey: Self.readyKey)
+        {
+          self.leavePreview()
+          return
+        }
         if ContinuousClock.now >= end || !Self.enabled || !Self.matches(t, id: id)
           || (self.showing == nil && Self.top(t) != id)
         {
@@ -342,13 +452,12 @@ final class PreviewTransition: PreviewTransitioning {
   // Bound the wait and let the caller recheck lift, reversal and expiry.
   func present(_ target: Target, wait: Duration) async -> Int? {
     guard Self.enabled, !Task.isCancelled else { return nil }
-    // A staged hold already passed the owner and bounds checks before and
-    // after drawing. Recheck the live window under the pointer on lift, but
-    // keep the full metadata read off this path. The watchdog still checks
-    // bounds, and Show verifies the focused document and fitted viewport.
+    // The same hold can cross the threshold immediately after the
+    // post-draw check. Avoid a second synchronous WindowServer trip in
+    // that interval. Show still checks the focused document and viewport.
     if showing == target, settle != nil, panel.isVisible, let feed,
-      (preloaded || Self.matches(target, id: feed.window)),
-      coversWindow(target, id: feed.window)
+      PreviewPage.active == target.pid,
+      canReuseCheck() || stillInFront(target, id: feed.window)
     {
       settle?.cancel()
       settle = nil
@@ -373,6 +482,20 @@ final class PreviewTransition: PreviewTransitioning {
       do { try await Task.sleep(for: .milliseconds(5)) } catch { return nil }
     }
     return nil
+  }
+
+  private func canReuseCheck() -> Bool {
+    guard preloaded, let verified else { return false }
+    let sinceClick = CGEventSource.secondsSinceLastEventType(
+      .combinedSessionState, eventType: .leftMouseDown)
+    return Self.recentCheck(at: verified, now: .now, sinceClick: sinceClick)
+  }
+
+  static func recentCheck(
+    at verified: ContinuousClock.Instant, now: ContinuousClock.Instant, sinceClick: Double
+  ) -> Bool {
+    let age = now - verified
+    return age >= .zero && age < checkInterval && sinceClick > 0.05
   }
 
   private func display(_ image: CGImage, for target: Target, feed: Feed) -> Int? {
@@ -404,6 +527,7 @@ final class PreviewTransition: PreviewTransitioning {
       cancel()
       return nil
     }
+    verified = .now
     return serial
   }
 
@@ -414,7 +538,7 @@ final class PreviewTransition: PreviewTransitioning {
     let shown = ContinuousClock.now
     watchdog = Task { [weak self] in
       while !Task.isCancelled {
-        do { try await Task.sleep(for: .milliseconds(45)) } catch { return }
+        do { try await Task.sleep(for: Self.checkInterval) } catch { return }
         guard !Task.isCancelled, let self, self.generation == serial else { return }
         guard Self.enabled, self.stillInFront(target, id: id),
           CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
@@ -423,12 +547,15 @@ final class PreviewTransition: PreviewTransitioning {
           self.cancel()
           return
         }
+        self.verified = .now
         if ContinuousClock.now - shown >= .milliseconds(900) {
           // Release the hold even if Preview is busy. A still-eligible
           // standby stream keeps its normal expiry for the next swipe.
           if UserDefaults.standard.bool(forKey: Self.readyKey) {
+            let completed = self.settle != nil && !self.preloaded
             self.feed?.frames.discard(stop: false)
             self.dismiss()
+            if completed { self.refreshIfIdle(target) }
           } else {
             self.cancel()
           }
@@ -481,6 +608,9 @@ final class PreviewTransition: PreviewTransitioning {
     else { return }
     let serial = generation
     refresh = Task { [weak self] in
+      defer {
+        if self?.generation == serial, !Task.isCancelled { self?.refresh = nil }
+      }
       @MainActor func eligible() -> Bool {
         !Task.isCancelled && self?.generation == serial && self?.showing == nil
           && self?.feed?.stream === feed.stream && feed.frames.needsFrame
@@ -504,7 +634,29 @@ final class PreviewTransition: PreviewTransitioning {
         ).sdrImage, image.width == feed.layout.width, image.height == feed.layout.height,
         eligible()
       else { return }
-      feed.frames.supplyIfEmpty(image)
+      feed.frames.supplyIfEmpty(image, page: current.selection)
+    }
+  }
+
+  func leavePreview() {
+    if feed == nil, resume != nil {
+      permission?.cancel()
+      permission = nil
+      return
+    }
+    let plan = feed.map {
+      Resume(
+        window: $0.window, pid: $0.pid, frame: $0.frame, filter: $0.filter,
+        screen: $0.screen, expires: .now + .seconds(2))
+    }
+    cancel()
+    resume = plan
+    if let deadline = plan?.expires {
+      listingExpiry = Task { [weak self] in
+        do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+        guard !Task.isCancelled, self?.resume?.expires == deadline else { return }
+        self?.clearListing()
+      }
     }
   }
 
@@ -526,6 +678,7 @@ final class PreviewTransition: PreviewTransitioning {
   private func dismiss() {
     refresh?.cancel()
     refresh = nil
+    verified = nil
     preloaded = false
     generation &+= 1
     watchdog?.cancel()

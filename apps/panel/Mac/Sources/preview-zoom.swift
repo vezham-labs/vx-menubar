@@ -128,7 +128,8 @@ actor PreviewPage {
       let owner = element(source.document, kAXWindowAttribute), CFEqual(owner, window),
       frame(owner) == rect, !Task.isCancelled
     else { return nil }
-    return .init(pid: pid, frame: rect, point: point)
+    let selection = self.selection(in: source).map { source.index + $0 }
+    return .init(pid: pid, frame: rect, point: point, selection: selection)
   }
 
   private struct Track {

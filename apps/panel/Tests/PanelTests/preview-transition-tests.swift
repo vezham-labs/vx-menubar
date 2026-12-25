@@ -8,6 +8,20 @@ import Testing
   typealias Target = PreviewTransition.Target
   typealias Layout = PreviewTransition.Layout
 
+  @Test func aStagedCheckLastsAtMostOneWatchdogInterval() {
+    let start = ContinuousClock.now
+    func reusable(_ elapsed: Int, click: Double = 1) -> Bool {
+      PreviewTransition.recentCheck(
+        at: start, now: start + .milliseconds(elapsed), sinceClick: click)
+    }
+    #expect(reusable(0))
+    #expect(reusable(44))
+    #expect(!reusable(45))
+    #expect(!reusable(205))
+    #expect(!reusable(30, click: 0.01))
+    #expect(!reusable(-1))
+  }
+
   @Test func refreshOnlyFillsAnEmptyLiveSlot() throws {
     let frames = PreviewFrames()
     let context = try #require(
@@ -18,18 +32,23 @@ import Testing
     let first = try #require(context.makeImage())
     context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
     let second = try #require(context.makeImage())
-    #expect(frames.needsFrame)
+    #expect(frames.needsFrame && !frames.needsRecovery)
     frames.supplyIfEmpty(first)
     frames.supplyIfEmpty(second)
     #expect(frames.image() === first)
     #expect(!frames.needsFrame)
     frames.discard(stop: false)
-    #expect(frames.needsFrame && frames.image() == nil)
-    frames.supplyIfEmpty(second)
-    #expect(frames.image() === second)
+    #expect(frames.needsFrame && frames.needsRecovery && frames.image() == nil)
+    frames.supplyIfEmpty(second, page: 26)
+    frames.checkSelection(26)
+    #expect(frames.image() === second && !frames.needsRecovery)
+    frames.checkSelection(27)
+    #expect(frames.image() == nil && frames.needsRecovery)
+    frames.supplyIfEmpty(first, page: 27)
+    #expect(frames.image() === first)
     frames.discard(stop: true)
     frames.supplyIfEmpty(first)
-    #expect(!frames.needsFrame && frames.image() == nil)
+    #expect(!frames.needsFrame && !frames.needsRecovery && frames.image() == nil)
   }
 
   @Test func coordinatesRespectRetinaAndDisplaysAboveOrBelowThePrimary() throws {
@@ -96,7 +115,8 @@ import Testing
       action?()
     }
     func discardPreload() { staged = false }
-    func locate(pid: pid_t, at point: CGPoint) {}
+    var lookups = [CGPoint]()
+    func locate(pid: pid_t, at point: CGPoint) { lookups.append(point) }
     func prepare(_ target: Target) { prepared.append(target) }
     func present(_ target: Target, wait: Duration) async -> Int? {
       presented.append(target)
@@ -107,6 +127,7 @@ import Testing
       return token
     }
     func finish(_ token: Int) { finished.append(token) }
+    func leavePreview() { cancel() }
     func cancel() {
       staged = false
       cancellations += 1
@@ -115,6 +136,7 @@ import Testing
 
   @MainActor private final class Fixture {
     let transition = Fake()
+    let workspace = NotificationCenter()
     var point = CGPoint(x: 124, y: 139)
     var pid: pid_t? = 12
     var time = ContinuousClock.now
@@ -135,6 +157,7 @@ import Testing
     }()
     lazy var pages = PreviewPageTurn(
       transition: transition,
+      workspace: workspace,
       now: { [weak self] in self?.time ?? .now },
       active: { [weak self] in self?.pid },
       background: { _ in 12 },
@@ -156,6 +179,14 @@ import Testing
           return true
         }
       })
+    func activate(_ app: pid_t?) async {
+      pid = app
+      workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+      await withCheckedContinuation { done in
+        DispatchQueue.main.async { done.resume() }
+      }
+      await pages.checking?.value
+    }
     func post(_ phase: CGScrollPhase, _ dx: Int = 0, y: Int = 0) {
       pages.observe(
         ScrollPacket(x: dx, y: y, phase: Int64(phase.rawValue)), at: point,
@@ -204,6 +235,90 @@ import Testing
     #expect(fixture.transition.cancellations == 1)
     await poll(peer)
     #expect(fixture.probes == 1)
+  }
+
+  @Test func refocusRechecksTheLayoutBeforeTheNextReceiverPoll() async {
+    let fixture = Fixture()
+    fixture.pid = nil
+    fixture.ready = true
+    let pages = fixture.pages
+    pages.refreshPreview(canReceive: true)
+    #expect(fixture.probes == 0)
+    await fixture.activate(12)
+    #expect(fixture.transition.prepared == [fixture.target])
+    await fixture.activate(nil)
+    #expect(fixture.transition.cancellations == 1)
+    fixture.point.x += 20
+    await fixture.activate(12)
+    #expect(fixture.transition.prepared.count == 2)
+    #expect(fixture.transition.prepared.last == fixture.target)
+    await fixture.activate(12)
+    #expect(fixture.probes == 2)
+    await fixture.activate(nil)
+    fixture.pan = true
+    await fixture.activate(12)
+    #expect(fixture.probes == 4 && fixture.transition.prepared.count == 2)
+    pages.cancel()
+  }
+
+  @Test func refocusCanRecoverFromOneMissingLayoutWithoutUsingTheOldTarget() async {
+    let fixture = Fixture()
+    fixture.ready = true
+    let pages = fixture.pages
+    let original = fixture.target
+    pages.refreshPreview(canReceive: true)
+    await pages.checking?.value
+    await fixture.activate(nil)
+    fixture.point.y += 32
+    fixture.duringProbe = { [weak fixture] in
+      fixture?.pan = fixture?.probes == 2
+    }
+    await fixture.activate(12)
+    #expect(fixture.probes == 3)
+    #expect(fixture.transition.lookups == [original.point])
+    #expect(fixture.transition.prepared == [original, fixture.target])
+    pages.cancel()
+  }
+
+  @Test func activationCannotRestartARevokedOrDisabledCapture() async {
+    for action in 0...3 {
+      let fixture = Fixture()
+      fixture.ready = true
+      fixture.pid = nil
+      let pages = fixture.pages
+      pages.refreshPreview(canReceive: true)
+      switch action {
+      case 0: pages.cancel()
+      case 1: pages.refreshPreview(canReceive: false)
+      case 2: fixture.ready = false
+      default: fixture.transition.isEnabled = false
+      }
+      await fixture.activate(12)
+      #expect(fixture.probes == 0 && fixture.transition.prepared.isEmpty)
+    }
+  }
+
+  @Test func returningToPreviewCannotCommitThePreviousContact() async {
+    let fixture = Fixture()
+    fixture.ready = true
+    let pages = fixture.pages
+    pages.refreshPreview(canReceive: true)
+    await pages.checking?.value
+    fixture.delayLayout = true
+    fixture.post(.began, -90)
+    while fixture.layoutGate == nil { await Task.yield() }
+    fixture.post(.ended)
+    let old = pages.pending
+    await fixture.activate(nil)
+    await fixture.activate(12)
+    fixture.layoutGate?.resume()
+    await old?.value
+    #expect(fixture.selected.isEmpty && fixture.transition.presented.isEmpty)
+    fixture.delayLayout = false
+    await fixture.turn()
+    #expect(fixture.selected == [.next])
+    #expect(fixture.transition.prepared.count == 2)
+    pages.cancel()
   }
 
   @Test func standbyRejectsLateLayoutAndStopsOnLossOfEligibility() async {

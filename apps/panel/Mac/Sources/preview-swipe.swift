@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import LinkKit
 
 struct PreviewSwipe {
@@ -145,12 +146,16 @@ final class PreviewPageTurn {
   private let fittedWindow: @MainActor (pid_t) async -> PreviewTransition.Target?
   private(set) var checking: Task<Void, Never>?
   private var nextCheck: ContinuousClock.Instant?
+  private let workspace: NotificationCenter
+  private var activation: AnyCancellable?
+  private var lastProbe: (pid: pid_t, point: CGPoint)?
   private var contact: Contact?
   private var queue = [Contact]()
   private(set) var pending: Task<Void, Never>?
 
   init(
     transition: any PreviewTransitioning = PreviewTransition(),
+    workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
     now: @escaping () -> ContinuousClock.Instant = { .now },
     active: @escaping () -> pid_t? = { PreviewPage.active },
     background: @escaping (CGPoint) -> pid_t? = { PreviewPage.background(at: $0) },
@@ -162,6 +167,7 @@ final class PreviewPageTurn {
     navigation: @escaping @MainActor (pid_t, CGPoint) async -> PreviewNavigation = PreviewPage
       .navigation
   ) {
+    self.workspace = workspace
     self.keepReady = keepReady
     self.fittedWindow = fittedWindow
     self.transition = transition
@@ -174,20 +180,65 @@ final class PreviewPageTurn {
   // Called by Link's receiver poll, even before the pointer crosses over.
   // Stop immediately on revocation. Never race the swipe's own AX actions.
   func refreshPreview(canReceive: Bool) {
-    guard canReceive, transition.isEnabled, keepReady(), let pid = active() else {
-      if nextCheck != nil {
+    guard canReceive, transition.isEnabled, keepReady() else {
+      activation = nil
+      if nextCheck != nil || lastProbe != nil {
+        lastProbe = nil
         stopChecking()
         transition.cancel()
+      }
+      return
+    }
+    // The next receiver poll can be a full swipe away. Observe activation
+    // only while this receiver is allowed to prepare a window. An activation
+    // never grants eligibility or reuses a frame from an earlier visit.
+    if activation == nil {
+      activation = workspace.publisher(for: NSWorkspace.didActivateApplicationNotification)
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _ in
+          MainActor.assumeIsolated {
+            guard let self, self.activation != nil else { return }
+            self.checkForeground()
+          }
+        }
+    }
+    checkForeground()
+  }
+
+  private func checkForeground() {
+    guard transition.isEnabled, keepReady(), let pid = active() else {
+      if nextCheck != nil {
+        stopChecking()
+        transition.leavePreview()
+        if contact?.background != true { clearContacts() }
       }
       return
     }
     guard checking == nil, pending == nil, contact == nil || contact?.finished != nil,
       nextCheck.map({ now() >= $0 }) ?? true
     else { return }
+    // Discover the window in parallel with the fresh AX check. Keep only
+    // a point from the last fitted viewport as a hint. A different window
+    // or layout must pass the same checks before any pixels are requested.
+    let returning = nextCheck == nil && lastProbe?.pid == pid
+    if returning, let lastProbe {
+      transition.locate(pid: pid, at: lastProbe.point)
+    }
     nextCheck = now() + .milliseconds(500)
     let probe = fittedWindow
     checking = Task { [weak self] in
-      let target = await probe(pid)
+      var target = await probe(pid)
+      // Accessibility can still report the old focused window during
+      // activation. Give Preview one more run-loop turn before falling
+      // back to the normal half-second poll. A gesture cancels this work.
+      if returning, target == nil, !Task.isCancelled {
+        await Task.yield()
+        if !Task.isCancelled, self?.active() == pid,
+          self?.transition.isEnabled == true, self?.keepReady() == true
+        {
+          target = await probe(pid)
+        }
+      }
       guard !Task.isCancelled, let self else { return }
       self.checking = nil
       guard self.pending == nil, self.contact == nil || self.contact?.finished != nil else {
@@ -199,6 +250,7 @@ final class PreviewPageTurn {
         self.transition.cancel()
         return
       }
+      self.lastProbe = (pid, target.point)
       self.transition.prepare(target)
     }
   }
@@ -509,10 +561,16 @@ final class PreviewPageTurn {
   }
 
   func cancel() {
+    activation = nil
+    lastProbe = nil
     stopChecking()
+    transition.cancel()
+    clearContacts()
+  }
+
+  private func clearContacts() {
     dwell?.cancel()
     dwell = nil
-    transition.cancel()
     pending?.cancel()
     pending = nil
     queue.removeAll()
