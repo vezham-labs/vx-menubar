@@ -128,6 +128,21 @@ The 22 → 24 recording showed 25 in Preview’s own title at 267 ms. The receiv
 
 Four reversals and four cancellations restored the original selection on pages 22 through 25. Outward swipes on pages 1 and 28 stayed put. After zooming in, both 105-point pans passed through without a turn or a transition. The capture stopped on zoom and on receiver withdrawal. The test restored Zoom to Fit and Continuous Scroll and closed its own document. The Dell disconnected before the new option could be measured on that display. The earlier Dell results below used advance contact.
 
+##### Vertical turns on 25 December 2026
+
+We repeated the same sequence on Retina with vertical Link packets using receiver `74dcc35e`. We removed the test harness’s image readiness check before contact. All 16 turns reached the intended selection. All four reversals and four cancellations returned to their original page. We checked both boundaries and confirmed that the receiver forwarded both vertical pans on a zoomed page without a discrete swipe.
+
+| Test                       | Recording     | Samples | Wrong number | Stale number | White pages | Median time to matching pages and title |
+| -------------------------- | ------------- | ------: | -----------: | -----------: | ----------: | --------------------------------------: |
+| 16 turns                   | Preview alone |     309 |           13 |           18 |           0 |                                  250 ms |
+| 16 turns                   | Visible       |     313 |            0 |            0 |           0 |                                  383 ms |
+| 16 outward and return legs | Preview alone |     284 |            9 |           13 |           0 |                                  208 ms |
+| 16 outward and return legs | Visible       |     285 |            0 |            0 |           0 |                                  333 ms |
+
+On 22 → 24, Preview’s own title showed 25 at 367 ms. The visible title changed directly from 22 to 24 at 600 ms. The longest sampling gap was 66.7 ms. The horizontal and vertical recordings together contain 1,206 visible samples.
+
+A separate receiver check used the generated PDF without sending gesture packets. Zooming past the viewport cleared the stream and frame. Restoring Zoom to Fit prepared a new frame. Opting out, pausing the receiver and withdrawing input availability during startup also cleared the prepared state. The test used temporary preferences and simulated receiver availability. It left the Mac unlocked and restored Continuous Scroll.
+
 ##### Paired window checks on 24 December 2026
 
 With receiver `2f982fe`, we replayed eight forward and eight backward swipes per display on the Air using the same generated 28-page document. Each trial sent a 150 ms early contact interval, five 19-point changes and lift. Two simultaneous streams sampled Preview alone and Preview with the transition. We compared each toolbar crop to settled number references and checked both page interiors and their order. The checker required the entire 16-turn sequence for each recording.
@@ -163,6 +178,8 @@ To verify the page numbers independently from saved title crops, run `swift apps
 - Exit 2 means the recording could not be verified. Exit 1 means the samples include a defect. The tool reads only the recorded files and leaves Preview alone.
 
 For the full sequential fixture, append `--require-sequence` after the crop directory. Record each display and each source separately. Use trials 0–7 for 10 → 12 through 24 → 26 and 8–15 for 27 → 25 through 13 → 11. Start the clock at zero on each trial. The checker rejects interrupted runs, skipped or reordered trials, and mixed sources. A short run can still be inspected without this option. Check that Preview restored the original mode and closed the fixture separately.
+
+For a return run, append `--require-returns` instead. Record four holds followed by reversals, then four holds followed by cancellations. In each set use 22 → 24, 23 → 25, 24 → 22 and 25 → 23. Give the outward and return legs consecutive trials from 0 through 15. Use the scenario `undo` for the outward leg and `reversal` or `cancellation` for the return. The simultaneous recording of Preview alone uses `native` throughout. The checker verifies each leg in order and rejects missing legs or mixed recordings.
 
 On 19 December 2026 we tested the eight forward turns from 10 to 26 in a generated 28-page PDF on each display. These turns all require a counter correction in Panel. We compared generated scrolls through the local receiver with direct requests for the intended page in Preview. For four direct requests on each display, we first brought both destination thumbnails into view for at least a second and confirmed the original page was still selected.
 

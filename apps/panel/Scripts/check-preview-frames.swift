@@ -195,12 +195,14 @@ struct TitleCrops {
 }
 
 let sequence = CommandLine.arguments.last == "--require-sequence"
-let args = Array(CommandLine.arguments.dropLast(sequence ? 1 : 0))
+let returns = CommandLine.arguments.last == "--require-returns"
+let fullRun = sequence || returns
+let args = Array(CommandLine.arguments.dropLast(fullRun ? 1 : 0))
 let useCrops = args.count == 5 && args[3] == "--title-crops"
 let checkSync = (args.count == 3 || useCrops) && args[2] == "--check-spread-sync"
-guard sequence ? useCrops && checkSync : args.count == 2 || checkSync else {
+guard fullRun ? useCrops && checkSync : args.count == 2 || checkSync else {
   print(
-    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync [--title-crops directory [--require-sequence]]]"
+    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync [--title-crops directory [--require-sequence | --require-returns]]]"
   )
   exit(2)
 }
@@ -238,7 +240,7 @@ for (index, row) in frames.rows.enumerated() {
     (0...100).contains(left), (0...100).contains(right)
   else { invalid("Invalid sample or unrecognized title at row \(index + 2)") }
 
-  if sequence {
+  if fullRun {
     guard let trial = Int(key[3]), trial >= 0, trial < 16,
       trial == (lastTrial ?? -1) + 1 || trial == lastTrial,
       trial == lastTrial || ms == 0
@@ -268,21 +270,32 @@ for (index, row) in frames.rows.enumerated() {
   turns[key] = turn
 }
 
-// A lost focus or a stopped recorder can leave a valid, clean prefix.
-// A full fixture run needs every forward and backward correction, in order.
-if sequence {
-  let forward = Array(stride(from: 10, through: 24, by: 2))
-  let backward = Array(stride(from: 27, through: 13, by: -2))
-  let expected = forward + backward
-  guard let first = turns.keys.first, turns.count == expected.count else {
-    invalid("Expected eight forward and eight backward turns in one recording")
+// A stopped recorder can leave a clean prefix. Validate the whole
+// ordered fixture and keep the display, version and gesture fixed.
+if fullRun {
+  guard turns.count == 16, let first = turns.keys.first(where: { $0[3] == "0" }) else {
+    invalid("Expected all sixteen fixture legs in one recording")
   }
-  for (index, start) in expected.enumerated() {
+  let pairs = [(22, 24), (23, 25), (24, 22), (25, 23)]
+  for trial in 0..<16 {
     var key = first
-    key[3] = String(index)
-    guard let turn = turns[key], turn.start == start,
-      turn.target == start + (index < forward.count ? 2 : -2), turn.frameCount >= 2
-    else { invalid("Missing or incorrect fixture turn \(index)") }
+    key[3] = String(trial)
+    let expected: (Int, Int)
+    if returns {
+      let (origin, destination) = pairs[(trial / 2) % pairs.count]
+      let outward = trial.isMultiple(of: 2)
+      expected = outward ? (origin, destination) : (destination, origin)
+      // The isolated Preview stream labels every leg native. The
+      // composite stream also identifies how each gesture was undone.
+      if first[1] != "native" {
+        key[1] = outward ? "undo" : (trial < 8 ? "reversal" : "cancellation")
+      }
+    } else {
+      let start = trial < 8 ? 10 + 2 * trial : 27 - 2 * (trial - 8)
+      expected = (start, start + (trial < 8 ? 2 : -2))
+    }
+    guard let turn = turns[key], (turn.start, turn.target) == expected, turn.frameCount >= 2
+    else { invalid("Missing or incorrect fixture turn \(trial)") }
   }
 }
 
