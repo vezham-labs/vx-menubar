@@ -51,3 +51,9 @@ The Apple silicon candidate from `d9f2f2b` has executable UUID `6A0795BD-F691-34
 | Distribution       | Developer ID Application with hardened runtime, Apple notarization, stapled ticket, Gatekeeper and distribution checks passed. The extracted ZIP passed signature, ticket and Gatekeeper checks.                                                                                                                                                                                                           |
 
 Changing from development to Developer ID signing may trigger fresh macOS permission or Keychain prompts. Verify first launch and subsequent updates with the distribution signature on a clean Mac before public rollout. Keep the lock-screen login manual.
+
+### Developer ID update check
+
+On an Apple silicon Mac running macOS 27.2, the first launch of `0eddf9ca` completed with no existing Panel app, preferences domain or Link pairing entry detected. Gatekeeper accepted the Developer ID signature and the stapled ticket validated. We upgraded that copy in the user Applications folder to `d7476d25`. Its designated requirement matched, Gatekeeper and stapling checks passed again, and a second launch completed with a new process. The account still had no persisted Panel preferences. This checks a clean installation and in-place update. It does not exercise permission transfer from a development signature.
+
+The tested arm64 ZIP for `d7476d25` has SHA-256 `03b3f8fe7c4af3bb7c79ccaed8252871fec7e87f522212e6ec7e73042a41756a`. The main executable’s CDHash was `e83126aba772726e5deeb49903706f9b3b71bde5` on the fresh installation, controller and headless Mac.
