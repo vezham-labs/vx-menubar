@@ -68,7 +68,8 @@ struct LinkMenuTests {
     #expect(resolve(remote: [m.id], receiving: a.id).state == .receiving)
     let sending = resolve(remote: [m.id], controlling: m.id)
     #expect(sending.state == LinkMenuState(mode: .controlling, lock: .remote))
-    #expect(sending.detail.contains("Controlling Mini · Secure Input on Mini"))
+    #expect(
+      sending.detail.contains("Controlling Mini\nKeyboard sharing paused\nSecure Input on Mini"))
     let receiving = resolve(local: true, remote: [a.id], receiving: a.id)
     #expect(receiving.state == LinkMenuState(mode: .receiving, lock: .both))
     #expect(receiving.detail.contains("Receiving input from Air"))

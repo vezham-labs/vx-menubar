@@ -57,6 +57,11 @@ final class LinkModel: ObservableObject {
   var recordingShortcut: () -> Bool = { false }
   let headless: HeadlessAccess
   private let secureInput: () -> Bool
+  private let secureApp: @MainActor () -> String?
+  private var inputRequests = Set<UUID>()
+  @Published private(set) var localSecureApp: String?
+  @Published private(set) var remoteSecureApps = [UUID: String]()
+  @Published private(set) var sharingSecureApp = Set<UUID>()
   private let inputRoutes: InputRoutes
   private let defaults: UserDefaults
   private let store: TrustStore
@@ -90,11 +95,13 @@ final class LinkModel: ObservableObject {
 
   init(
     defaults: UserDefaults = .standard, storage: TrustStore? = nil, pool: Connections? = nil,
-    secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() }
+    secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
+    secureApp: @escaping @MainActor () -> String? = SecureInputApp.reportedName
   ) {
     self.defaults = defaults
     headless = HeadlessAccess(defaults: defaults)
     self.secureInput = secureInput
+    self.secureApp = secureApp
     inputRoutes = InputRoutes(defaults: defaults)
     pausedAll = defaults.bool(forKey: "panel.link.pausedAll")
     let store = storage ?? TrustStore(defaults: defaults)
@@ -107,6 +114,7 @@ final class LinkModel: ObservableObject {
     reverseInput = configured.reverse
     edge = Routes.suggestion(configured.peers, reverse: configured.reverse)
     directWiFi = Set(store.peers.map(\.id).filter { defaults.bool(forKey: Self.directKey($0)) })
+    sharingSecureApp = Set(peers.map(\.id).filter { defaults.bool(forKey: Self.shareAppKey($0)) })
     connections.prefersDirectWiFi = { [weak self] id in self?.directWiFi.contains(id) == true }
     connections.status = { [weak self] in self?.status($0, connected: $1) }
     connections.message = { [weak self] in self?.receive($1, from: $0) }
@@ -363,11 +371,36 @@ final class LinkModel: ObservableObject {
     peers = configured.peers
     reverseInput = configured.reverse
     edge = Routes.suggestion(peers, reverse: reverseInput)
+    for peer in peers where !peer.sendsInput(reverseInput) && !peer.acceptsInput(reverseInput) {
+      if sharingSecureApp.contains(peer.id) {
+        sharingSecureApp.remove(peer.id)
+        defaults.removeObject(forKey: Self.shareAppKey(peer.id))
+      }
+    }
     if !peers.contains(where: { $0.id == selected }) { selected = peers.first?.id }
     adding = peers.isEmpty
     connections.refresh()
     configureInput()
     updateState()
+  }
+
+  private static func shareAppKey(_ id: UUID) -> String {
+    "panel.link.shareSecureInputApp." + id.uuidString
+  }
+
+  func setShareSecureApp(_ id: UUID, enabled: Bool) {
+    guard sharingSecureApp.contains(id) != enabled else { return }
+    if enabled {
+      guard let peer = peers.first(where: { $0.id == id }), peer.enabled,
+        peer.acceptsInput(reverseInput) || peer.sendsInput(reverseInput)
+      else { return }
+      sharingSecureApp.insert(id)
+      defaults.set(true, forKey: Self.shareAppKey(id))
+    } else {
+      sharingSecureApp.remove(id)
+      defaults.removeObject(forKey: Self.shareAppKey(id))
+    }
+    configureInput()
   }
 
   private static func directKey(_ id: UUID) -> String {
@@ -454,6 +487,7 @@ final class LinkModel: ObservableObject {
   func forget(_ peer: TrustedPeer) {
     notice = ""
     inputRoutes.remove(peer.id)
+    setShareSecureApp(peer.id, enabled: false)
     directWiFi.remove(peer.id)
     defaults.removeObject(forKey: Self.directKey(peer.id))
     do {
@@ -536,6 +570,8 @@ final class LinkModel: ObservableObject {
       if targetMac == id { targetMac = nil }
       availableInput.remove(id)
       secureInputPeers.remove(id)
+      inputRequests.remove(id)
+      remoteSecureApps[id] = nil
       remote[id] = nil
       advertised[id] = nil
       lastLevels[id] = nil
@@ -585,20 +621,28 @@ final class LinkModel: ObservableObject {
     let routes = eligible.filter { $0.sendsInput(reverseInput) && availableInput.contains($0.id) }
     let hosts = Set(eligible.filter { $0.acceptsInput(reverseInput) }.map(\.id))
     relay.configure(routes: routes, hosts: hosts, mediaKeys: localKeys)
-    updateKeyboard(!live.isEmpty && secureInput())
+    let secure = !live.isEmpty && secureInput()
+    // vx-bot/NOTE: Resolve the app on the existing poll, never in the input event tap.
+    let lookup =
+      secure && live.contains { $0.acceptsInput(reverseInput) || $0.sendsInput(reverseInput) }
+    updateKeyboard(secure, name: lookup ? secureApp() : nil)
   }
 
-  private func updateKeyboard(_ secure: Bool) {
+  private func updateKeyboard(_ secure: Bool, name: String? = nil) {
     if secureInputActive != secure { secureInputActive = secure }
+    if localSecureApp != name { localSecureApp = name }
     relay.updateKeyboard(localSecure: secure, securePeers: secureInputPeers)
     let ready = readyForInput
     for peer in peers where peer.enabled && online.contains(peer.id) {
-      // The permission bit controls pointer entry. Share the keyboard pause
-      // only on an authorized input route, never with a display-only peer.
       let accepts = ready && peer.acceptsInput(reverseInput)
-      let sends = ready && peer.sendsInput(reverseInput) && availableInput.contains(peer.id)
-      let paused = secure && (accepts || sends)
-      let access = Message.inputAllowed(accepts, pause: paused ? .secureInput : nil)
+      let requests = ready && peer.sendsInput(reverseInput)
+      let access = SecureInputApp.access(
+        accepts: accepts, requests: requests, peerAccepts: availableInput.contains(peer.id),
+        peerRequests: inputRequests.contains(peer.id), secure: secure,
+        sharing: sharingSecureApp.contains(peer.id), appName: name)
+      if remoteSecureApps[peer.id] != nil && !hasAppRoute(peer) {
+        remoteSecureApps[peer.id] = nil
+      }
       if advertised[peer.id] != access {
         advertised[peer.id] = access
         connections.send(access, to: peer.id)
@@ -617,6 +661,11 @@ final class LinkModel: ObservableObject {
     connections.send(.adjust(target.id, key.rawValue, value), to: peer.id)
   }
 
+  private func hasAppRoute(_ peer: TrustedPeer) -> Bool {
+    (peer.sendsInput(reverseInput) && availableInput.contains(peer.id))
+      || (peer.acceptsInput(reverseInput) && inputRequests.contains(peer.id))
+  }
+
   private func receive(_ message: Message, from id: UUID) {
     guard started, suspensions.isEmpty, online.contains(id),
       let peer = peers.first(where: { $0.id == id && $0.enabled })
@@ -627,9 +676,12 @@ final class LinkModel: ObservableObject {
       headless.receive(details, from: id)
     case .transfer(let wire):
       shares[id]?.receive(wire)
-    case .inputAllowed(let permitted, let pause):
+    case .inputAllowed(let permitted, let pause, let request, let appName):
+      if request == true { inputRequests.insert(id) } else { inputRequests.remove(id) }
       if pause == .secureInput { secureInputPeers.insert(id) } else { secureInputPeers.remove(id) }
       if permitted { availableInput.insert(id) } else { availableInput.remove(id) }
+      remoteSecureApps[id] =
+        pause == .secureInput && hasAppRoute(peer) ? SecureInputApp.validated(appName) : nil
       configureInput()
     case .leave(let fraction):
       if relay.receiving == id {

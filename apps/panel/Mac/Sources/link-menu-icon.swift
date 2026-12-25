@@ -6,6 +6,14 @@ enum KeyboardLock: CaseIterable {
 
   var local: Bool { self != .remote }
   var remote: Bool { self != .local }
+
+  static func amber(_ scheme: ColorScheme) -> Color {
+    scheme == .dark ? .orange : Color(red: 0.67, green: 0.31, blue: 0)
+  }
+
+  static func blue(_ scheme: ColorScheme) -> Color {
+    scheme == .dark ? Color(red: 0.34, green: 0.73, blue: 1) : .blue
+  }
 }
 
 struct LinkMenuState: Equatable {
@@ -93,8 +101,8 @@ struct LinkMenuGlyph: View {
   }
 
   private func padlock(_ lock: KeyboardLock) -> some View {
-    let amber = scheme == .dark ? Color.orange : Color(red: 0.67, green: 0.31, blue: 0)
-    let blue = scheme == .dark ? Color(red: 0.34, green: 0.73, blue: 1) : Color.blue
+    let amber = KeyboardLock.amber(scheme)
+    let blue = KeyboardLock.blue(scheme)
     // A single symbol keeps the same footprint as protection changes sides.
     return Image(systemName: "lock.fill")
       .symbolRenderingMode(.monochrome)

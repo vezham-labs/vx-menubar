@@ -244,10 +244,10 @@ private struct InputSharing: View {
       } else if !link.accessible {
         Text("Allow Panel in Accessibility to share the keyboard and pointer.").supporting()
         PrivacyButton()
-      } else if let location = link.secureInputLocation(for: peer) {
-        Text(
-          "\(Image(systemName: "lock.fill")) Secure Input on \(location) has paused keyboard sharing. You can still move and click the pointer."
-        ).supporting()
+      } else if let lock = link.secureInputLock(for: peer) {
+        SecureInputDetails(
+          lock: lock, peer: peer.name, localApp: link.localSecureApp,
+          remoteApp: link.remoteSecureApps[peer.id])
       } else if !link.inputBlocked {
         if accepting {
           Text("This Mac accepts typing and clicks from \(peer.name).").supporting()
@@ -267,6 +267,16 @@ private struct InputSharing: View {
               "While controlling, press Control Option Command Delete to pause all Macs.")
         }
       }
+      if sending || accepting {
+        Divider()
+        Toggle(
+          "Share Secure Input app name",
+          isOn: Binding(
+            get: { link.sharingSecureApp.contains(peer.id) },
+            set: { link.setShareSecureApp(peer.id, enabled: $0) }))
+        Text("Send this Mac’s reported app name to \(peer.name) only during Secure Input.")
+          .supporting()
+      }
     }
     .toggleStyle(.switch).controlSize(.small).panelCard()
   }
@@ -281,6 +291,45 @@ private struct InputSharing: View {
           link.setInput(peer, value)
         }
       })
+  }
+}
+
+private struct SecureInputDetails: View {
+  @Environment(\.colorScheme) private var scheme
+  let lock: KeyboardLock
+  let peer: String
+  let localApp: String?
+  let remoteApp: String?
+
+  var body: some View {
+    Divider()
+    Text("Keyboard sharing paused").font(.callout.weight(.semibold))
+    if lock.local { row("This Mac", localApp, KeyboardLock.amber(scheme)) }
+    if lock.remote { row(peer, remoteApp, KeyboardLock.blue(scheme)) }
+    Text("The pointer still works. App names are reported by macOS.").supporting()
+    if lock.remote && remoteApp == nil {
+      Text("To see the app, check app name sharing in Link on \(peer).").supporting()
+    }
+  }
+
+  private func row(_ device: String, _ name: String?, _ color: Color) -> some View {
+    HStack(spacing: 6) {
+      Image(systemName: "lock.fill").foregroundStyle(color).accessibilityHidden(true)
+      Text(device).lineLimit(1).truncationMode(.middle).help(device)
+      Spacer(minLength: 2)
+      if let name {
+        if let icon = NSWorkspace.shared.runningApplications.first(where: {
+          $0.localizedName == name
+        })?.icon {
+          Image(nsImage: icon).resizable().frame(width: 18, height: 18).accessibilityHidden(true)
+        }
+        Text(name).lineLimit(1).help(name).privacySensitive()
+      } else {
+        Text("App unavailable").foregroundStyle(.secondary)
+      }
+    }
+    .font(.callout.weight(.medium))
+    .accessibilityElement(children: .combine)
   }
 }
 
@@ -302,7 +351,7 @@ extension LinkModel {
     guard online.contains(peer.id) else { return "Waiting" }
     if controllingID == peer.id { return "Controlling" }
     if receivingID == peer.id { return "Receiving input" }
-    if secureInputLocation(for: peer) != nil { return "Secure Input" }
+    if secureInputLock(for: peer) != nil { return "Secure Input" }
     return "Connected"
   }
 

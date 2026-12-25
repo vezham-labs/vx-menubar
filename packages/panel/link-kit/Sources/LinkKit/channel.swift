@@ -13,7 +13,8 @@ public enum Message: Codable, Equatable, Sendable {
   case paired
   case levels([RemoteLevels])
   case headlessSetup(host: String, user: String, publicKey: Data)
-  case inputAllowed(Bool, pause: InputPause? = nil)
+  case inputAllowed(
+    Bool, pause: InputPause? = nil, wantsInput: Bool? = nil, appName: String? = nil)
   case adjust(String, UInt8, Double)
   case ping
   case enter(Double, Edge)

@@ -9,7 +9,8 @@ struct LinkMenuStatus: Equatable {
   static func resolve(
     phase: LinkModel.State, paused: Bool, peers: [TrustedPeer], online: Set<UUID>,
     controlling: UUID?, receiving: UUID?, localSecure: Bool = false,
-    securePeers: Set<UUID> = [], reverse: Set<UUID> = []
+    securePeers: Set<UUID> = [], reverse: Set<UUID> = [],
+    localApp: String? = nil, remoteApps: [UUID: String] = [:]
   ) -> Self {
     if paused { return Self(state: .paused, detail: "Link paused") }
     // A configured receiver can be offline. Only live peers can be sharing input.
@@ -28,13 +29,17 @@ struct LinkMenuStatus: Equatable {
       let routes = (active.map { [$0] } ?? live).filter {
         $0.sendsInput(reverse) || $0.acceptsInput(reverse)
       }
-      let remote = routes.filter { securePeers.contains($0.id) }.map(\.name)
+      let remote = routes.filter { securePeers.contains($0.id) }
       let local = localSecure && !routes.isEmpty
       if local || !remote.isEmpty {
         state.lock = local ? (remote.isEmpty ? .local : .both) : .remote
-        let names = (local ? ["this Mac"] : []) + remote
-        detail += " · Secure Input on " + names.formatted(.list(type: .and))
-        detail += " · Keyboard sharing paused"
+        detail += "\nKeyboard sharing paused"
+        func line(_ device: String, _ app: String?) -> String {
+          "\nSecure Input on \(device) · "
+            + (app.map { "macOS reports \($0)" } ?? "App unavailable")
+        }
+        if local { detail += line("this Mac", localApp) }
+        for peer in remote { detail += line(peer.name, remoteApps[peer.id]) }
       }
       return Self(state: state, detail: detail)
     }
@@ -49,21 +54,22 @@ struct LinkMenuStatus: Equatable {
 }
 
 extension LinkModel {
-  func secureInputLocation(for peer: TrustedPeer) -> String? {
+  func secureInputLock(for peer: TrustedPeer) -> KeyboardLock? {
     guard peer.enabled, online.contains(peer.id),
       peer.sendsInput(reverseInput) || peer.acceptsInput(reverseInput)
     else { return nil }
     if secureInputPeers.contains(peer.id) {
-      return secureInputActive ? "this Mac and \(peer.name)" : peer.name
+      return secureInputActive ? .both : .remote
     }
-    return secureInputActive ? "this Mac" : nil
+    return secureInputActive ? .local : nil
   }
 
   var menuStatus: LinkMenuStatus {
     .resolve(
       phase: state, paused: pausedAll, peers: peers, online: online,
       controlling: controllingID, receiving: receivingID,
-      localSecure: secureInputActive, securePeers: secureInputPeers, reverse: reverseInput)
+      localSecure: secureInputActive, securePeers: secureInputPeers, reverse: reverseInput,
+      localApp: localSecureApp, remoteApps: remoteSecureApps)
   }
 }
 
