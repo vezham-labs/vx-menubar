@@ -8,7 +8,7 @@ targets:
       productName: Panel
       teamId: P9W66784XL
 
-# Registered store record. Direct distribution uses the macOS target above.
+# vx-bot/NOTE: Registered store record. Direct distribution uses the macOS target above.
 appStoreConnect:
   appleId: '6851804112'
   sku: app.vezham.panel
