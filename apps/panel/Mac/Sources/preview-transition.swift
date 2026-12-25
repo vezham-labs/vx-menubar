@@ -301,10 +301,12 @@ final class PreviewTransition: PreviewTransitioning {
     guard wait > .zero else { return nil }
     let deadline = ContinuousClock.now + wait
     prepare(target)
+    // A late permission or window lookup must not consume the remaining
+    // gesture lifetime. Let it prepare a future turn and proceed normally.
+    guard let feed, feed.pid == target.pid, feed.frame == target.frame else { return nil }
     let serial = generation
     while !Task.isCancelled, serial == generation, ContinuousClock.now < deadline {
-      if let feed, feed.pid == target.pid, feed.frame == target.frame,
-        let image = feed.frames.image(), image.width == feed.layout.width,
+      if let image = feed.frames.image(), image.width == feed.layout.width,
         image.height == feed.layout.height
       {
         guard Self.enabled, Self.top(target) == feed.window, Self.matches(target, id: feed.window),
@@ -331,7 +333,6 @@ final class PreviewTransition: PreviewTransitioning {
         }
         return serial
       }
-      guard setup != nil || feed != nil else { return nil }
       do { try await Task.sleep(for: .milliseconds(5)) } catch { return nil }
     }
     return nil
