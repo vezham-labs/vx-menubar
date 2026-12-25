@@ -128,7 +128,7 @@ Panel shows download on the top line and upload on the bottom line, followed by 
 
 The default Panel icon shows a pulsing amber dot while pairing and a green dot when a Mac is connected. A plain P means disconnected. Pause bars mean Link is paused. During input sharing, the controlling Mac shows a solid mint right arrow. The receiving Mac shows a left arrow on mint-tinted Clear Liquid Glass. This temporary indicator takes priority over other menu icons. Your previous choice returns when input sharing ends.
 
-Secure Input pauses shared typing, modifiers and media keys. The pointer can still cross, click, drag, scroll and return. An amber lock marks this Mac. A blue arrow and lock mark the other Mac. Both appear if both Macs are protecting input. Hover for the Mac names. A paired Mac with an authorized input route receives only the pause reason. Panel never sends the name of the app using Secure Input.
+Secure Input pauses shared typing, modifiers and media keys. The pointer can still cross, click, drag, scroll and return. An amber lock marks this Mac. A blue lock marks the other Mac. When both Macs protect input, one lock shows amber on the left and blue on the right. The tooltip and VoiceOver identify the affected Macs. A paired Mac with an authorized input route receives only the pause reason. Panel never sends the name of the app using Secure Input.
 
 While you control another Mac, macOS keeps local secure typing on this Mac. If only the other Mac is protecting input, Panel suppresses typing during control so it cannot land in a local app. Leave the protected field to resume keyboard sharing. A locked screen still ends the session.
 

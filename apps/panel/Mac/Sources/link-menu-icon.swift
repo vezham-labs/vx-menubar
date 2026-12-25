@@ -25,8 +25,7 @@ struct LinkMenuState: Equatable {
   var height: CGFloat { mode == .receiving ? 22 : 18 }
   var width: CGFloat {
     let base: CGFloat = mode == .receiving ? 38 : mode == .paused ? 30 : 18
-    guard let lock else { return base }
-    return base + (lock.local ? 14 : 0) + (lock.remote ? 26 : 0)
+    return lock == nil ? base : base + 14
   }
 }
 
@@ -93,29 +92,28 @@ struct LinkMenuGlyph: View {
     .offset(x: 3.25, y: state.mode == .receiving ? 5.9 : 6.4)
   }
 
-  private func padlock(_ color: Color) -> some View {
-    Image(systemName: "lock.fill")
+  private func padlock(_ lock: KeyboardLock) -> some View {
+    let amber = scheme == .dark ? Color.orange : Color(red: 0.67, green: 0.31, blue: 0)
+    let blue = scheme == .dark ? Color(red: 0.34, green: 0.73, blue: 1) : Color.blue
+    // A single symbol keeps the same footprint as protection changes sides.
+    return Image(systemName: "lock.fill")
+      .symbolRenderingMode(.monochrome)
       .font(.system(size: 12, weight: .semibold))
-      .foregroundStyle(color)
+      .foregroundStyle(
+        LinearGradient(
+          stops: [
+            .init(color: lock.local ? amber : blue, location: 0.5),
+            .init(color: lock.remote ? blue : amber, location: 0.5),
+          ],
+          startPoint: .leading, endPoint: .trailing)
+      )
       .frame(width: 12)
   }
 
   var body: some View {
     HStack(spacing: 2) {
       role
-      if let lock = state.lock {
-        if lock.local {
-          padlock(scheme == .dark ? .orange : Color(red: 0.67, green: 0.31, blue: 0))
-        }
-        if lock.remote {
-          let blue = scheme == .dark ? Color(red: 0.34, green: 0.73, blue: 1) : Color.blue
-          Image(systemName: "arrow.right")
-            .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(blue)
-            .frame(width: 10)
-          padlock(blue)
-        }
-      }
+      if let lock = state.lock { padlock(lock) }
     }
   }
 

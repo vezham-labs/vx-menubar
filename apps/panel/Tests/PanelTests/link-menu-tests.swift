@@ -111,11 +111,9 @@ struct LinkMenuTests {
     ]
     for mode: LinkMenuState.Mode in [.connected, .controlling, .receiving] {
       let base: CGFloat = mode == .receiving ? 38 : 18
-      entries += [
-        (.init(mode: mode, lock: .local), base + 14),
-        (.init(mode: mode, lock: .remote), base + 26),
-        (.init(mode: mode, lock: .both), base + 40),
-      ]
+      for lock in KeyboardLock.allCases {
+        entries.append((.init(mode: mode, lock: lock), base + 14))
+      }
     }
     for (state, width) in entries {
       let badge = LinkMenuBadge(rootView: LinkMenuGlyph(state: state, panel: image))

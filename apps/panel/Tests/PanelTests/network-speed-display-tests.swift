@@ -33,7 +33,8 @@ import Testing
         for lock: KeyboardLock? in [nil, .local, .remote, .both] {
           let state = LinkMenuState(mode: mode, lock: lock)
           let length = NetworkSpeedDisplay.length(readings: title.size().width, icon: state.width)
-          #expect(length == 64 + state.width)
+          let base: CGFloat = mode == .receiving ? 102 : 82
+          #expect(length == (lock == nil ? base : base + 14))
         }
       }
     }
