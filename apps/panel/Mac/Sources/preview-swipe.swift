@@ -333,7 +333,10 @@ final class PreviewPageTurn {
           : window.map {
             PreviewTransition.Target(pid: item.pid, frame: $0, point: item.point)
           }
-        if !item.tracking, let target { transition.prepare(target) }
+        // A batch can already contain the lift when the layout arrives.
+        // Present will locate a missing feed and verify the window before
+        // drawing. Avoid a second WindowServer round trip after release.
+        if !item.tracking, item.finished == nil, let target { transition.prepare(target) }
         guard item.axis != nil || item.finished != nil else { return }
         item.tracking = true
         item.buffer.removeAll()

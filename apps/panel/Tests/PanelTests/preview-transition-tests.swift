@@ -333,6 +333,16 @@ import Testing
     }
   }
 
+  @Test func batchedLiftPresentsOnceWithoutASecondWindowProbe() async {
+    let fixture = Fixture()
+    fixture.ready = true
+    await fixture.turn()
+    #expect(fixture.transition.prepared.isEmpty)
+    #expect(fixture.transition.preloads.isEmpty)
+    #expect(fixture.transition.presented == [fixture.target])
+    #expect(fixture.selected == [.next])
+  }
+
   @Test func missingPermissionKeepsNativeTurn() async {
     let fixture = Fixture()
     fixture.transition.token = nil

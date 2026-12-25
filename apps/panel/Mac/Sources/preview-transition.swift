@@ -342,6 +342,9 @@ final class PreviewTransition: PreviewTransitioning {
           cancel()
           return nil
         }
+        // A released contact can reach presentation without a warm-up.
+        // Renew the stream only after checking this window and its owner.
+        armExpiry(for: target, id: feed.window)
         showing = target
         if panel.frame != feed.layout.window {
           panel.setFrame(feed.layout.window, display: false)
