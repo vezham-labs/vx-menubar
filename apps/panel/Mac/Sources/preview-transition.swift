@@ -35,8 +35,6 @@ private final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable
     }
   }
 
-  var hasFrame: Bool { lock.withLock { latest != nil } }
-
   func image() -> CGImage? {
     guard let pixel = lock.withLock({ latest }) else { return nil }
     var img: CGImage?
@@ -297,11 +295,11 @@ final class PreviewTransition: PreviewTransitioning {
     }
   }
 
-  // Only use a ready image. Order the existing window while the fingers
-  // are moving, so the compositor can finish before the release deadline.
+  // Let an eligible stream that is already starting use the next two
+  // capture intervals while the fingers move. Never start a second stream.
   func preload(_ target: Target) async {
-    guard showing == nil, let feed, feed.pid == target.pid, feed.frame == target.frame,
-      feed.frames.hasFrame, let serial = await present(target, wait: .milliseconds(8))
+    guard showing == nil, feed != nil || preparing != nil,
+      let serial = await present(target, wait: .milliseconds(67))
     else { return }
     preloaded = true
     scheduleDismissal(serial)
@@ -327,11 +325,14 @@ final class PreviewTransition: PreviewTransitioning {
     guard wait > .zero else { return nil }
     let deadline = ContinuousClock.now + wait
     if feed?.pid != target.pid || feed?.frame != target.frame { prepare(target) }
-    // A late permission or window lookup must not consume the remaining
-    // gesture lifetime. Let it prepare a future turn and proceed normally.
-    guard let feed, feed.pid == target.pid, feed.frame == target.frame else { return nil }
+    // Window lookup and the first image share a single time budget.
     let serial = generation
     while !Task.isCancelled, serial == generation, ContinuousClock.now < deadline {
+      if feed == nil, preparing?.pid == target.pid, preparing?.frame == target.frame {
+        do { try await Task.sleep(for: .milliseconds(5)) } catch { return nil }
+        continue
+      }
+      guard let feed, feed.pid == target.pid, feed.frame == target.frame else { return nil }
       if let image = feed.frames.image(), image.width == feed.layout.width,
         image.height == feed.layout.height
       {
@@ -349,13 +350,12 @@ final class PreviewTransition: PreviewTransitioning {
         panel.displayIfNeeded()
         panel.order(.above, relativeTo: Int(feed.window))
         panel.display()
+        // Recheck immediately after AppKit draws. Sleeping here can queue
+        // the release check behind unrelated work on the main actor.
         armWatchdog(for: target, id: feed.window, serial: serial)
-        do { try await Task.sleep(for: .milliseconds(18)) } catch {
-          cancel()
-          return nil
-        }
-        guard generation == serial else { return nil }
-        guard Self.enabled, stillInFront(target, id: feed.window) else {
+        guard !Task.isCancelled, generation == serial, Self.enabled,
+          stillInFront(target, id: feed.window)
+        else {
           cancel()
           return nil
         }
@@ -375,12 +375,22 @@ final class PreviewTransition: PreviewTransitioning {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(45)) } catch { return }
         guard !Task.isCancelled, let self, self.generation == serial else { return }
-        guard ContinuousClock.now - shown < .milliseconds(900), Self.enabled,
-          self.stillInFront(target, id: id),
+        guard Self.enabled, self.stillInFront(target, id: id),
           CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
             > 0.05
         else {
           self.cancel()
+          return
+        }
+        if ContinuousClock.now - shown >= .milliseconds(900) {
+          // Release the hold even if Preview is busy. A still-eligible
+          // standby stream keeps its normal expiry for the next swipe.
+          if UserDefaults.standard.bool(forKey: Self.readyKey) {
+            self.feed?.frames.discard(stop: false)
+            self.dismiss()
+          } else {
+            self.cancel()
+          }
           return
         }
       }

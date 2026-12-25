@@ -289,6 +289,23 @@ import Testing
     }
   }
 
+  @Test(arguments: [59, 60])
+  func earlyPreparationKeepsFlickDistanceOnLift(_ travel: Int) async {
+    let fixture = Fixture()
+    fixture.ready = true
+    fixture.transition.duringPreload = {
+      fixture.time += .milliseconds(67)
+      fixture.post(.changed, 38 - travel)
+      fixture.post(.ended)
+    }
+    fixture.post(.began)
+    fixture.post(.changed, -38)
+    await fixture.pages.pending?.value
+    #expect(fixture.transition.preloads == [fixture.target])
+    #expect(fixture.selected == (travel == 60 ? [.next] : []))
+    #expect(!fixture.transition.staged)
+  }
+
   @Test func changesDuringPreparationRecheckTheLiveContact() async {
     for interruption in 0...4 {
       let fixture = Fixture()

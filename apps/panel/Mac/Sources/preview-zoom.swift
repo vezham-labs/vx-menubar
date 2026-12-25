@@ -462,12 +462,12 @@ actor PreviewPage {
     let handles = pageHandles(document, source.index, source.pages.count)
     guard Self.samePages(source.pages, handles)
     else { return .spread { _ in false } }
-    initialPair = source.second == nil ? nil : source
-    if let offset = selection(in: source) {
-      spread = prepareSpread(source, offset: offset)
-    }
+    // Only the current pair is needed to stage a fitted window. Resolving
+    // both adjacent spreads here can exhaust the deadline before a frame
+    // is shown, even when the user never reaches the turn threshold.
+    initialPair = source
     let window =
-      spread != nil && PreviewTransition.enabled
+      PreviewTransition.enabled
       ? element(document, kAXWindowAttribute).flatMap { frame($0) } : nil
     return .spread(window: window) { direction in await self.showSpread(direction) }
   }
@@ -517,11 +517,10 @@ actor PreviewPage {
     // so a reversal always restores the committed starting page.
     if let source = initialPair {
       initialPair = nil
-      guard !Task.isCancelled, let offset = selection(in: source) else { return false }
-      if spread?.selectedOffset != offset {
-        guard pageCount(source.document) == source.count, !Task.isCancelled else { return false }
-        spread = prepareSpread(source, offset: offset)
-      }
+      guard !Task.isCancelled, let offset = selection(in: source),
+        pageCount(source.document) == source.count, !Task.isCancelled
+      else { return false }
+      spread = prepareSpread(source, offset: offset)
     }
     guard !Task.isCancelled, let spread else { return false }
     // The pointer may now be over a margin if the new spread is narrower.
