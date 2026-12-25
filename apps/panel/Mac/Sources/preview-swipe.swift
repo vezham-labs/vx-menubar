@@ -106,6 +106,11 @@ final class PreviewPageTurn {
       return false
     }
     var triedPreload = false
+    var warming = false
+    var hasSpreadWindow: Bool {
+      if case .spread(.some, _) = route { return true }
+      return false
+    }
     var approaching: Bool {
       !background && !triedPreload && finished == nil && requested == nil && axis != nil
         && swipe.approachingTurn(verticalPaging: axis == .vertical)
@@ -267,6 +272,21 @@ final class PreviewPageTurn {
       }
       if contact.buffer.count > 24 && contact.route == nil { contact.route = .scroll }
     }
+    // A busy Preview can answer the layout request after the fingers lift.
+    // Only stage an already prepared window while that request is pending.
+    // Keep WindowServer work out of the packet callback.
+    if contact.route == nil, !contact.warming, contact.approaching, nextCheck != nil,
+      queue.first === contact
+    {
+      contact.warming = true
+      Task { [weak self, weak contact] in
+        guard let self, let contact, self.queue.first === contact, contact.route == nil,
+          contact.approaching, self.nextCheck != nil, self.transition.isEnabled,
+          self.keepReady(), self.targetsPreview(contact)
+        else { return }
+        contact.triedPreload = self.transition.stageReady(pid: contact.pid, at: contact.point)
+      }
+    }
     // Avoid a window-server lookup for every sample of a stationary hold.
     if contact.trackingSpread, contact.finished == nil, !contact.approaching,
       contact.swipe.position(verticalPaging: contact.axis == .vertical, current: contact.requested)
@@ -309,6 +329,10 @@ final class PreviewPageTurn {
         if item.triedPreload { transition.discardPreload() }
         queue.removeFirst()
         continue
+      }
+      if item.triedPreload, !item.hasSpreadWindow {
+        transition.discardPreload()
+        item.triedPreload = false
       }
       // A fitted Single Page or Two Pages spread has no vertical pan range.
       // Feeding scroll events to Preview there exposes blank paper on bounce.

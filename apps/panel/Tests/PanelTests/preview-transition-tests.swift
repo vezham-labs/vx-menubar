@@ -57,6 +57,12 @@ import Testing
     var duringPreload: (() -> Void)?
     var preloads = [Target]()
     var staged = false
+    var readyAttempts = 0
+    func stageReady(pid: pid_t, at point: CGPoint) -> Bool {
+      readyAttempts += 1
+      staged = prepared.last?.pid == pid && prepared.last?.frame.contains(point) == true
+      return staged
+    }
     func preload(_ target: Target) async {
       preloads.append(target)
       staged = true
@@ -94,6 +100,8 @@ import Testing
     var ready = false
     var probes = 0
     var duringProbe: (() -> Void)?
+    var layoutGate: CheckedContinuation<Void, Never>?
+    var delayLayout = false
     var target: Target {
       Target(pid: 12, frame: CGRect(x: 0, y: 0, width: 900, height: 600), point: point)
     }
@@ -114,6 +122,9 @@ import Testing
         return self.pan ? nil : self.target
       },
       navigation: { [weak self] _, _ in
+        if self?.delayLayout == true {
+          await withCheckedContinuation { self?.layoutGate = $0 }
+        }
         if self?.pan == true { return .scroll }
         return .spread(window: CGRect(x: 0, y: 0, width: 900, height: 600)) {
           [weak self] direction in
@@ -330,6 +341,35 @@ import Testing
       #expect(fixture.transition.preloads == [fixture.target])
       #expect(fixture.selected == (interruption == 4 ? [.previous] : []))
       #expect(!fixture.transition.staged)
+    }
+  }
+
+  @Test func pendingLayoutOnlyUsesAReadyWindowAndRechecksTheRoute() async {
+    for mode in 0...4 {
+      let fixture = Fixture()
+      fixture.ready = true
+      fixture.delayLayout = true
+      let pages = fixture.pages
+      pages.refreshPreview(canReceive: true)
+      await pages.checking?.value
+      fixture.post(.began)
+      while fixture.layoutGate == nil { await Task.yield() }
+      if mode == 4 { fixture.ready = false }
+      fixture.post(.changed, -40)
+      for _ in 0..<20 where !fixture.transition.staged { await Task.yield() }
+      #expect(fixture.transition.staged == (mode != 4))
+      #expect(fixture.selected.isEmpty)
+      let work = pages.pending
+      if mode == 1 { fixture.pan = true }
+      fixture.post(.changed, -50)
+      fixture.post(mode == 2 ? .cancelled : .ended)
+      if mode == 3 { pages.cancel() }
+      fixture.layoutGate?.resume()
+      await work?.value
+      #expect(fixture.selected == (mode == 0 || mode == 4 ? [.next] : []))
+      #expect(!fixture.transition.staged)
+      #expect(fixture.forwardCount == (mode == 1 ? 4 : 0))
+      #expect(fixture.transition.readyAttempts == (mode == 4 ? 0 : 1))
     }
   }
 

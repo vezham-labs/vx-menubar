@@ -50,6 +50,7 @@ protocol PreviewTransitioning: AnyObject {
   var isEnabled: Bool { get }
   func locate(pid: pid_t, at point: CGPoint)
   func prepare(_ target: PreviewTransition.Target)
+  func stageReady(pid: pid_t, at point: CGPoint) -> Bool
   func preload(_ target: PreviewTransition.Target) async
   func discardPreload()
   func present(_ target: PreviewTransition.Target, wait: Duration) async -> Int?
@@ -295,6 +296,19 @@ final class PreviewTransition: PreviewTransitioning {
     }
   }
 
+  // No new stream or window discovery during the layout probe. Only the active,
+  // previously verified window under this pointer can supply an image.
+  func stageReady(pid: pid_t, at point: CGPoint) -> Bool {
+    guard Self.enabled, showing == nil, let feed, feed.pid == pid,
+      feed.frame.contains(point), let image = feed.frames.image()
+    else { return false }
+    let target = Target(pid: pid, frame: feed.frame, point: point)
+    guard let serial = display(image, for: target, feed: feed) else { return false }
+    preloaded = true
+    scheduleDismissal(serial)
+    return true
+  }
+
   // Let an eligible stream that is already starting use the next two
   // capture intervals while the fingers move. Never start a second stream.
   func preload(_ target: Target) async {
@@ -333,40 +347,44 @@ final class PreviewTransition: PreviewTransitioning {
         continue
       }
       guard let feed, feed.pid == target.pid, feed.frame == target.frame else { return nil }
-      if let image = feed.frames.image(), image.width == feed.layout.width,
-        image.height == feed.layout.height
-      {
-        guard Self.enabled, Self.top(target) == feed.window, Self.matches(target, id: feed.window),
-          let view = panel.contentView as? NSImageView
-        else {
-          cancel()
-          return nil
-        }
-        // A released contact can reach presentation without a warm-up.
-        // Renew the stream only after checking this window and its owner.
-        armExpiry(for: target, id: feed.window)
-        showing = target
-        if panel.frame != feed.layout.window {
-          panel.setFrame(feed.layout.window, display: false)
-        }
-        view.image = NSImage(cgImage: image, size: target.frame.size)
-        panel.displayIfNeeded()
-        panel.order(.above, relativeTo: Int(feed.window))
-        panel.display()
-        // Recheck immediately after AppKit draws. Sleeping here can queue
-        // the release check behind unrelated work on the main actor.
-        armWatchdog(for: target, id: feed.window, serial: serial)
-        guard !Task.isCancelled, generation == serial, Self.enabled,
-          stillInFront(target, id: feed.window)
-        else {
-          cancel()
-          return nil
-        }
-        return serial
+      if let image = feed.frames.image() {
+        return display(image, for: target, feed: feed)
       }
       do { try await Task.sleep(for: .milliseconds(5)) } catch { return nil }
     }
     return nil
+  }
+
+  private func display(_ image: CGImage, for target: Target, feed: Feed) -> Int? {
+    let serial = generation
+    guard image.width == feed.layout.width, image.height == feed.layout.height,
+      Self.enabled, Self.top(target) == feed.window, Self.matches(target, id: feed.window),
+      let view = panel.contentView as? NSImageView
+    else {
+      cancel()
+      return nil
+    }
+    // A released contact can reach presentation without a warm-up.
+    // Renew the stream only after checking this window and its owner.
+    armExpiry(for: target, id: feed.window)
+    showing = target
+    if panel.frame != feed.layout.window {
+      panel.setFrame(feed.layout.window, display: false)
+    }
+    view.image = NSImage(cgImage: image, size: target.frame.size)
+    panel.displayIfNeeded()
+    panel.order(.above, relativeTo: Int(feed.window))
+    panel.display()
+    // Recheck immediately after AppKit draws. Sleeping here can queue
+    // the release check behind unrelated work on the main actor.
+    armWatchdog(for: target, id: feed.window, serial: serial)
+    guard !Task.isCancelled, generation == serial, Self.enabled,
+      stillInFront(target, id: feed.window)
+    else {
+      cancel()
+      return nil
+    }
+    return serial
   }
 
   private func armWatchdog(for target: Target, id: CGWindowID, serial: Int) {
@@ -416,8 +434,11 @@ final class PreviewTransition: PreviewTransitioning {
 
   private func scheduleDismissal(_ serial: Int) {
     settle?.cancel()
+    // The early hold can span an in-flight layout probe. This bounds
+    // unused pixels only. The release deadline still belongs to Contact.
+    let delay: Duration = preloaded ? .milliseconds(250) : .milliseconds(95)
     settle = Task { [weak self] in
-      do { try await Task.sleep(for: .milliseconds(95)) } catch { return }
+      do { try await Task.sleep(for: delay) } catch { return }
       // The timer can finish sleeping while AppKit is busy. A turn may
       // have claimed this same window before the timer regains the main actor.
       guard !Task.isCancelled, self?.generation == serial else { return }
