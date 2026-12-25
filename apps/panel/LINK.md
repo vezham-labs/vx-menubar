@@ -143,6 +143,16 @@ On 22 → 24, Preview’s own title showed 25 at 367 ms. The visible title chang
 
 A separate receiver check used the generated PDF without sending gesture packets. Zooming past the viewport cleared the stream and frame. Restoring Zoom to Fit prepared a new frame. Opting out, pausing the receiver and withdrawing input availability during startup also cleared the prepared state. The test used temporary preferences and simulated receiver availability. It left the Mac unlocked and restored Continuous Scroll.
 
+##### Swipe immediately after a capture reset
+
+We repeated the vertical sequence on Retina with receiver `74dcc35e`, calling `PreviewPageTurn.cancel()` before each trial. The test confirmed the receiver had discarded its stream and image before all 16 turns. This isolates loss of preparation while keeping the generated Preview window open. It does not measure how often a reset occurs in normal use.
+
+- All 15 turns that started immediately showed a temporary mismatch. Across 294 visible samples, 20 showed the adjacent number and nine kept the old number after the pages changed. On 22 → 24 the title showed 25 at 200 ms and settled on 24 at 317 ms.
+- The direction change required positioning the selection on 27 and waiting 450 ms before swiping back to 25. This was the only turn with a visible transition when the handler returned. All 24 samples matched.
+- All 16 turns ended on the intended page, with no white samples. The maximum sample gap was 66.7 ms. Preview returned to Continuous Scroll and the generated document closed.
+
+A clean prepared run cannot demonstrate a clean first swipe during startup. When repeating this check, report the trials with additional setup separately. Preserve the 200 ms expiry after release and recheck focus, reversal and window identity before requesting a page.
+
 ##### Paired window checks on 24 December 2026
 
 With receiver `2f982fe`, we replayed eight forward and eight backward swipes per display on the Air using the same generated 28-page document. Each trial sent a 150 ms early contact interval, five 19-point changes and lift. Two simultaneous streams sampled Preview alone and Preview with the transition. We compared each toolbar crop to settled number references and checked both page interiors and their order. The checker required the entire 16-turn sequence for each recording.
