@@ -126,7 +126,7 @@ On the Air’s Retina display, the receiver prepared the front window with both 
 
 The 22 → 24 recording showed 25 in Preview’s own title at 267 ms. The receiver held 22 and showed 24 at 517 ms. Each stream uses its own first sample as time zero. The longest sampling gap was 66.7 ms. The recordings measure local receiver behavior and cannot exclude changes between samples.
 
-Four reversals and four cancellations restored the original selection on pages 22 through 25. Outward swipes on pages 1 and 28 stayed put. After zooming in, both 105-point pans passed through without a turn or a transition. The capture stopped on zoom and on receiver withdrawal. The test restored Zoom to Fit and Continuous Scroll and closed its own document. The Dell disconnected before the new option could be measured on that display. The earlier Dell results below used advance contact.
+Four reversals and four cancellations restored the original selection on pages 22 through 25. Outward swipes on pages 1 and 28 stayed put. After zooming in, both 105-point pans passed through without a turn or a transition. The capture stopped on zoom and on receiver withdrawal. The test restored Zoom to Fit and Continuous Scroll and closed its own document. The Dell was disconnected during this run. We repeated both axes after reconnecting it later that day.
 
 ##### Vertical turns on 25 December 2026
 
@@ -142,6 +142,23 @@ We repeated the same sequence on Retina with vertical Link packets using receive
 On 22 → 24, Preview’s own title showed 25 at 367 ms. The visible title changed directly from 22 to 24 at 600 ms. The longest sampling gap was 66.7 ms. The horizontal and vertical recordings together contain 1,206 visible samples.
 
 A separate receiver check used the generated PDF without sending gesture packets. Zooming past the viewport cleared the stream and frame. Restoring Zoom to Fit prepared a new frame. Opting out, pausing the receiver and withdrawing input availability during startup also cleared the prepared state. The test used temporary preferences and simulated receiver availability. It left the Mac unlocked and restored Continuous Scroll.
+
+##### Dell verification of the prepared frame
+
+With the SE2726D connected to the Air at 2560 × 1440 without mirroring, we used the same `74dcc35e` receiver, generated document and pointer movement sequence. Each recording below includes 16 legs. The longest gap between measured samples was 76.4 ms. The prepared runs on the Dell and Retina together contain 2,654 visible samples. The separate capture reset test below is excluded from that total.
+
+| Axis and gesture             | Recording     | Samples | Wrong number | Stale number | White pages | Median time to matching pages and title |
+| ---------------------------- | ------------- | ------: | -----------: | -----------: | ----------: | --------------------------------------: |
+| Horizontal turns             | Preview alone |     382 |           19 |           11 |           0 |                                  323 ms |
+| Horizontal turns             | Visible       |     391 |            0 |            0 |           0 |                                  452 ms |
+| Horizontal holds and returns | Preview alone |     327 |            8 |           10 |           0 |                                  215 ms |
+| Horizontal holds and returns | Visible       |     330 |            0 |            0 |           0 |                                  361 ms |
+| Vertical turns               | Preview alone |     398 |           24 |           15 |           0 |                                  465 ms |
+| Vertical turns               | Visible       |     401 |            0 |            0 |           0 |                                  656 ms |
+| Vertical holds and returns   | Preview alone |     321 |           12 |           12 |           0 |                                  250 ms |
+| Vertical holds and returns   | Visible       |     326 |            0 |            0 |           0 |                                  372 ms |
+
+The 22 → 24 turns showed only 22 and 24 on the receiving display. Preview alone briefly showed 25 on each axis. The slowest visible vertical turn took 889 ms from its first sample. All four reversals and four cancellations per axis restored their starting selection. Both axes stopped at pages 1 and 28. Zoomed pans in either direction reached the receiver’s scroll path on page 22 without a turn or transition. After each recording the test restored the original view mode and closed its document.
 
 ##### Swipe immediately after a capture reset
 
