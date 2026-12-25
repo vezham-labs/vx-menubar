@@ -85,6 +85,7 @@ final class InputRelay {
     }
     let reinstall =
       routes.isEmpty != self.routes.isEmpty || (routes.isEmpty && self.mediaKeys != mediaKeys)
+    if hosts.isEmpty { target.refreshPreview(canReceive: false) }
     self.hosts = hosts
     if !routes.isEmpty {
       displays = NSScreen.screens.compactMap { screen in
@@ -111,8 +112,18 @@ final class InputRelay {
     }
   }
 
+  func refreshPreview(requests: Set<UUID>, localSecure: Bool) {
+    let available =
+      controlling == nil && !localSecure
+      && hosts.contains { id in
+        requests.contains(id) && !securePeers.contains(id) && (receiving == nil || receiving == id)
+      }
+    target.refreshPreview(canReceive: available)
+  }
+
   func updateKeyboard(localSecure: Bool, securePeers: Set<UUID>) {
     self.securePeers = securePeers
+    if localSecure { target.refreshPreview(canReceive: false) }
     if let receiving, localSecure || securePeers.contains(receiving) {
       target.releaseKeyboard()
     }
@@ -319,6 +330,7 @@ final class InputRelay {
       }
       sourceBounds = area
       localFraction = fraction
+      target.refreshPreview(canReceive: false)
       controlling = peer
       changed()
       log.notice(

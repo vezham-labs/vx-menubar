@@ -124,6 +124,10 @@ final class PreviewPageTurn {
   private let active: () -> pid_t?
   private let background: (CGPoint) -> pid_t?
   private let navigation: @MainActor (pid_t, CGPoint) async -> PreviewNavigation
+  private let keepReady: () -> Bool
+  private let fittedWindow: @MainActor (pid_t) async -> PreviewTransition.Target?
+  private(set) var checking: Task<Void, Never>?
+  private var nextCheck: ContinuousClock.Instant?
   private var contact: Contact?
   private var queue = [Contact]()
   private(set) var pending: Task<Void, Never>?
@@ -133,14 +137,59 @@ final class PreviewPageTurn {
     now: @escaping () -> ContinuousClock.Instant = { .now },
     active: @escaping () -> pid_t? = { PreviewPage.active },
     background: @escaping (CGPoint) -> pid_t? = { PreviewPage.background(at: $0) },
+    keepReady: @escaping () -> Bool = {
+      UserDefaults.standard.bool(forKey: PreviewTransition.readyKey)
+    },
+    fittedWindow: @escaping @MainActor (pid_t) async -> PreviewTransition.Target? = PreviewPage
+      .fittedWindow,
     navigation: @escaping @MainActor (pid_t, CGPoint) async -> PreviewNavigation = PreviewPage
       .navigation
   ) {
+    self.keepReady = keepReady
+    self.fittedWindow = fittedWindow
     self.transition = transition
     self.now = now
     self.active = active
     self.background = background
     self.navigation = navigation
+  }
+
+  // Called by Link's receiver poll, even before the pointer crosses over.
+  // Stop immediately on revocation. Never race the swipe's own AX actions.
+  func refreshPreview(canReceive: Bool) {
+    guard canReceive, transition.isEnabled, keepReady(), let pid = active() else {
+      if nextCheck != nil {
+        stopChecking()
+        transition.cancel()
+      }
+      return
+    }
+    guard checking == nil, pending == nil, contact == nil || contact?.finished != nil,
+      nextCheck.map({ now() >= $0 }) ?? true
+    else { return }
+    nextCheck = now() + .milliseconds(500)
+    let probe = fittedWindow
+    checking = Task { [weak self] in
+      let target = await probe(pid)
+      guard !Task.isCancelled, let self else { return }
+      self.checking = nil
+      guard self.pending == nil, self.contact == nil || self.contact?.finished != nil else {
+        return
+      }
+      guard self.transition.isEnabled, self.keepReady(), self.active() == pid,
+        let target, target.pid == pid
+      else {
+        self.transition.cancel()
+        return
+      }
+      self.transition.prepare(target)
+    }
+  }
+
+  private func stopChecking() {
+    checking?.cancel()
+    checking = nil
+    nextCheck = nil
   }
 
   func observe(
@@ -154,6 +203,8 @@ final class PreviewPageTurn {
       anticipate(at: point, after: .zero)
     }
     if packet.phase == Int64(CGScrollPhase.began.rawValue) {
+      checking?.cancel()
+      checking = nil
       dwell?.cancel()
       if let old = contact, old.finished == nil {
         // A new contact can arrive without a lift. Finish the previous
@@ -394,12 +445,22 @@ final class PreviewPageTurn {
     // vx-bot/NOTE: Lifting the second finger can produce a final mouse delta.
     if let anchor = contact?.point {
       guard hypot(point.x - anchor.x, point.y - anchor.y) > 5 else { return }
-      cancel()
+      // Once a contact has settled, moving between swipes must not lose
+      // a prepared frame. An in-flight turn still cancels on movement.
+      if nextCheck != nil, pending == nil, queue.isEmpty,
+        let end = contact?.finished, now() - end >= .milliseconds(150),
+        transition.isEnabled, keepReady(), active() == contact?.pid
+      {
+        contact = nil
+      } else {
+        cancel()
+      }
     }
     anticipate(at: point, after: .milliseconds(120))
   }
 
   func cancel() {
+    stopChecking()
     dwell?.cancel()
     dwell = nil
     transition.cancel()

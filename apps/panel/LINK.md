@@ -105,9 +105,28 @@ To check a fitted spread, choose **Two Pages**, zoom out until you can see margi
 
 The receiver checks Preview’s focused document, fitted geometry and selected page. With the option enabled, it can prepare after the pointer rests for 120 ms, on the trackpad’s early contact signal or at the start of a swipe. The window must be entirely on one display. The ScreenCaptureKit filter includes only the identified Preview window and uses that display’s coordinate system and color space. Capture excludes the pointer and audio. Panel keeps only the latest complete surface for the next transition and clears the surface after the page action. The stream expires after 1.6 seconds without preparation.
 
+**Keep a frame ready before swiping** appears when the first switch is on. It starts off on each Mac. Link checks for a connected Mac requesting permission to send input to this receiver. The receiver must allow that Mac, have Accessibility access and be available for input. Local control of another Mac, a paused link, a locked session or secure input on the route prevents advance preparation.
+
+With both options on, Panel checks the active Preview window from Link’s existing receiver poll. At most twice a second it checks the viewport, scroll bars and spread geometry using Accessibility. A matching fitted window can start a window-only stream before the pointer arrives. The macOS recording indicator may appear during this time. Link reuses the stream when the pointer lands elsewhere in the same window. Each swipe still checks the actual pointer position, layout and selection before acting. Losing eligibility cancels preparation and discards the frame. A lock or pause uses the same immediate stop path as Link shutdown.
+
 At the turn threshold, a nonactivating, click-through AppKit panel holds the previous complete window. Link rechecks direction, focus and the 200 ms input expiry before requesting a page. It uses the same Accessibility actions to select and restore pages as before. The hold normally ends 95 ms after the action and has a separate 900 ms limit. The receiver cancels the hold if the owner, window bounds or focus changes, or Link releases control. It never opens the PDF or stores or transmits a window image.
 
 This covers the redraw on the receiving display. A recording of Preview alone can still show an intermediate counter. An immediate swipe with no preparation, a slow capture, an unavailable window or an expired hold can expose it on screen too. Keep that distinction when evaluating this feature.
+
+##### Immediate swipes on 25 December 2026
+
+On the Air’s Retina display, the receiver prepared the front window with both options enabled in the test process. We replayed generated Link scroll packets against a 28-page test PDF in Preview on macOS 27.2. Each swipe began immediately after pointer movement over the document, without a dwell or advance contact packet. Two turns followed 2.5 seconds of inactivity. These measurements start after Preview was already eligible and the stream had started. Opening Preview and swiping before the first frame arrives remains a separate case.
+
+| Test                       | Recording     | Samples | Wrong number | Stale number | White pages | Median time to matching pages and title |
+| -------------------------- | ------------- | ------: | -----------: | -----------: | ----------: | --------------------------------------: |
+| 16 turns                   | Preview alone |     315 |           20 |           13 |           0 |                                  292 ms |
+| 16 turns                   | Visible       |     323 |            0 |            0 |           0 |                                  458 ms |
+| 16 outward and return legs | Preview alone |     285 |            8 |           13 |           0 |                                  192 ms |
+| 16 outward and return legs | Visible       |     285 |            0 |            0 |           0 |                                  283 ms |
+
+The 22 → 24 recording showed 25 in Preview’s own title at 267 ms. The receiver held 22 and showed 24 at 517 ms. Each stream uses its own first sample as time zero. The longest sampling gap was 66.7 ms. The recordings measure local receiver behavior and cannot exclude changes between samples.
+
+Four reversals and four cancellations restored the original selection on pages 22 through 25. Outward swipes on pages 1 and 28 stayed put. After zooming in, both 105-point pans passed through without a turn or a transition. The capture stopped on zoom and on receiver withdrawal. The test restored Zoom to Fit and Continuous Scroll and closed its own document. The Dell disconnected before the new option could be measured on that display. The earlier Dell results below used advance contact.
 
 ##### Paired window checks on 24 December 2026
 

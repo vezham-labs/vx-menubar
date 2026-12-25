@@ -76,11 +76,28 @@ import Testing
     var selected = [PreviewSwipe.Direction?]()
     var forwardCount = 0
     var pan = false
+    var ready = false
+    var probes = 0
+    var duringProbe: (() -> Void)?
+    var target: Target {
+      Target(pid: 12, frame: CGRect(x: 0, y: 0, width: 900, height: 600), point: point)
+    }
+    lazy var relay: InputRelay = {
+      let gestures = NativeGestureReceiver(pages: pages, deliver: { _ in })
+      return InputRelay(target: RemotePointer(gestures: gestures, post: { _ in }))
+    }()
     lazy var pages = PreviewPageTurn(
       transition: transition,
       now: { [weak self] in self?.time ?? .now },
       active: { [weak self] in self?.pid },
       background: { _ in 12 },
+      keepReady: { [weak self] in self?.ready == true },
+      fittedWindow: { [weak self] _ in
+        guard let self else { return nil }
+        self.probes += 1
+        self.duringProbe?()
+        return self.pan ? nil : self.target
+      },
       navigation: { [weak self] _, _ in
         if self?.pan == true { return .scroll }
         return .spread(window: CGRect(x: 0, y: 0, width: 900, height: 600)) {
@@ -100,6 +117,103 @@ import Testing
       post(.changed, -90)
       post(.ended)
       await pages.pending?.value
+    }
+  }
+
+  @Test func preparingBeforeContactRequiresBothSettingsAndAnEligibleSender() async {
+    let fixture = Fixture()
+    let peer = UUID()
+    let other = UUID()
+    let relay = fixture.relay
+    relay.configure(routes: [], hosts: [peer], mediaKeys: false)
+    func poll(_ id: UUID, secure: Bool = false) async {
+      relay.refreshPreview(requests: [id], localSecure: secure)
+      await fixture.pages.checking?.value
+    }
+    await poll(peer)
+    fixture.ready = true
+    fixture.transition.isEnabled = false
+    await poll(peer)
+    fixture.transition.isEnabled = true
+    await poll(other)
+    await poll(peer, secure: true)
+    relay.updateKeyboard(localSecure: false, securePeers: [peer])
+    await poll(peer)
+    relay.updateKeyboard(localSecure: false, securePeers: [])
+    fixture.pid = nil
+    await poll(peer)
+    #expect(fixture.probes == 0)
+    fixture.pid = 12
+    await poll(peer)
+    await poll(peer)
+    #expect(fixture.probes == 1)
+    #expect(fixture.transition.prepared == [fixture.target])
+    #expect(fixture.selected.isEmpty && fixture.transition.presented.isEmpty)
+    // Link uses stop for lock, sleep, user pause and shutdown, even before entry.
+    relay.stop()
+    #expect(fixture.transition.cancellations == 1)
+    await poll(peer)
+    #expect(fixture.probes == 1)
+  }
+
+  @Test func standbyRejectsLateLayoutAndStopsOnLossOfEligibility() async {
+    for interruption in 0...5 {
+      let fixture = Fixture()
+      fixture.ready = true
+      let pages = fixture.pages
+      fixture.duringProbe = { [weak fixture] in
+        switch interruption {
+        case 0: fixture?.pages.refreshPreview(canReceive: false)
+        case 1: fixture?.pid = nil
+        case 2: fixture?.ready = false
+        case 3: fixture?.transition.isEnabled = false
+        case 4: fixture?.pan = true
+        default: fixture?.pages.cancel()
+        }
+      }
+      pages.refreshPreview(canReceive: true)
+      await pages.checking?.value
+      #expect(fixture.probes == 1 && fixture.transition.prepared.isEmpty)
+      #expect(fixture.transition.cancellations == 1)
+    }
+  }
+
+  @Test func standbyRechecksZoomAndNeverInterruptsAnActiveContact() async {
+    let fixture = Fixture()
+    fixture.ready = true
+    let pages = fixture.pages
+    pages.refreshPreview(canReceive: true)
+    await pages.checking?.value
+    fixture.post(.began, -12)
+    await pages.pending?.value
+    fixture.time += .seconds(1)
+    pages.refreshPreview(canReceive: true)
+    #expect(pages.checking == nil && fixture.probes == 1)
+    fixture.post(.changed, -90)
+    fixture.post(.ended)
+    await pages.pending?.value
+    #expect(fixture.selected == [.next])
+    fixture.pan = true
+    pages.refreshPreview(canReceive: true)
+    await pages.checking?.value
+    #expect(fixture.probes == 2 && fixture.transition.cancellations == 1)
+  }
+
+  @Test func movingBetweenSettledTurnsPreservesOnlyOptedInStandby() async {
+    for standby in [true, false] {
+      let fixture = Fixture()
+      fixture.ready = standby
+      fixture.pages.refreshPreview(canReceive: true)
+      await fixture.pages.checking?.value
+      await fixture.turn()
+      fixture.time += .milliseconds(350)
+      fixture.point.x += 24
+      fixture.pages.moved(to: fixture.point)
+      #expect(fixture.transition.cancellations == (standby ? 0 : 1))
+      await fixture.turn()
+      #expect(fixture.selected == [.next, .next])
+      #expect(fixture.transition.presented.last?.point == fixture.point)
+      fixture.pages.cancel()
     }
   }
 

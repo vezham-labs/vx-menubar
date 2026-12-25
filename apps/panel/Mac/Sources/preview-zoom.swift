@@ -109,6 +109,28 @@ actor PreviewPage {
     return await page.navigation(at: point)
   }
 
+  // Probe the focused PDF without moving the pointer, resolving turn targets
+  // or requesting any page content. A swipe always resolves its own selection.
+  @concurrent static func fittedWindow(pid: pid_t) async -> PreviewTransition.Target? {
+    await PreviewPage(pid: pid).fittedWindow()
+  }
+
+  private func fittedWindow() -> PreviewTransition.Target? {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.06)
+    guard !Task.isCancelled, let window = element(app, kAXFocusedWindowAttribute),
+      let rect = frame(window), (value(window, "AXSheets") as? [AXUIElement] ?? []).isEmpty
+    else { return nil }
+    let point = CGPoint(x: rect.minX + rect.width * 0.6, y: rect.midY)
+    guard let layout = layout(at: point), layout.bounds.height <= layout.viewport.height + 1,
+      noBar(layout.scroll, kAXVerticalScrollBarAttribute),
+      let source = spreadOrigin(in: layout.document, viewport: layout.viewport),
+      let owner = element(source.document, kAXWindowAttribute), CFEqual(owner, window),
+      frame(owner) == rect, !Task.isCancelled
+    else { return nil }
+    return .init(pid: pid, frame: rect, point: point)
+  }
+
   private struct Track {
     let document: AXUIElement
     let bar: AXUIElement
@@ -120,30 +142,34 @@ actor PreviewPage {
 
   private var track: Track?
 
-  private func navigation(at point: CGPoint) -> PreviewNavigation {
-    guard let document = document(at: point), let scroll = element(document, kAXParentAttribute)
-    else { return .scroll }
-    AXUIElementSetMessagingTimeout(scroll, 0.06)
+  private func noBar(_ scroll: AXUIElement, _ attribute: String) -> Bool {
     var bar: CFTypeRef?
-    let status = AXUIElementCopyAttributeValue(
-      scroll, kAXHorizontalScrollBarAttribute as CFString, &bar)
-    guard
-      status == .noValue || status == .attributeUnsupported || (status == .success && bar == nil),
+    let status = AXUIElementCopyAttributeValue(scroll, attribute as CFString, &bar)
+    return status == .noValue || status == .attributeUnsupported
+      || (status == .success && bar == nil)
+  }
+
+  private func layout(at point: CGPoint)
+    -> (document: AXUIElement, scroll: AXUIElement, bounds: CGRect, viewport: CGRect)?
+  {
+    guard let document = document(at: point), let scroll = element(document, kAXParentAttribute)
+    else { return nil }
+    AXUIElementSetMessagingTimeout(scroll, 0.06)
+    guard noBar(scroll, kAXHorizontalScrollBarAttribute),
       value(scroll, kAXRoleAttribute) as? String == kAXScrollAreaRole,
       let bounds = frame(document), let viewport = frame(scroll),
       Self.fits(document: bounds, viewport: viewport, at: point)
-    else { return .scroll }
+    else { return nil }
+    return (document, scroll, bounds, viewport)
+  }
 
+  private func navigation(at point: CGPoint) -> PreviewNavigation {
+    guard let (document, scroll, bounds, viewport) = layout(at: point) else { return .scroll }
     // vx-bot/NOTE: Single Page and Two Pages may also have a vertical bar.
     // Only stacked pages have a continuous range to track.
     let range = bounds.height - viewport.height
     if range <= 1 {
-      var vertical: CFTypeRef?
-      let status = AXUIElementCopyAttributeValue(
-        scroll, kAXVerticalScrollBarAttribute as CFString, &vertical)
-      guard
-        status == .noValue || status == .attributeUnsupported
-          || (status == .success && vertical == nil)
+      guard noBar(scroll, kAXVerticalScrollBarAttribute)
       else { return pageFrame(document, 0) == nil ? .scroll : .page }
       if let spread = spreadNavigation(in: document, viewport: viewport) { return spread }
       return pageFrame(document, 0) == nil ? .scroll : .fittedPage
@@ -392,9 +418,7 @@ actor PreviewPage {
 
   // Preview exposes a page index and a Show action for each PDF page.
   // Resolve only the adjacent spreads, even in very large documents.
-  private func spreadNavigation(in document: AXUIElement, viewport: CGRect)
-    -> PreviewNavigation?
-  {
+  private func spreadOrigin(in document: AXUIElement, viewport: CGRect) -> SpreadOrigin? {
     let visible = visiblePages(document)
     guard let origin = visible.first, visible.count <= 2,
       let first = spreadPage(origin), let count = pageCount(document),
@@ -424,15 +448,21 @@ actor PreviewPage {
       abs(left.midX - right.midX) >= min(left.width, right.width) / 2,
       left.minY < right.maxY, right.minY < left.maxY
     else { return nil }
-    // The layout is a spread. If Preview changed either page during the
-    // reads, skip this gesture instead of sending a discrete swipe on lift.
-    let handles = pageHandles(document, index, visible.count)
-    guard Self.samePages(visible, handles)
-    else { return .spread { _ in false } }
-    let source = SpreadOrigin(
+    return SpreadOrigin(
       document: document, viewport: viewport, pages: visible, index: index, count: count,
       first: first.label, second: secondLabel)
-    initialPair = secondLabel == nil ? nil : source
+  }
+
+  private func spreadNavigation(in document: AXUIElement, viewport: CGRect)
+    -> PreviewNavigation?
+  {
+    guard let source = spreadOrigin(in: document, viewport: viewport) else { return nil }
+    // The layout is a spread. If Preview changed either page during the
+    // reads, skip this gesture instead of sending a discrete swipe on lift.
+    let handles = pageHandles(document, source.index, source.pages.count)
+    guard Self.samePages(source.pages, handles)
+    else { return .spread { _ in false } }
+    initialPair = source.second == nil ? nil : source
     if let offset = selection(in: source) {
       spread = prepareSpread(source, offset: offset)
     }

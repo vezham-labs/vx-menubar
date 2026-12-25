@@ -61,6 +61,7 @@ protocol PreviewTransitioning: AnyObject {
 final class PreviewTransition: PreviewTransitioning {
   var isEnabled: Bool { Self.enabled }
   nonisolated static let key = "panel.link.previewTransition"
+  nonisolated static let readyKey = "panel.link.previewFrameReady"
   nonisolated static var enabled: Bool { UserDefaults.standard.bool(forKey: key) }
 
   struct Target: Equatable {
@@ -159,7 +160,7 @@ final class PreviewTransition: PreviewTransitioning {
     return CGRect(dictionaryRepresentation: bounds) == t.frame
   }
 
-  // Only look up the pointed window while Preview resolves its AX layout.
+  // Limit the lookup to one window at the requested point.
   // Do not start a stream until the fitted spread and focus are confirmed.
   func locate(pid: pid_t, at point: CGPoint) {
     guard Self.enabled, feed == nil, preparing == nil, PreviewPage.active == pid else { return }
@@ -199,8 +200,7 @@ final class PreviewTransition: PreviewTransitioning {
     listingExpiry = nil
   }
 
-  // A pointer resting on a fitted spread can start the stream before
-  // the first scroll packet. Never retain a stream across window changes.
+  // Pointer and standby probes can hit different points in the same window.
   func prepare(_ t: Target) {
     guard Self.enabled, !Task.isCancelled, showing == nil, preparing != t else { return }
     guard let id = Self.top(t), id != 0, Self.matches(t, id: id) else {
@@ -209,6 +209,11 @@ final class PreviewTransition: PreviewTransitioning {
     }
     if let feed, feed.window == id, feed.pid == t.pid, feed.frame == t.frame {
       armExpiry(for: t, id: id)
+      return
+    }
+    if let preparing, preparing.pid == t.pid, preparing.frame == t.frame,
+      Self.top(preparing) == id
+    {
       return
     }
     if feed != nil || preparing != nil { cancel() }

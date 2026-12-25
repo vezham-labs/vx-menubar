@@ -291,6 +291,10 @@ final class RemotePointer {
     self.post = post
   }
 
+  func refreshPreview(canReceive: Bool) {
+    gestures.pages.refreshPreview(canReceive: canReceive)
+  }
+
   func enter(at fraction: Double, from edge: Edge) {
     release()
     let bounds = bounds()

@@ -626,6 +626,7 @@ final class LinkModel: ObservableObject {
     let lookup =
       secure && live.contains { $0.acceptsInput(reverseInput) || $0.sendsInput(reverseInput) }
     updateKeyboard(secure, name: lookup ? secureApp() : nil)
+    relay.refreshPreview(requests: inputRequests, localSecure: secure)
   }
 
   private func updateKeyboard(_ secure: Bool, name: String? = nil) {
