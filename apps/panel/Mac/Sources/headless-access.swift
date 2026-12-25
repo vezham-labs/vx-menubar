@@ -158,6 +158,7 @@ final class HeadlessAccess: ObservableObject {
   func update(peers: [TrustedPeer], online: Set<UUID>, active: Bool) {
     let current = active ? Set(peers.filter(\.enabled).map(\.id)) : []
     let online = online.intersection(current)
+    let reconnected = online.subtracting(self.online)
     let disconnected = self.online.subtracting(online)
     for id in disconnected { discardOffer(id) }
     let started = current.subtracting(enabled)
@@ -172,8 +173,11 @@ final class HeadlessAccess: ObservableObject {
     monitorNetwork()
     for id in current {
       if online.contains(id) {
+        // A network loss can cancel the watcher before Link reports the reconnection.
+        if reconnected.contains(id), !busy.contains(id), !dismissed.contains(id) {
+          cancel(id)
+        }
         dismissed.remove(id)
-        if !busy.contains(id) && jobs[id] != nil { cancel(id) }
       } else if started.contains(id) || disconnected.contains(id) {
         watch(id)
       }
@@ -203,13 +207,8 @@ final class HeadlessAccess: ObservableObject {
   func networkChanged(_ up: Bool) {
     connected = up
     for id in discovery.keys where !online.contains(id) && !busy.contains(id) {
-      if !up {
-        jobs.removeValue(forKey: id)?.cancel()
-        if !dismissed.contains(id) { messages[id] = "Waiting for the local network…" }
-      } else if !dismissed.contains(id) {
-        messages[id] = nil
-        watch(id)
-      }
+      if !up { jobs.removeValue(forKey: id)?.cancel() }
+      watch(id)
     }
   }
 
@@ -226,8 +225,13 @@ final class HeadlessAccess: ObservableObject {
   // normal screen lock must never request a password or open a remote desktop.
   private func watch(_ id: UUID) {
     guard let mac = saved[id], mac.id == id, mac.automatic, enabled.contains(id),
-      connected, jobs[id] == nil, !dismissed.contains(id)
+      jobs[id] == nil, !dismissed.contains(id)
     else { return }
+    guard connected else {
+      messages[id] = "Waiting for the local network…"
+      return
+    }
+    messages[id] = nil
     jobs[id] = Task { [weak self] in
       var normalReplies = 0
       let deadline = ContinuousClock.now.advanced(by: .seconds(120))

@@ -155,3 +155,33 @@ private func fixture(_ host: String = "lab.local") throws -> HeadlessIdentity {
   #expect(access.busy.isEmpty)
   #expect(access.saved[peer.id] == mac)
 }
+
+@Test @MainActor func headlessNetworkLossAndReconnectionAreOrderIndependent() throws {
+  let suite = "panel.tests." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let peer = TrustedPeer(id: UUID(), name: "A", receiving: false, enabled: true)
+  let details = try fixture()
+  let mac = HeadlessMac(
+    id: peer.id, host: details.host, user: details.user,
+    fingerprint: details.fingerprint, automatic: true, publicHostKey: details.key)
+  defaults.set(try JSONEncoder().encode([peer.id: mac]), forKey: "panel.link.headless")
+  for networkFirst in [true, false] {
+    for networkRecoversFirst in [true, false] {
+      let access = HeadlessAccess(defaults: defaults)
+      access.update(peers: [peer], online: [peer.id], active: true)
+      if networkFirst { access.networkChanged(false) }
+      access.update(peers: [peer], online: [], active: true)
+      if !networkFirst { access.networkChanged(false) }
+      #expect(access.messages[peer.id] == "Waiting for the local network…")
+      #expect(access.busy.isEmpty)
+      if networkRecoversFirst { access.networkChanged(true) }
+      access.update(peers: [peer], online: [peer.id], active: true)
+      if !networkRecoversFirst { access.networkChanged(true) }
+      #expect(access.messages.isEmpty)
+      #expect(access.busy.isEmpty)
+      #expect(access.recovery.isEmpty)
+      access.update(peers: [], online: [], active: false)
+    }
+  }
+}
