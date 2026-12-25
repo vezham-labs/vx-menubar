@@ -226,6 +226,22 @@ import Testing
     #expect(fixture.transition.finished.isEmpty)
   }
 
+  @Test(arguments: [0, 199, 200, 400])
+  func standbyWithoutAFrameKeepsTheReleaseDeadline(_ age: Int) async {
+    let fixture = Fixture()
+    fixture.ready = true
+    fixture.pages.refreshPreview(canReceive: true)
+    await fixture.pages.checking?.value
+    #expect(fixture.transition.prepared == [fixture.target])
+    fixture.transition.token = nil
+    fixture.transition.duringCapture = { fixture.time += .milliseconds(age) }
+    await fixture.turn()
+    #expect(fixture.selected == (age < 200 ? [.next] : []))
+    #expect(fixture.transition.presented.count == 1)
+    #expect(fixture.transition.finished.isEmpty)
+    #expect(fixture.forwardCount == 0)
+  }
+
   @Test func inactiveWindowAndPanDoNotCapture() async {
     let background = Fixture()
     background.pid = nil

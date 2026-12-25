@@ -168,7 +168,9 @@ We repeated the vertical sequence on Retina with receiver `74dcc35e`, calling `P
 - The direction change required positioning the selection on 27 and waiting 450 ms before swiping back to 25. This was the only turn with a visible transition when the handler returned. All 24 samples matched.
 - All 16 turns ended on the intended page, with no white samples. The maximum sample gap was 66.7 ms. Preview returned to Continuous Scroll and the generated document closed.
 
-A clean prepared run cannot demonstrate a clean first swipe during startup. When repeating this check, report the trials with additional setup separately. Preserve the 200 ms expiry after release and recheck focus, reversal and window identity before requesting a page.
+The attached Dell repeated the same 16 resets with the same receiver. The 15 immediate turns showed 21 adjacent numbers and ten stale titles across 348 visible samples. On 22 → 24, the old title remained at 347 ms, the title showed 25 at 389 ms and it settled on 24 at 528 ms. All 24 samples of the 27 → 25 turn with setup matched. All 16 turns ended on the intended page with no white samples. The longest sampling gap was 55.6 ms. The test restored Continuous Scroll and closed the generated document.
+
+Keep the 200 ms expiry for starting a turn after release, including the first swipe after reconnecting. If no frame is ready, the ordinary Preview action can briefly expose the old or adjacent number. The deadline applies to accepting input. Preview can finish drawing later. Report immediate starts separately from prepared turns and check focus, reversal and window identity before requesting a page.
 
 ##### Paired window checks on 24 December 2026
 
