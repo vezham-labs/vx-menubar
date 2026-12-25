@@ -35,7 +35,7 @@ struct PanelView: View {
     GlassEffectContainer(spacing: 4) {
       VStack(spacing: Self.spacing) {
         if model.showLink {
-          LinkView(link: model.link)
+          LinkView(link: model.link, availableHeight: availableHeight)
         } else if localView == .pulse {
           PulseView(pulse: model.pulse, model: model, availableHeight: availableHeight) {
             localView = .clean

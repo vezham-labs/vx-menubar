@@ -4,17 +4,26 @@ import SwiftUI
 
 struct LinkView: View {
   @ObservedObject var link: LinkModel
+  var availableHeight: CGFloat = 530
+  @State private var contentHeight: CGFloat = 530
 
   private var selected: TrustedPeer? {
     link.peers.first { $0.id == link.selected } ?? link.peers.first
   }
 
   var body: some View {
-    ViewThatFits(in: .vertical) {
-      modules
-      ScrollView { modules }.frame(height: 530)
+    // vx-bot/NOTE: The hosting panel asks for an unconstrained fitting size.
+    // Measure the cards inside the scroll view to keep the footer outside the viewport.
+    ScrollView {
+      modules.onGeometryChange(for: CGFloat.self) {
+        $0.size.height
+      } action: {
+        contentHeight = ceil($0)
+      }
     }
-    .frame(width: 292).frame(maxHeight: 530).fixedSize(horizontal: false, vertical: true)
+    .frame(width: 292, height: min(contentHeight, availableHeight))
+    .clipped()
+    .scrollBounceBehavior(.basedOnSize)
     .onChange(of: link.adding && !link.receiver, initial: true) { _, browsing in
       link.discover(browsing)
     }

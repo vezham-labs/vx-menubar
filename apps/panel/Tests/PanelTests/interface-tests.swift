@@ -73,6 +73,8 @@ import Testing
       NSHostingView(rootView: ConnectedMacControls(link: link, peer: mini)).fittingSize
     }
     let saved = linkSize()
+    let compact = NSHostingView(rootView: LinkView(link: link, availableHeight: 270))
+    #expect(compact.fittingSize == CGSize(width: 292, height: 270))
     let waiting = controlSize()
     let display = RemoteLevels(
       id: "display:1", name: "Display", brightness: 0.4, contrast: 0.5, volume: 1, muted: true)
