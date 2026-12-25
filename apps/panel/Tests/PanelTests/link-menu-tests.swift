@@ -25,7 +25,7 @@ struct LinkMenuTests {
     #expect(status(.inviting).state == .connecting)
     #expect(
       status(.receiving, online: [air.id])
-        == LinkMenuStatus(state: .connected, detail: "Connected to Air"))
+        == LinkMenuStatus(state: .connected, detail: "Connected to Air", toolTip: nil))
     #expect(status(.linked, online: [air.id, mini.id]).detail == "2 Macs connected")
   }
 
@@ -33,10 +33,12 @@ struct LinkMenuTests {
     let live: Set<UUID> = [mini.id, air.id]
     #expect(
       status(.receiving, online: live, receiving: air.id)
-        == LinkMenuStatus(state: .receiving, detail: "Receiving input from Air"))
+        == LinkMenuStatus(
+          state: .receiving, detail: "Receiving input from Air", toolTip: "Controlled by Air"))
     #expect(
       status(.controlling, online: live, controlling: mini.id)
-        == LinkMenuStatus(state: .controlling, detail: "Controlling Mini"))
+        == LinkMenuStatus(
+          state: .controlling, detail: "Controlling Mini", toolTip: "Controlling Mini"))
     #expect(status(.receiving, online: [mini.id], receiving: air.id).state == .connected)
     #expect(status(.controlling, controlling: mini.id).state == .disconnected)
     #expect(status(.receiving, online: live, receiving: air.id, paused: true).state == .paused)
@@ -46,6 +48,49 @@ struct LinkMenuTests {
       phase: .idle, paused: false, peers: [disabled], online: live, controlling: nil,
       receiving: air.id)
     #expect(stopped.state == .paused)
+  }
+
+  @Test func connectedHoverIsSilentUnlessSomethingNeedsReview() {
+    for live: Set<UUID> in [[mini.id], [air.id, mini.id]] {
+      let connected = status(.linked, online: live)
+      #expect(connected.hover(reviewTransfer: false) == nil)
+      #expect(connected.hover(reviewTransfer: true) == "Review transfer")
+      #expect(!connected.detail.isEmpty)
+    }
+    #expect(status(.idle).toolTip == "Disconnected")
+    #expect(status(.idle, paused: true).toolTip == "Link paused")
+    #expect(status(.inviting).toolTip == "Pairing")
+    #expect(status(.connecting).toolTip == "Connecting…")
+    let empty = LinkMenuStatus.resolve(
+      phase: .idle, paused: false, peers: [], online: [], controlling: nil, receiving: nil)
+    #expect(empty.toolTip == "Not linked")
+  }
+
+  @Test func hoverNamesOnlyProtectedMacsAndKeepsVoiceOverDetails() {
+    var m = mini
+    var a = air
+    m.input = true
+    a.input = true
+    func resolve(
+      local: Bool, remote: Set<UUID>, sending: Bool = false, receiving: Bool = false
+    ) -> LinkMenuStatus {
+      .resolve(
+        phase: .linked, paused: false, peers: [m, a], online: [m.id, a.id],
+        controlling: sending ? m.id : nil, receiving: receiving ? a.id : nil,
+        localSecure: local, securePeers: remote, localApp: "Safari", remoteApps: [m.id: "Terminal"])
+    }
+    #expect(resolve(local: true, remote: []).toolTip == "🔒 This Mac · Safari")
+    #expect(resolve(local: false, remote: [a.id]).toolTip == "🔒 Air")
+    #expect(resolve(local: false, remote: [m.id]).toolTip == "🔒 Mini · Terminal")
+    let both = resolve(local: true, remote: [m.id, a.id], sending: true)
+    #expect(both.toolTip == "🔒 This Mac · Safari\n🔒 Mini · Terminal")
+    #expect(both.detail.contains("Keyboard sharing paused"))
+    #expect(both.detail.contains("macOS reports Safari"))
+    #expect(
+      both.hover(reviewTransfer: true) == "🔒 This Mac · Safari\n🔒 Mini · Terminal\nReview transfer")
+    #expect(resolve(local: false, remote: [m.id], receiving: true).toolTip == "Controlled by Air")
+    #expect(
+      resolve(local: true, remote: [a.id], receiving: true).toolTip == "🔒 This Mac · Safari\n🔒 Air")
   }
 
   @Test func lockFollowsOnlyTheActivePointerRoute() {

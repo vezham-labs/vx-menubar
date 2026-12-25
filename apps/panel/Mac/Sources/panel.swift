@@ -98,11 +98,10 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
     let attention = !model.link.attention.isEmpty
     let status = model.link.menuStatus
     let title = "Panel • " + status.detail + (attention ? "\nReview transfer" : "")
-    let help = model.showNetworkSpeed ? title + "\nDownload on top, upload below" : title
-    if item.button?.toolTip != help {
-      item.button?.toolTip = help
-      item.button?.setAccessibilityLabel(title)
-    }
+    let help = status.hover(reviewTransfer: attention)
+    if item.button?.toolTip != help { item.button?.toolTip = help }
+    // vx-bot/NOTE: Connected peers can change without changing the silent hover state.
+    if item.button?.accessibilityLabel() != title { item.button?.setAccessibilityLabel(title) }
     let icon = options.showIcon || (options.metrics.isEmpty && !model.showNetworkSpeed)
     let content = PanelMenuContent.select(
       link: status.state, visible: visible, icon: icon, character: options.menuCharacter,

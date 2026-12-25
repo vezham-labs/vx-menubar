@@ -4,6 +4,16 @@ import LinkKit
 struct LinkMenuStatus: Equatable {
   let state: LinkMenuState
   let detail: String
+  let toolTip: String?
+
+  private static func simple(_ state: LinkMenuState, _ text: String) -> Self {
+    Self(state: state, detail: text, toolTip: text)
+  }
+
+  func hover(reviewTransfer: Bool) -> String? {
+    guard reviewTransfer else { return toolTip }
+    return [toolTip, "Review transfer"].compactMap { $0 }.joined(separator: "\n")
+  }
 
   @MainActor
   static func resolve(
@@ -12,18 +22,20 @@ struct LinkMenuStatus: Equatable {
     securePeers: Set<UUID> = [], reverse: Set<UUID> = [],
     localApp: String? = nil, remoteApps: [UUID: String] = [:]
   ) -> Self {
-    if paused { return Self(state: .paused, detail: "Link paused") }
+    if paused { return .simple(.paused, "Link paused") }
     // A configured receiver can be offline. Only live peers can be sharing input.
     let live = peers.filter { $0.enabled && online.contains($0.id) }
     if let first = live.first {
       let active = live.first { $0.id == receiving || $0.id == controlling }
       var state = LinkMenuState.connected
+      var tip: String?
       var detail = live.count == 1 ? "Connected to \(first.name)" : "\(live.count) Macs connected"
       if let active {
         state = active.id == receiving ? .receiving : .controlling
         detail =
           active.id == receiving
           ? "Receiving input from \(active.name)" : "Controlling \(active.name)"
+        tip = active.id == receiving ? "Controlled by \(active.name)" : detail
       }
       // While the pointer is away, only the active route can pause its keyboard.
       let routes = (active.map { [$0] } ?? live).filter {
@@ -34,22 +46,25 @@ struct LinkMenuStatus: Equatable {
       if local || !remote.isEmpty {
         state.lock = local ? (remote.isEmpty ? .local : .both) : .remote
         detail += "\nKeyboard sharing paused"
-        func line(_ device: String, _ app: String?) -> String {
-          "\nSecure Input on \(device) · "
-            + (app.map { "macOS reports \($0)" } ?? "App unavailable")
+        var lines = [String]()
+        func addLock(_ device: String, app: String?) {
+          let reported = app.map { "macOS reports \($0)" } ?? "App unavailable"
+          detail += "\nSecure Input on \(device) · \(reported)"
+          lines.append("🔒 \(device)" + (app.map { " · \($0)" } ?? ""))
         }
-        if local { detail += line("this Mac", localApp) }
-        for peer in remote { detail += line(peer.name, remoteApps[peer.id]) }
+        if local { addLock("This Mac", app: localApp) }
+        for peer in remote { addLock(peer.name, app: remoteApps[peer.id]) }
+        tip = lines.joined(separator: "\n")
       }
-      return Self(state: state, detail: detail)
+      return Self(state: state, detail: detail, toolTip: tip)
     }
     if phase == .inviting || phase == .connecting {
-      return Self(state: .connecting, detail: phase == .inviting ? "Pairing" : "Connecting…")
+      return .simple(.connecting, phase == .inviting ? "Pairing" : "Connecting…")
     }
     if !peers.isEmpty && !peers.contains(where: \.enabled) {
-      return Self(state: .paused, detail: "Link paused")
+      return .simple(.paused, "Link paused")
     }
-    return Self(state: .disconnected, detail: peers.isEmpty ? "Not linked" : "Disconnected")
+    return .simple(.disconnected, peers.isEmpty ? "Not linked" : "Disconnected")
   }
 }
 

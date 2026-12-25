@@ -300,7 +300,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   secure = true
   link.retryInput()
   #expect(link.menuStatus.state.lock == .both)
-  #expect(link.menuStatus.detail.contains("this Mac") && link.menuStatus.detail.contains("Mini"))
+  #expect(link.menuStatus.detail.contains("This Mac") && link.menuStatus.detail.contains("Mini"))
   pool.message(mac.id, .inputAllowed(true))
   #expect(link.menuStatus.state.lock == .local)
   #expect(link.availableInput == [mac.id])
