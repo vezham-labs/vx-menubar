@@ -8,6 +8,30 @@ import Testing
   typealias Target = PreviewTransition.Target
   typealias Layout = PreviewTransition.Layout
 
+  @Test func refreshOnlyFillsAnEmptyLiveSlot() throws {
+    let frames = PreviewFrames()
+    let context = try #require(
+      CGContext(
+        data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let first = try #require(context.makeImage())
+    context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+    let second = try #require(context.makeImage())
+    #expect(frames.needsFrame)
+    frames.supplyIfEmpty(first)
+    frames.supplyIfEmpty(second)
+    #expect(frames.image() === first)
+    #expect(!frames.needsFrame)
+    frames.discard(stop: false)
+    #expect(frames.needsFrame && frames.image() == nil)
+    frames.supplyIfEmpty(second)
+    #expect(frames.image() === second)
+    frames.discard(stop: true)
+    frames.supplyIfEmpty(first)
+    #expect(!frames.needsFrame && frames.image() == nil)
+  }
+
   @Test func coordinatesRespectRetinaAndDisplaysAboveOrBelowThePrimary() throws {
     let frame = CGRect(x: 30, y: 50, width: 1050, height: 744)
     let target = Target(pid: 12, frame: frame, point: CGPoint(x: 80, y: 90))

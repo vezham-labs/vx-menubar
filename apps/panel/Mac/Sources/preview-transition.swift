@@ -4,9 +4,10 @@ import VideoToolbox
 
 // Only the latest complete, window-specific surface is retained. Never
 // copy frames into Swift arrays or keep any file or network representation.
-private final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
+final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
   private let lock = NSLock()
   private var latest: CVPixelBuffer?
+  private var still: CGImage?
   private var accepting = true
   private var since: UInt64 = 0
 
@@ -23,6 +24,7 @@ private final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable
     else { return }
     lock.withLock {
       guard accepting, tick >= since, status != SCFrameStatus.idle.rawValue else { return }
+      still = nil
       latest = status == SCFrameStatus.complete.rawValue ? buffer.imageBuffer : nil
     }
   }
@@ -30,13 +32,23 @@ private final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable
   func discard(stop: Bool) {
     lock.withLock {
       latest = nil
+      still = nil
       since = mach_absolute_time()
       if stop { accepting = false }
     }
   }
 
+  var needsFrame: Bool { lock.withLock { accepting && latest == nil && still == nil } }
+
+  func supplyIfEmpty(_ image: CGImage) {
+    lock.withLock {
+      if accepting, latest == nil, still == nil { still = image }
+    }
+  }
+
   func image() -> CGImage? {
-    guard let pixel = lock.withLock({ latest }) else { return nil }
+    let (current, replacement) = lock.withLock { (latest, still) }
+    guard let pixel = current else { return replacement }
     var img: CGImage?
     guard VTCreateCGImageFromCVPixelBuffer(pixel, options: nil, imageOut: &img) == noErr else {
       return nil
@@ -104,6 +116,7 @@ final class PreviewTransition: PreviewTransitioning {
     let layout: Layout
     let frames: PreviewFrames
     let stream: SCStream
+    let filter: SCContentFilter
   }
 
   private struct Candidate {
@@ -119,6 +132,7 @@ final class PreviewTransition: PreviewTransitioning {
   private var expiry: Task<Void, Never>?
   private var setup: Task<Void, Never>?
   private var watchdog: Task<Void, Never>?
+  private var refresh: Task<Void, Never>?
   private var settle: Task<Void, Never>?
   private var generation = 0
   private var preloaded = false
@@ -268,7 +282,8 @@ final class PreviewTransition: PreviewTransitioning {
             DispatchQueue(label: "app.vezham.panel.preview-turn", qos: .userInitiated))
       } catch { return }
       self.feed = Feed(
-        window: id, pid: t.pid, frame: t.frame, layout: layout, frames: output, stream: stream)
+        window: id, pid: t.pid, frame: t.frame, layout: layout, frames: output, stream: stream,
+        filter: filter)
       self.armExpiry(for: t, id: id)
       do {
         try await stream.startCapture()
@@ -442,7 +457,45 @@ final class PreviewTransition: PreviewTransitioning {
       // The timer can finish sleeping while AppKit is busy. A turn may
       // have claimed this same window before the timer regains the main actor.
       guard !Task.isCancelled, self?.generation == serial else { return }
-      self?.dismiss()
+      guard let self else { return }
+      let finished = self.preloaded ? nil : self.showing
+      self.dismiss()
+      if let finished { self.refreshIfIdle(finished) }
+    }
+  }
+
+  // Preview sometimes finishes drawing before the page action returns.
+  // After clearing the old spread the stream can then emit only idle
+  // samples. Refill that empty slot once, outside the swipe deadline.
+  private func refreshIfIdle(_ target: Target) {
+    guard let feed, feed.frames.needsFrame, UserDefaults.standard.bool(forKey: Self.readyKey)
+    else { return }
+    let serial = generation
+    refresh = Task { [weak self] in
+      @MainActor func eligible() -> Bool {
+        !Task.isCancelled && self?.generation == serial && self?.showing == nil
+          && self?.feed?.stream === feed.stream && feed.frames.needsFrame
+          && Self.enabled && UserDefaults.standard.bool(forKey: Self.readyKey)
+          && Self.top(target) == feed.window && Self.matches(target, id: feed.window)
+      }
+      guard eligible(), let current = await PreviewPage.fittedWindow(pid: target.pid),
+        current.frame == target.frame, eligible()
+      else { return }
+      let config = SCScreenshotConfiguration()
+      config.sourceRect = feed.layout.local
+      config.width = feed.layout.width
+      config.height = feed.layout.height
+      config.showsCursor = false
+      config.ignoreShadows = true
+      config.dynamicRange = .sdr
+      config.displayIntent = .local
+      guard
+        let image = try? await SCScreenshotManager.captureScreenshot(
+          contentFilter: feed.filter, configuration: config
+        ).sdrImage, image.width == feed.layout.width, image.height == feed.layout.height,
+        eligible()
+      else { return }
+      feed.frames.supplyIfEmpty(image)
     }
   }
 
@@ -462,6 +515,8 @@ final class PreviewTransition: PreviewTransitioning {
   }
 
   private func dismiss() {
+    refresh?.cancel()
+    refresh = nil
     preloaded = false
     generation &+= 1
     watchdog?.cancel()
