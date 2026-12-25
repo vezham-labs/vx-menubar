@@ -342,8 +342,13 @@ final class PreviewTransition: PreviewTransitioning {
   // Bound the wait and let the caller recheck lift, reversal and expiry.
   func present(_ target: Target, wait: Duration) async -> Int? {
     guard Self.enabled, !Task.isCancelled else { return nil }
+    // A staged hold already passed the owner and bounds checks before and
+    // after drawing. Recheck the live window under the pointer on lift, but
+    // keep the full metadata read off this path. The watchdog still checks
+    // bounds, and Show verifies the focused document and fitted viewport.
     if showing == target, settle != nil, panel.isVisible, let feed,
-      stillInFront(target, id: feed.window)
+      (preloaded || Self.matches(target, id: feed.window)),
+      coversWindow(target, id: feed.window)
     {
       settle?.cancel()
       settle = nil
@@ -434,7 +439,11 @@ final class PreviewTransition: PreviewTransitioning {
   }
 
   private func stillInFront(_ target: Target, id: CGWindowID) -> Bool {
-    guard Self.matches(target, id: id), let front = Self.top(target) else { return false }
+    Self.matches(target, id: id) && coversWindow(target, id: id)
+  }
+
+  private func coversWindow(_ target: Target, id: CGWindowID) -> Bool {
+    guard let front = Self.top(target) else { return false }
     if front == id { return true }
     guard front == panel.windowNumber, let first = NSScreen.screens.first else { return false }
     let point = CGPoint(x: target.point.x, y: first.frame.maxY - target.point.y)
