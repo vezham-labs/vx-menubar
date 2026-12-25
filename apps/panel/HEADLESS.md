@@ -57,3 +57,11 @@ Changing from development to Developer ID signing may trigger fresh macOS permis
 On an Apple silicon Mac running macOS 27.2, the first launch of `0eddf9ca` completed with no existing Panel app, preferences domain or Link pairing entry detected. Gatekeeper accepted the Developer ID signature and the stapled ticket validated. We upgraded that copy in the user Applications folder to `d7476d25`. Its designated requirement matched, Gatekeeper and stapling checks passed again, and a second launch completed with a new process. The account still had no persisted Panel preferences. This checks a clean installation and in-place update. It does not exercise permission transfer from a development signature.
 
 The tested arm64 ZIP for `d7476d25` has SHA-256 `03b3f8fe7c4af3bb7c79ccaed8252871fec7e87f522212e6ec7e73042a41756a`. The main executable’s CDHash was `e83126aba772726e5deeb49903706f9b3b71bde5` on the fresh installation, controller and headless Mac.
+
+### Network recovery candidate
+
+The regression test for `d7476d25` reproduced two UI errors. Panel could miss the local network warning when the network monitor reported loss before Link. If Link returned before the network monitor, the warning could remain after reconnection.
+
+In `dea1994e`, the same check passes for all four combinations of event order on loss and recovery. All 505 Panel, 35 LinkKit and 23 DisplayKit tests passed, along with lint. Apple notarization, ticket validation, Gatekeeper and the distribution check passed for the arm64 ZIP with SHA-256 `a3e769cebb763797580eee17e01715e226f1cebeab4390b2c4559374577285ac`. The main executable’s CDHash is `b894840f061c9a4a3549dea9d0d5ae704761ea56`.
+
+For the remaining physical checks, verify the installed CDHash first. Confirm the waiting message clears after a real Wi-Fi outage without a login prompt. During an idle headless restart, let the first approval expire without responding. Verify that no password is sent and that Retry produces a fresh approval. After approval, check Standard Screen Sharing and sign in manually at the lock screen. Record the time to the lock screen separately from the time spent waiting for approval.
