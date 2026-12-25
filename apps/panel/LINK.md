@@ -109,9 +109,30 @@ The receiver checks Preview’s focused document, fitted geometry and selected p
 
 With both options on, Panel checks the active Preview window from Link’s existing receiver poll. At most twice a second it checks the viewport, scroll bars and spread geometry using Accessibility. A matching fitted window can start a window-only stream before the pointer arrives. The macOS recording indicator may appear during this time. Link reuses the stream when the pointer lands elsewhere in the same window. Each swipe still checks the actual pointer position, layout and selection before acting. Losing eligibility cancels preparation and discards the frame. A lock or pause uses the same immediate stop path as Link shutdown.
 
-At the turn threshold, a nonactivating, click-through AppKit panel holds the previous complete window. Link rechecks direction, focus and the 200 ms input expiry before requesting a page. It uses the same Accessibility actions to select and restore pages as before. The hold normally ends 95 ms after the action and has a separate 900 ms limit. The receiver cancels the hold if the owner, window bounds or focus changes, or Link releases control. It never opens the PDF or stores or transmits a window image.
+With both options enabled, Link can stage the current spread in a nonactivating, click-through AppKit panel once the swipe reaches 36 points along the locked axis. This uses the existing retreat distance. It leaves the turn threshold at 80 points and the short flick threshold at 60 points within 140 ms. A previously verified window can supply its current image while Link checks the new layout. Staging alone never starts a stream. The receiver drops the hold if the fresh check calls for panning. With a confirmed spread, window lookup and the first frame share a 67 ms wait during the approach. An unused hold is scheduled for dismissal after 250 ms. A cancelled dismissal timer checks again when it reaches the main actor, so it cannot uncover a turn that reused the same window.
+
+At the turn threshold, Link reuses a matching hold or tries to show the latest complete frame within the remaining time. AppKit draws before the receiver rechecks the window. The receiver resolves adjacent page handles only when the swipe qualifies. Link rechecks direction, focus and the 200 ms input expiry before requesting a page. It uses the same Accessibility actions to select and restore pages as before. The hold normally ends 95 ms after the action and has a separate 900 ms limit. The receiver cancels the hold if the owner, window bounds or focus changes, or Link releases control. It never opens the PDF or stores or transmits a window image.
+
+If Preview finished painting before the action returned, ScreenCaptureKit can report only idle frames after the old image is cleared. With standby enabled and an empty slot after a completed hold, Link can request one fresh image through the same window filter. The request runs between turns, checks the fitted layout, ignores a late result and never replaces a newer frame. The receiver discards the image on a new stream update or when Link stops.
 
 This covers the redraw on the receiving display. A recording of Preview alone can still show an intermediate counter. An immediate swipe with no preparation, a slow capture, an unavailable window or an expired hold can expose it on screen too. Keep that distinction when evaluating this feature.
+
+##### Release deadline on the Air and Dell
+
+In a vertical run with `e2a8b1cd`, the Dell stayed on 22. The transition was ready 237 ms after lift and Link rejected the request. With `823c2a22`, Link checked 22 → 24 at 1.4 ms, 14 → 16 at 26 ms and 15 → 13 at 18 ms after lift. Preview briefly showed 25 in its own title. The combined recording held 22 until both page colors and the title matched 24 at 778 ms from the first sample. The cutoff applies to requesting the turn. Rendering may take longer.
+
+We replayed generated Link packets against the same fitted Two Pages test document in a separate receiver process on the Air, with the SE2726D attached. Both Preview options were enabled. Each initial check verified a ready frame before moving the pointer. The sequential runs used eight forward and eight backward swipes without an intentional pointer dwell. The return runs count each outward and return leg separately.
+
+| Display | Horizontal turns | Vertical turns | Outward and return legs | Visible samples | Misses | Wrong or stale counter | White frames |
+| ------- | ---------------: | -------------: | ----------------------: | --------------: | -----: | ---------------------: | -----------: |
+| Air     |               16 |             16 |                      16 |             967 |      0 |                      0 |            0 |
+| Dell    |               16 |             16 |                      16 |           1,069 |      0 |                      0 |            0 |
+
+Both displays passed the first and last page checks, zoomed panning and restoration of the original view. The longest visible sample gaps were 83.3 ms on the Air and 62.5 ms on the Dell. The captures cannot exclude flashes between samples. These checks cover the local receiver with a ready frame. They exclude physical trackpad timing and network transit.
+
+A separate Dell horizontal run lost foreground focus twice. Link declined 12 → 14. Two turns showed temporary counter mismatches after focus changed, with seven wrong and two stale samples. No white frames were detected in that run. Link still discards late requests and stops holding the old image on loss of focus.
+
+A diagnostic build on the Dell suppressed new stream frames after the second turn. The receiver refilled the empty slot through ScreenCaptureKit and read the new image for the next turn. In the unoptimized build, 14 of 16 turns reached their destination. Two later checks finished at 251 and 292 ms after lift, so Link rejected those requests. None of the 387 visible samples showed a wrong or stale counter or white pages. The optimized stress run lost focus before its first swipe and supplied no comparison. These diagnostic runs are excluded from the table.
 
 ##### Immediate swipes on 25 December 2026
 
