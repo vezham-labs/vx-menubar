@@ -54,6 +54,18 @@ import Testing
     var cancellations = 0
     var token: Int? = 7
     var duringCapture: (() -> Void)?
+    var duringPreload: (() -> Void)?
+    var preloads = [Target]()
+    var staged = false
+    func preload(_ target: Target) async {
+      preloads.append(target)
+      staged = true
+      let action = duringPreload
+      duringPreload = nil
+      await Task.yield()
+      action?()
+    }
+    func discardPreload() { staged = false }
     func locate(pid: pid_t, at point: CGPoint) {}
     func prepare(_ target: Target) { prepared.append(target) }
     func present(_ target: Target, wait: Duration) async -> Int? {
@@ -65,7 +77,10 @@ import Testing
       return token
     }
     func finish(_ token: Int) { finished.append(token) }
-    func cancel() { cancellations += 1 }
+    func cancel() {
+      staged = false
+      cancellations += 1
+    }
   }
 
   @MainActor private final class Fixture {
@@ -106,9 +121,9 @@ import Testing
           return true
         }
       })
-    func post(_ phase: CGScrollPhase, _ dx: Int = 0) {
+    func post(_ phase: CGScrollPhase, _ dx: Int = 0, y: Int = 0) {
       pages.observe(
-        ScrollPacket(x: dx, y: 0, phase: Int64(phase.rawValue)), at: point,
+        ScrollPacket(x: dx, y: y, phase: Int64(phase.rawValue)), at: point,
         forward: { [weak self] in self?.forwardCount += 1 },
         turn: { _ in Issue.record("Unexpected discrete swipe") })
     }
@@ -214,6 +229,90 @@ import Testing
       #expect(fixture.selected == [.next, .next])
       #expect(fixture.transition.presented.last?.point == fixture.point)
       fixture.pages.cancel()
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func approachOnlyStagesTheCurrentSpread(_ vertical: Bool) async {
+    let fixture = Fixture()
+    fixture.ready = true
+    func move(_ amount: Int) async {
+      fixture.post(.changed, vertical ? 0 : amount, y: vertical ? amount : 0)
+      await fixture.pages.pending?.value
+    }
+    fixture.post(.began)
+    await move(-35)
+    #expect(fixture.transition.preloads.isEmpty)
+    await move(-1)
+    await move(-42)
+    #expect(fixture.transition.preloads == [fixture.target])
+    #expect(fixture.transition.presented.isEmpty && fixture.selected.isEmpty)
+    fixture.post(.cancelled)
+    await fixture.pages.pending?.value
+    #expect(!fixture.transition.staged && fixture.selected.isEmpty)
+  }
+
+  @Test(arguments: [152, 199, 200])
+  func preparationOverlapsMotionWithoutExtendingRelease(_ afterLift: Int) async {
+    let fixture = Fixture()
+    fixture.ready = true
+    fixture.transition.duringPreload = {
+      fixture.time += .milliseconds(60)
+      fixture.post(.changed, y: -57)
+      fixture.post(.ended)
+      fixture.time += .milliseconds(afterLift)
+    }
+    fixture.post(.began)
+    fixture.post(.changed, y: -38)
+    await fixture.pages.pending?.value
+    #expect(fixture.transition.preloads == [fixture.target])
+    #expect(fixture.selected == (afterLift < 200 ? [.next] : []))
+    #expect(!fixture.transition.staged)
+  }
+
+  @Test func earlyPreparationRequiresBothOptionsAndAFocusedSpread() async {
+    for excluded in 0...3 {
+      let fixture = Fixture()
+      fixture.ready = excluded != 0
+      fixture.transition.isEnabled = excluded != 1
+      if excluded == 2 { fixture.pid = nil }
+      fixture.pan = excluded == 3
+      fixture.post(.began)
+      fixture.post(.changed, -40)
+      await fixture.pages.pending?.value
+      #expect(fixture.transition.preloads.isEmpty && fixture.selected.isEmpty)
+      fixture.post(.changed, -50)
+      fixture.post(.ended)
+      await fixture.pages.pending?.value
+      #expect(fixture.selected == (fixture.pan ? [] : [.next]))
+      #expect(fixture.forwardCount == (fixture.pan ? 4 : 0))
+    }
+  }
+
+  @Test func changesDuringPreparationRecheckTheLiveContact() async {
+    for interruption in 0...4 {
+      let fixture = Fixture()
+      fixture.ready = true
+      fixture.transition.duringPreload = {
+        switch interruption {
+        case 0: fixture.post(.cancelled)
+        case 1: fixture.pages.cancel()
+        case 2: fixture.pages.moved(to: .zero)
+        case 3:
+          fixture.post(.changed, -60)
+          fixture.post(.ended)
+          fixture.pid = nil
+        default:
+          fixture.post(.changed, 140)
+          fixture.post(.ended)
+        }
+      }
+      fixture.post(.began)
+      fixture.post(.changed, -38)
+      await fixture.pages.pending?.value
+      #expect(fixture.transition.preloads == [fixture.target])
+      #expect(fixture.selected == (interruption == 4 ? [.previous] : []))
+      #expect(!fixture.transition.staged)
     }
   }
 

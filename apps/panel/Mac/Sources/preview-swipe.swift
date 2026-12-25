@@ -29,6 +29,13 @@ struct PreviewSwipe {
     return direction
   }
 
+  // A committed swipe can retreat to 36 points without reversing. Use that
+  // same distance to prepare the current image, never to request a page.
+  func approachingTurn(verticalPaging: Bool) -> Bool {
+    let delta = verticalPaging ? y : x
+    return position(verticalPaging: verticalPaging, current: delta < 0 ? .next : .previous) != nil
+  }
+
   mutating func update(
     _ packet: ScrollPacket, now: ContinuousClock.Instant = .now, verticalPaging: Bool = false,
     trackingSpread: Bool = false, shown: Direction? = nil
@@ -97,6 +104,11 @@ final class PreviewPageTurn {
     var trackingSpread: Bool {
       if case .spread = route { return tracking }
       return false
+    }
+    var triedPreload = false
+    var approaching: Bool {
+      !background && !triedPreload && finished == nil && requested == nil && axis != nil
+        && swipe.approachingTurn(verticalPaging: axis == .vertical)
     }
     var background = false
     var finished: ContinuousClock.Instant?
@@ -256,7 +268,7 @@ final class PreviewPageTurn {
       if contact.buffer.count > 24 && contact.route == nil { contact.route = .scroll }
     }
     // Avoid a window-server lookup for every sample of a stationary hold.
-    if contact.trackingSpread, contact.finished == nil,
+    if contact.trackingSpread, contact.finished == nil, !contact.approaching,
       contact.swipe.position(verticalPaging: contact.axis == .vertical, current: contact.requested)
         == contact.requested
     {
@@ -294,6 +306,7 @@ final class PreviewPageTurn {
         }
       }
       guard valid(item) else {
+        if item.triedPreload { transition.discardPreload() }
         queue.removeFirst()
         continue
       }
@@ -330,6 +343,14 @@ final class PreviewPageTurn {
             : item.direction
         }
         let desired = selection()
+        if desired == nil, item.approaching, let target {
+          item.triedPreload = true
+          if transition.isEnabled, keepReady() {
+            await transition.preload(target)
+            // The next packet may already have committed, reversed or cancelled.
+            continue
+          }
+        }
         if desired != item.requested {
           // Never spend an old contact's remaining lifetime waiting for an
           // image. Leave room for presentation and keep the 200 ms cutoff.
@@ -376,6 +397,7 @@ final class PreviewPageTurn {
         }
       }
       guard !Task.isCancelled else { return }
+      if item.triedPreload { transition.discardPreload() }
       queue.removeFirst()
     }
   }

@@ -35,6 +35,8 @@ private final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable
     }
   }
 
+  var hasFrame: Bool { lock.withLock { latest != nil } }
+
   func image() -> CGImage? {
     guard let pixel = lock.withLock({ latest }) else { return nil }
     var img: CGImage?
@@ -50,6 +52,8 @@ protocol PreviewTransitioning: AnyObject {
   var isEnabled: Bool { get }
   func locate(pid: pid_t, at point: CGPoint)
   func prepare(_ target: PreviewTransition.Target)
+  func preload(_ target: PreviewTransition.Target) async
+  func discardPreload()
   func present(_ target: PreviewTransition.Target, wait: Duration) async -> Int?
   func finish(_ token: Int)
   func cancel()
@@ -118,6 +122,7 @@ final class PreviewTransition: PreviewTransitioning {
   private var watchdog: Task<Void, Never>?
   private var settle: Task<Void, Never>?
   private var generation = 0
+  private var preloaded = false
   private var showing: Target?
   private var preparing: Target?
 
@@ -183,6 +188,7 @@ final class PreviewTransition: PreviewTransitioning {
     }
     listingExpiry = Task { [weak self] in
       do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+      guard !Task.isCancelled else { return }
       self?.clearListing()
     }
   }
@@ -280,7 +286,7 @@ final class PreviewTransition: PreviewTransitioning {
       let end = ContinuousClock.now + .seconds(1.6)
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
-        guard let self else { return }
+        guard !Task.isCancelled, let self else { return }
         if ContinuousClock.now >= end || !Self.enabled || !Self.matches(t, id: id)
           || (self.showing == nil && Self.top(t) != id)
         {
@@ -289,6 +295,20 @@ final class PreviewTransition: PreviewTransitioning {
         }
       }
     }
+  }
+
+  // Only use a ready image. Order the existing window while the fingers
+  // are moving, so the compositor can finish before the release deadline.
+  func preload(_ target: Target) async {
+    guard showing == nil, let feed, feed.pid == target.pid, feed.frame == target.frame,
+      feed.frames.hasFrame, let serial = await present(target, wait: .milliseconds(8))
+    else { return }
+    preloaded = true
+    scheduleDismissal(serial)
+  }
+
+  func discardPreload() {
+    if preloaded { dismiss() }
   }
 
   // The ordinary AX turn remains available without Screen Recording.
@@ -300,12 +320,13 @@ final class PreviewTransition: PreviewTransitioning {
     {
       settle?.cancel()
       settle = nil
+      preloaded = false
       return generation
     }
     if showing != nil { cancel() }
     guard wait > .zero else { return nil }
     let deadline = ContinuousClock.now + wait
-    prepare(target)
+    if feed?.pid != target.pid || feed?.frame != target.frame { prepare(target) }
     // A late permission or window lookup must not consume the remaining
     // gesture lifetime. Let it prepare a future turn and proceed normally.
     guard let feed, feed.pid == target.pid, feed.frame == target.frame else { return nil }
@@ -321,7 +342,9 @@ final class PreviewTransition: PreviewTransitioning {
           return nil
         }
         showing = target
-        panel.setFrame(feed.layout.window, display: false)
+        if panel.frame != feed.layout.window {
+          panel.setFrame(feed.layout.window, display: false)
+        }
         view.image = NSImage(cgImage: image, size: target.frame.size)
         panel.displayIfNeeded()
         panel.order(.above, relativeTo: Int(feed.window))
@@ -351,7 +374,7 @@ final class PreviewTransition: PreviewTransitioning {
     watchdog = Task { [weak self] in
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(45)) } catch { return }
-        guard let self, self.generation == serial else { return }
+        guard !Task.isCancelled, let self, self.generation == serial else { return }
         guard ContinuousClock.now - shown < .milliseconds(900), Self.enabled,
           self.stillInFront(target, id: id),
           CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
@@ -374,11 +397,18 @@ final class PreviewTransition: PreviewTransitioning {
 
   func finish(_ serial: Int) {
     guard generation == serial else { return }
-    settle?.cancel()
     feed?.frames.discard(stop: false)
+    scheduleDismissal(serial)
+  }
+
+  private func scheduleDismissal(_ serial: Int) {
+    settle?.cancel()
     settle = Task { [weak self] in
       do { try await Task.sleep(for: .milliseconds(95)) } catch { return }
-      if self?.generation == serial { self?.dismiss() }
+      // The timer can finish sleeping while AppKit is busy. A turn may
+      // have claimed this same window before the timer regains the main actor.
+      guard !Task.isCancelled, self?.generation == serial else { return }
+      self?.dismiss()
     }
   }
 
@@ -398,6 +428,7 @@ final class PreviewTransition: PreviewTransitioning {
   }
 
   private func dismiss() {
+    preloaded = false
     generation &+= 1
     watchdog?.cancel()
     watchdog = nil
