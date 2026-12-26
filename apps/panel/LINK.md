@@ -134,6 +134,20 @@ On 26 December 2026 we checked receiver `05cbe601` on an Air with a Dell SE2726D
 
 With `85c8eed8`, the combined view briefly showed a mismatched counter on 19 → 17 after the 100 ms return on each display. An intermediate build also missed 24 → 26 on the Dell when presentation took 255 ms. Both turns passed in all four final runs. Preview alone continued to draw intermediate counters. The table measures the combined view with the AppKit cover. The largest gap between samples was 66.7 ms, so shorter changes could go undetected. The times measure the decision to request a turn. These tests used generated Link input and exclude physical trackpad, network and subsequent drawing time.
 
+##### Installed wireless input on 26 December 2026
+
+Two MacBook Airs on macOS 27.2 ran the notarized Developer ID build from `23f07f61` (CDHash `b330a778e76fe576409995c5cba4980191edd5c3`). We created a temporary pairing in Panel with the second Air sending input through its right edge. The receiving Air accepted control and had both Preview options enabled. We verified the Panel process had an established IPv6 connection on Wi-Fi. Pausing only the test pair kept the Mac mini connected. Resuming established a new connection without another key.
+
+The sender reported **Connected** even before it had Accessibility permission. Its Keyboard & Trackpad section identified the missing permission. After approval, it displayed the right-edge instructions. For this check, Screen Sharing carried generated macOS events to the sender. Both installed Panel processes handled the Link session. A separate AppKit test window on the receiver checked event provenance. The installed Panel process delivered pointer movement and a horizontal scroll with begin, a −95-point change and end. We excluded events attributed to the test driver. This did not exercise physical finger detection.
+
+With a generated 28-page PDF fitted in Preview’s Two Pages mode, the test set up page 22 once, then sent alternating ±95-point horizontal swipes. It read the title after each turn. Each of four fresh entries reached its destination (22 → 24 → 22 → 24 → 22). The receiving Panel logged four accepted entries and four returns at the opposite edge. The check restored Continuous Scroll and closed the generated document. The title checks establish the final spread only. They cannot rule out transient counter changes or measure physical input latency.
+
+A second pass kept the pointer on the receiver throughout all four turns. The same sequence reached all four destinations with one entry and one edge return. Across both passes, the installed apps independently logged five entries and five returns. Earlier setup attempts stopped before a reverse swipe when the automation pointer left the test window. The final driver verified that the pointer was over the shared sender before continuing.
+
+These are end-to-end horizontal swipe checks. Screen Sharing sometimes split a sequence of small changes and produced extra end events. We used one change per swipe in the two recorded passes. The checks do not establish continuous finger tracking or a complete keyboard, click or vertical gesture cycle.
+
+We removed the temporary pairing on both Macs and revoked the temporary Accessibility grant for Panel on the sender. The receiver retained its existing Mac mini pairing.
+
 ##### First refresh on 26 December 2026
 
 The first wireless pass below showed 18, briefly returned to 16, then settled on 18. In `23f07f61`, Panel flushes the AppKit cover transaction before Preview gets the page request. A newly displayed cover can use up to one estimated refresh interval from the remaining capture budget. A cover staged earlier uses only the remainder of that interval. After the wait, the receiver rechecks the generation, active app, cancellation and release deadline. A request at 200 ms is still rejected.
