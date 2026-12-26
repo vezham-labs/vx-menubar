@@ -93,7 +93,7 @@ protocol PreviewTransitioning: AnyObject {
   func stageReady(pid: pid_t, at point: CGPoint) -> Bool
   func preload(_ target: PreviewTransition.Target) async
   func discardPreload()
-  func present(_ target: PreviewTransition.Target, wait: Duration) async -> Int?
+  func present(_ target: PreviewTransition.Target, wait: Duration, afterLift: Bool) async -> Int?
   func finish(_ token: Int)
   func leavePreview()
   func cancel()
@@ -473,7 +473,7 @@ final class PreviewTransition: PreviewTransitioning {
   // capture intervals while the fingers move. Never start a second stream.
   func preload(_ target: Target) async {
     guard showing == nil, feed != nil || preparing != nil,
-      let serial = await present(target, wait: .milliseconds(67))
+      let serial = await present(target, wait: .milliseconds(67), afterLift: false)
     else { return }
     preloaded = true
     scheduleDismissal(serial)
@@ -483,14 +483,19 @@ final class PreviewTransition: PreviewTransitioning {
     if preloaded { dismiss() }
   }
 
-  // The ordinary AX turn remains available without Screen Recording.
-  // Bound the wait and let the caller recheck lift, reversal and expiry.
-  func present(_ target: Target, wait: Duration) async -> Int? {
+  // vx-bot/NOTE: After lift, reserve time for the synchronous WindowServer
+  // work of showing a new frame. An existing hold skips this work.
+  static func frameWait(_ budget: Duration, afterLift: Bool) -> Duration {
+    max(.zero, afterLift ? budget - .milliseconds(50) : budget)
+  }
+
+  func present(_ target: Target, wait: Duration, afterLift: Bool) async -> Int? {
     guard Self.enabled, !Task.isCancelled else { return nil }
     // Claim an already visible, monitored hold without a second blocking
     // WindowServer lookup. Show checks the focused document, viewport and
     // pages before acting. The watchdog still checks the cover every 45 ms.
-    let deadline = ContinuousClock.now + max(.zero, wait)
+    let start = ContinuousClock.now
+    let deadline = start + max(.zero, wait)
     if showing == target, settle != nil, panel.isVisible, let feed,
       PreviewPage.active == target.pid,
       canReuseCheck() || stillInFront(target, id: feed.window)
@@ -501,18 +506,21 @@ final class PreviewTransition: PreviewTransitioning {
       return await submitted(generation, by: deadline)
     }
     if showing != nil { cancel() }
-    guard wait > .zero else { return nil }
+    let frameDeadline = start + Self.frameWait(wait, afterLift: afterLift)
+    guard ContinuousClock.now < frameDeadline else { return nil }
     if feed?.pid != target.pid || feed?.frame != target.frame { prepare(target) }
     // Window lookup and the first image share a single time budget.
     let serial = generation
-    while !Task.isCancelled, serial == generation, ContinuousClock.now < deadline {
+    while !Task.isCancelled, serial == generation, ContinuousClock.now < frameDeadline {
       if feed == nil, preparing?.pid == target.pid, preparing?.frame == target.frame {
         do { try await Task.sleep(for: .milliseconds(5)) } catch { return nil }
         continue
       }
       guard let feed, feed.pid == target.pid, feed.frame == target.frame else { return nil }
       if let image = feed.frames.image() {
-        guard let token = display(image, for: target, feed: feed) else { return nil }
+        guard ContinuousClock.now < frameDeadline,
+          let token = display(image, for: target, feed: feed)
+        else { return nil }
         return await submitted(token, by: deadline)
       }
       do { try await Task.sleep(for: .milliseconds(5)) } catch { return nil }

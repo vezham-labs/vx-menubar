@@ -477,7 +477,8 @@ final class PreviewPageTurn {
     // The swipe accumulator has reset by then. Only an accepted direction
     // can use the existing frame while the layout check is still pending.
     return !item.background && !item.triedPreload && item.direction != nil
-      && item.requested == nil && now() - end < Self.captureBudget
+      && item.requested == nil
+      && now() - end < PreviewTransition.frameWait(Self.captureBudget, afterLift: true)
   }
 
   private func targetsPreview(_ item: Contact) -> Bool {
@@ -572,7 +573,8 @@ final class PreviewPageTurn {
           if let target {
             let age = item.finished.map { now() - $0 } ?? .zero
             token = await transition.present(
-              target, wait: min(.milliseconds(130), Self.captureBudget - age))
+              target, wait: min(.milliseconds(130), Self.captureBudget - age),
+              afterLift: item.finished != nil)
           } else {
             token = nil
           }

@@ -25,6 +25,30 @@ import Testing
     #expect(!reusable(-1))
   }
 
+  @Test func coldPresentationReservesTimeOnlyAfterLift() {
+    #expect(PreviewTransition.frameWait(.milliseconds(67), afterLift: false) == .milliseconds(67))
+    #expect(PreviewTransition.frameWait(.milliseconds(145), afterLift: true) == .milliseconds(95))
+    #expect(PreviewTransition.frameWait(.milliseconds(51), afterLift: true) == .milliseconds(1))
+    #expect(PreviewTransition.frameWait(.milliseconds(50), afterLift: true) == .zero)
+    #expect(PreviewTransition.frameWait(.milliseconds(7), afterLift: true) == .zero)
+  }
+
+  @Test(arguments: [94, 95, 138, 199, 200])
+  func coldFrameBudgetNeverExtendsAnUnfinishedTurn(age: Int) async {
+    let fixture = Fixture()
+    fixture.transition.token = nil
+    fixture.post(.began)
+    fixture.post(.changed, -55)
+    fixture.post(.ended)
+    await fixture.pages.pending?.value
+    fixture.time += .milliseconds(age)
+    fixture.post(.changed, -25)
+    await fixture.pages.pending?.value
+    let expected = Duration.milliseconds(max(0, 95 - age))
+    #expect(fixture.transition.frameWaits == (age < 200 ? [expected] : []))
+    #expect(fixture.selected == (age < 200 ? [.next] : []))
+  }
+
   @Test func firstRefreshUsesOnlyTheRemainingCaptureBudget() {
     let now = ContinuousClock.now
     func wait(_ refresh: Int?, budget: Int = 130) -> Duration {
@@ -164,6 +188,7 @@ import Testing
     var isEnabled = true
     var prepared = [Target]()
     var presented = [Target]()
+    var frameWaits = [Duration]()
     var finished = [Int]()
     var cancellations = 0
     var token: Int? = 7
@@ -189,7 +214,8 @@ import Testing
     var lookups = [CGPoint]()
     func locate(pid: pid_t, at point: CGPoint) { lookups.append(point) }
     func prepare(_ target: Target) { prepared.append(target) }
-    func present(_ target: Target, wait: Duration) async -> Int? {
+    func present(_ target: Target, wait: Duration, afterLift: Bool) async -> Int? {
+      frameWaits.append(PreviewTransition.frameWait(wait, afterLift: afterLift))
       presented.append(target)
       let action = duringCapture
       duringCapture = nil
@@ -655,7 +681,7 @@ import Testing
   @Test(arguments: [false, true])
   func aBatchedLiftCanStageDuringLayoutWithoutCommittingEarly(_ vertical: Bool) async {
     enum Scenario: CaseIterable {
-      case accepted, cancelled, short, late, disabled, expired
+      case accepted, cancelled, short, late, reserved, disabled, expired
     }
     for scenario in Scenario.allCases {
       let fixture = Fixture()
@@ -670,6 +696,7 @@ import Testing
       fixture.post(.changed, vertical ? 0 : delta, y: vertical ? delta : 0)
       fixture.post(scenario == .cancelled ? .cancelled : .ended)
       if scenario == .late { fixture.time += .milliseconds(145) }
+      if scenario == .reserved { fixture.time += .milliseconds(95) }
       if scenario == .disabled { fixture.ready = false }
       for _ in 0..<20 where !fixture.transition.staged { await Task.yield() }
       let staged = scenario == .accepted || scenario == .expired
@@ -680,7 +707,8 @@ import Testing
       fixture.layoutGate?.resume()
       await work?.value
       #expect(
-        fixture.selected == ([.accepted, .late, .disabled].contains(scenario) ? [.next] : []))
+        fixture.selected
+          == ([.accepted, .late, .reserved, .disabled].contains(scenario) ? [.next] : []))
       if scenario == .expired { #expect(!fixture.transition.staged) }
       #expect(fixture.transition.readyAttempts == (staged ? 1 : 0))
     }
