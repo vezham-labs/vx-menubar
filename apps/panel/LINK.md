@@ -134,6 +134,24 @@ On 26 December 2026 we checked receiver `05cbe601` on an Air with a Dell SE2726D
 
 With `85c8eed8`, the combined view briefly showed a mismatched counter on 19 → 17 after the 100 ms return on each display. An intermediate build also missed 24 → 26 on the Dell when presentation took 255 ms. Both turns passed in all four final runs. Preview alone continued to draw intermediate counters. The table measures the combined view with the AppKit cover. The largest gap between samples was 66.7 ms, so shorter changes could go undetected. The times measure the decision to request a turn. These tests used generated Link input and exclude physical trackpad, network and subsequent drawing time.
 
+##### Air and mini frame checks on 27 December 2026
+
+Both Macs ran the signed build from `e06d9168`. We kept the 200 ms lift cutoff and used generated input throughout. Each pass alternated between 22–23 and 24–25 in a fitted Two Pages document. The first two turns were horizontal, the next two vertical, then the sequence repeated. Each contact moved 95 points in five changes. The two fixtures used the same spread colors but different PDF encodings.
+
+| Capture                         | Destinations reached | Images | Turns showing 25 before 24 | Turns with a stale counter | Turns with white page samples |
+| ------------------------------- | -------------------: | -----: | -------------------------: | -------------------------: | ----------------------------: |
+| Air, local receiver, first pass |                  8/8 |    465 |                          4 |                          4 |                             2 |
+| Air, local receiver, repeat     |                  8/8 |    543 |                          4 |                          5 |                             1 |
+| Mini, wireless, Preview window  |                  8/8 |    137 |                          3 |                          3 |                             0 |
+
+A turn can show both a stale counter and page 25. All three captures missed refreshes at every spread change. The table describes the images we could inspect. It cannot establish uninterrupted coverage or the exact duration of a flash.
+
+On the Air, a local harness compiled the production receiver sources and recorded the generated Preview window together with the receiver’s transition window. It called the receiver directly. Both passes showed page 25 on every forward turn. The first pass contained 15 white samples, the second 26. The 60 Hz checker flagged 456 and 502 timing gaps respectively. During reference setup for the repeat, pages 10 and 11 yielded identical reference crops. We reran the checker with the first pass’s complete reference set. Seventeen of eighteen reference images were identical between passes, and all 543 repeat frames matched unambiguously. Both runs restored Continuous Scroll and closed the fixture.
+
+For the mini, generated events entered the installed Air app through the saved right edge. Screen Sharing observed the receiver while a separate local window on the Air held focus. The final four gestures included momentum. The mini recorded just Preview using macOS window recording. This isolates the app’s redraws and can omit Panel’s separate transition window. The concurrent Screen Sharing view can update the counter and pages at different times. Neither recording establishes every refresh seen on the physical display.
+
+The mini’s 45.01-second movie contained 137 images. Six images across five turns disagreed with the sampled spread. With zero-based indices, 59, 81 and 93 showed 25, while 64, 70 and 92 still showed the preceding page. Frame 92 showed 22, frame 93 showed 25 and frame 94 settled on 24. The next correct image arrived 16.7–50 ms after the first observed mismatch. Intervals preceding the eight spread changes ranged from 116.7 to 916.7 ms in this variable-rate recording. Both Preview preferences on the mini were originally unset. We removed the two temporary values, verified both were absent, restored Continuous Scroll and closed the generated PDF.
+
 ##### Installed wireless input on 26 December 2026
 
 Two MacBook Airs on macOS 27.2 ran the notarized Developer ID build from `23f07f61` (CDHash `b330a778e76fe576409995c5cba4980191edd5c3`). We created a temporary pairing in Panel with the second Air sending input through its right edge. The receiving Air accepted control and had both Preview options enabled. We verified the Panel process had an established IPv6 connection on Wi-Fi. Pausing only the test pair kept the Mac mini connected. Resuming established a new connection without another key.
