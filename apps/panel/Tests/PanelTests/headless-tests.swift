@@ -338,3 +338,36 @@ private let accepted =
   }
   #expect(probes == [scoped])
 }
+
+@Test @MainActor func headlessMissingBannerOffersRecoveryDuringDesktopWait() async throws {
+  let desktop = LoginProbe(fingerprint: examplePin, locked: false)
+  let start = ContinuousClock.now
+  for locked in [false, true] {
+    for delay in [Duration.zero, .seconds(118)] {
+      var elapsed = Duration.zero
+      var offers = [Duration]()
+      var approvals = 0
+      let selected = try await HeadlessStartup.waitForDesktop(
+        detected: LoginProbe(fingerprint: examplePin, locked: locked), fingerprint: examplePin,
+        probe: { _ in desktop }, unlock: { approvals += 1 },
+        ready: { elapsed >= delay ? [exampleRoute] : [] },
+        onUnconfirmed: { offers.append(elapsed) }, now: { start.advanced(by: elapsed) },
+        sleep: { elapsed += $0 })
+      #expect(selected == exampleRoute)
+      #expect(approvals == (locked ? 1 : 0))
+      #expect(offers == (!locked && delay > .zero ? [Duration.zero] : []))
+      #expect(elapsed == delay)
+    }
+  }
+}
+
+@Test @MainActor func headlessChangedHostNeverOffersRecoveryDuringRetry() async {
+  let desktop = LoginProbe(fingerprint: examplePin, locked: false)
+  await #expect(throws: HeadlessError.identity) {
+    try await HeadlessStartup.waitForDesktop(
+      detected: desktop, fingerprint: examplePin,
+      probe: { _ in LoginProbe(fingerprint: "changed", locked: false) },
+      unlock: { Issue.record("Unexpected approval") }, ready: { [exampleRoute] },
+      onUnconfirmed: { Issue.record("Untrusted route offered manual login") })
+  }
+}

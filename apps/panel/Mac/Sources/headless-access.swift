@@ -41,6 +41,14 @@ final class HeadlessAccess: ObservableObject {
 
   func configure(_ peer: TrustedPeer, once: Bool = false) {
     guard enabled.contains(peer.id) else { return }
+    if once {
+      guard recovery.contains(peer.id) else { return }
+      if busy.contains(peer.id) {
+        // The user chose manual recovery. Stop the desktop wait before opening the form.
+        cancel(peer.id)
+        recovery.insert(peer.id)
+      }
+    }
     let view = HeadlessSetup(access: self, peer: peer, once: once)
     let window = NSWindow(contentViewController: NSHostingController(rootView: view))
     window.title = "Headless Access · \(peer.name)"
@@ -289,6 +297,7 @@ final class HeadlessAccess: ObservableObject {
     guard let mac = saved[id], mac.id == id, enabled.contains(id), !busy.contains(id) else {
       return
     }
+    let retry = recovery.contains(id) && detected == nil && manual == nil
     cancel(id)
     busy.insert(id)
     jobs[id] = Task { [weak self] in
@@ -313,11 +322,18 @@ final class HeadlessAccess: ObservableObject {
             if let login { try await self.unlock(mac, login: login) }
           },
           ready: {
-            self.messages[id] = "Waiting for Screen Sharing…"
+            if !self.recovery.contains(id) { self.messages[id] = "Waiting for Screen Sharing…" }
             let routes = await SharingService.routes(mac.host)
             return SharingService.ordered(routes, for: mac)
+          },
+          onUnconfirmed: {
+            guard retry else { return }
+            self.recovery.insert(id)
+            self.messages[id] =
+              "No new FileVault prompt. Waiting for Screen Sharing. You can sign in once now."
           })
         try Task.checkCancellation()
+        recovery.remove(id)
         guard let url = route.url(for: mac) else { throw HeadlessError.address }
         if case .ipv6 = route {
           Self.logger.notice("Screen Sharing verified on IPv6")
@@ -344,6 +360,7 @@ final class HeadlessAccess: ObservableObject {
           Self.logger.error("Headless connection stopped")
           let failure = error as? HeadlessError
           if failure != .unavailable { dismissed.insert(id) }
+          recovery.remove(id)
           if let failure, failure.canSignInOnce { recovery.insert(id) }
           messages[id] =
             (error as? HeadlessError)?.localizedDescription ?? "Connection interrupted. Try again."
@@ -395,6 +412,7 @@ enum HeadlessStartup {
     detected initial: LoginProbe, fingerprint: String,
     probe: (SharingRoute) async throws -> LoginProbe, unlock: () async throws -> Void,
     ready: () async -> [SharingRoute],
+    onUnconfirmed: () -> Void = {},
     now: () -> ContinuousClock.Instant = { .now },
     sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   ) async throws -> SharingRoute {
@@ -410,6 +428,7 @@ enum HeadlessStartup {
     }
 
     let deadline = now().advanced(by: .seconds(120))
+    var awaitingFirstCheck = !initial.locked
     while now() < deadline {
       try Task.checkCancellation()
       for route in await ready() {
@@ -423,6 +442,13 @@ enum HeadlessStartup {
         } catch HeadlessError.unavailable {
           // During startup the sharing service and SSH may return in either order.
         }
+      }
+      try Task.checkCancellation()
+      // Some Macs show the FileVault banner only on the first SSH connection.
+      // Offer manual recovery while keeping the full desktop startup window.
+      if awaitingFirstCheck {
+        awaitingFirstCheck = false
+        onUnconfirmed()
       }
       let remaining = now().duration(to: deadline)
       if remaining > .zero { try await sleep(min(.seconds(2), remaining)) }

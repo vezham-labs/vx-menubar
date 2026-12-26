@@ -41,19 +41,17 @@ struct HeadlessControl: View {
             set: { access.setAutomatic(peer.id, $0) }
           )
         ).controlSize(.small).toggleStyle(.switch)
-        if access.busy.contains(peer.id) {
-          HStack {
+        HStack {
+          if access.busy.contains(peer.id) {
             ProgressView().controlSize(.small)
             Button("Cancel") { access.cancel(peer.id) }.buttonStyle(.glass)
-          }
-        } else {
-          HStack {
+          } else {
             Button(access.recovery.contains(peer.id) ? "Retry" : "Open Screen Sharing") {
               access.connect(peer.id)
             }.buttonStyle(.glass)
-            if access.recovery.contains(peer.id) {
-              Button("Sign In Once…") { access.configure(peer, once: true) }.buttonStyle(.glass)
-            }
+          }
+          if access.recovery.contains(peer.id) {
+            Button("Sign In Once…") { access.configure(peer, once: true) }.buttonStyle(.glass)
           }
         }
       }
