@@ -10,6 +10,8 @@ final class PulseLowLag: ObservableObject {
   var needsRecoveryControl: Bool { phase != .off || message != nil }
 
   typealias Watch = (@escaping @MainActor () -> Void) throws -> AnyObject
+  private static let recoveryKey = "panel.pulse.awdlRestorationPending"
+  private let defaults: UserDefaults?
   private let watch: Watch?
   private var networkWatch: AnyObject?
   private let wifi: () -> Bool
@@ -20,11 +22,11 @@ final class PulseLowLag: ObservableObject {
   private var monitor: Task<Void, Never>?
   private var session: (any PulseAdminSession)?
   private var deadline = ContinuousClock.now
-  private var sawPause = false
   private var linked = false
 
   convenience init() {
     self.init(
+      defaults: .standard,
       wifi: { PulseWatchdog.radioOn }, awdl: { PulseWatchdog.interfaceUp },
       watch: { try PulseWiFiWatch(changed: $0) },
       open: { try PulseWatchdog(.lowLag, restoreOnly: $0) })
@@ -35,15 +37,24 @@ final class PulseLowLag: ObservableObject {
   }
 
   init(
+    defaults: UserDefaults? = nil,
     wifi: @escaping () -> Bool, awdl: @escaping () -> Bool?,
     clock: @escaping () -> ContinuousClock.Instant = { .now },
     watch: Watch? = nil, open: @escaping (Bool) throws -> any PulseAdminSession
   ) {
+    self.defaults = defaults
     self.watch = watch
     self.wifi = wifi
     self.awdl = awdl
     self.clock = clock
     self.open = open
+    if let defaults, defaults.bool(forKey: Self.recoveryKey) {
+      if awdl() == true {
+        defaults.removeObject(forKey: Self.recoveryKey)
+      } else {
+        phase = .retry
+      }
+    }
   }
 
   func linkChanged(_ connected: Bool) {
@@ -70,6 +81,7 @@ final class PulseLowLag: ObservableObject {
     guard retry || canStart(linked: linked) else { return }
     if retry { message = nil }
     if retry && awdl() == true {
+      defaults?.removeObject(forKey: Self.recoveryKey)
       phase = .off
       return
     }
@@ -84,15 +96,17 @@ final class PulseLowLag: ObservableObject {
         message = "Couldn’t monitor Wi-Fi changes. Low Lag stayed off."
         return
       }
+      // vx-bot/NOTE: A pause may outlive Panel before we observe the first interface change.
+      defaults?.set(true, forKey: Self.recoveryKey)
     }
     do {
       session = try open(retry)
     } catch {
+      if !retry { defaults?.removeObject(forKey: Self.recoveryKey) }
       networkWatch = nil
       message = "Couldn’t start the administrator request."
       return
     }
-    sawPause = retry
     phase = retry ? .restoring : .requesting
     deadline = clock() + .seconds(retry ? 90 : 900)
     monitor = Task { [weak self] in
@@ -114,8 +128,8 @@ final class PulseLowLag: ObservableObject {
       self.session = nil
       monitor?.cancel()
       monitor = nil
-      let restored = awdl() == true
-      if !restored && (sawPause || result != .declined) {
+      let declinedStart = phase != .restoring && result == .declined
+      if !declinedStart && awdl() != true {
         phase = .retry
         message = "Panel couldn’t verify AWDL was restored. Choose Restore to try again."
         return
@@ -123,6 +137,7 @@ final class PulseLowLag: ObservableObject {
       if phase == .requesting {
         message = "Low Lag didn’t start. Approval was cancelled or AWDL wasn’t available."
       }
+      defaults?.removeObject(forKey: Self.recoveryKey)
       phase = .off
       return
     }
@@ -133,7 +148,6 @@ final class PulseLowLag: ObservableObject {
       return
     }
     if !up && phase == .requesting {
-      sawPause = true
       phase = .active
     } else if up && phase == .active {
       // vx-bot/NOTE: Never fight macOS if it reactivates peer-to-peer Wi-Fi.

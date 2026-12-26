@@ -16,19 +16,22 @@ import Testing
     var now = ContinuousClock.now
     var requests: [Bool] = []
     var session = FakeSession()
+    var failToOpen = false
 
-    func controller() -> PulseLowLag {
+    func controller(defaults: UserDefaults? = nil) -> PulseLowLag {
       PulseLowLag(
+        defaults: defaults,
         wifi: { self.wifi }, awdl: { self.awdl }, clock: { self.now },
         open: { restore in
           self.requests.append(restore)
+          if self.failToOpen { throw CocoaError(.featureUnsupported) }
           self.session = FakeSession()
           return self.session
         })
     }
 
-    func activate() -> PulseLowLag {
-      let lag = controller()
+    func activate(defaults: UserDefaults? = nil) -> PulseLowLag {
+      let lag = controller(defaults: defaults)
       lag.confirm(linked: false)
       awdl = false
       lag.check()
@@ -64,6 +67,111 @@ import Testing
     lag.stop()
     #expect(system.session.released)
     lag.shutdown()
+  }
+
+  @Test func missingOrUnexpectedReplyBeforeFirstPollKeepsRestoreAvailable() {
+    for reply: Data? in [nil, Data(), Data("unknown".utf8)] {
+      let system = System()
+      let lag = system.controller()
+      lag.confirm(linked: false)
+      system.awdl = false
+      system.session.result = PulseWatchdog.decodeResult(reply)
+      lag.check()
+      #expect(system.session.released && lag.phase == .retry)
+      #expect(system.requests == [false])
+      lag.shutdown()
+    }
+  }
+
+  @Test func unrelatedInterfaceChangesNeverStartRecoveryAfterRefusal() throws {
+    let name = "PulseLowLagTests." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let system = System()
+    system.awdl = false
+    let lag = system.controller(defaults: defaults)
+    lag.confirm(linked: false)
+    #expect(lag.phase == .off && system.requests.isEmpty)
+    system.awdl = true
+    lag.confirm(linked: false)
+    system.awdl = false
+    lag.check()
+    system.session.result = PulseWatchdog.decodeResult(Data("declined\n".utf8))
+    lag.check()
+    #expect(lag.phase == .off)
+    lag.shutdown()
+    #expect(system.controller(defaults: defaults).phase == .off)
+    #expect(system.requests == [false])
+  }
+
+  @Test func interruptedPauseOffersOnlyExplicitRecoveryAfterRelaunch() throws {
+    let name = "PulseLowLagTests." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let system = System()
+    let lag = system.controller(defaults: defaults)
+    lag.confirm(linked: false)
+    system.awdl = false
+    lag.shutdown()
+    let reopened = system.controller(defaults: defaults)
+    #expect(reopened.phase == .retry && reopened.needsRecoveryControl)
+    #expect(system.requests == [false])
+    reopened.confirm(linked: true)
+    #expect(system.requests == [false, true])
+    system.session.result = .declined
+    reopened.check()
+    #expect(reopened.phase == .retry)
+    reopened.shutdown()
+    system.awdl = nil
+    #expect(system.controller(defaults: defaults).phase == .retry)
+    system.awdl = true
+    #expect(system.controller(defaults: defaults).phase == .off)
+    system.awdl = false
+    #expect(system.controller(defaults: defaults).phase == .off)
+    #expect(system.requests == [false, true])
+  }
+
+  @Test(arguments: [false, true])
+  func failedAdministratorLaunchPreservesOnlyExistingRecovery(restoring: Bool) throws {
+    let name = "PulseLowLagTests." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let system = System()
+    if restoring { system.activate(defaults: defaults).shutdown() }
+    let lag = system.controller(defaults: defaults)
+    system.failToOpen = true
+    lag.confirm(linked: false)
+    #expect(lag.phase == (restoring ? .retry : .off))
+    #expect(lag.message != nil)
+    lag.shutdown()
+    system.awdl = false
+    let reopened = system.controller(defaults: defaults)
+    #expect(reopened.phase == (restoring ? .retry : .off))
+    #expect(reopened.needsRecoveryControl == restoring)
+    #expect(system.requests == (restoring ? [false, true] : [false]))
+  }
+
+  @Test func restoredReplyRequiresIndependentConfirmationBeforeClearingRecovery() throws {
+    for up: Bool? in [false, nil] {
+      let name = "PulseLowLagTests." + UUID().uuidString
+      let defaults = try #require(UserDefaults(suiteName: name))
+      defer { defaults.removePersistentDomain(forName: name) }
+      let system = System()
+      let lag = system.activate(defaults: defaults)
+      lag.stop()
+      system.awdl = up
+      system.session.result = .restored
+      lag.check()
+      #expect(lag.phase == .retry)
+      lag.confirm(linked: false)
+      #expect(lag.phase == .restoring)
+      system.session.result = .restored
+      lag.check()
+      #expect(lag.phase == .retry && system.session.released)
+      lag.shutdown()
+      #expect(system.controller(defaults: defaults).phase == .retry)
+      #expect(system.requests == [false, true])
+    }
   }
 
   @Test func releaseRequiredForDisableSleepExitTimeoutAndNetworkChanges() {
@@ -132,9 +240,12 @@ import Testing
     }
   }
 
-  @Test func stalledRestoreReleasesItsLeaseAndRequiresANewRequest() {
+  @Test func stalledRestoreReleasesItsLeaseAndRequiresANewRequestAfterRelaunch() throws {
+    let name = "PulseLowLagTests." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
     let system = System()
-    let lag = system.activate()
+    let lag = system.activate(defaults: defaults)
     lag.stop()
     system.session.result = .retry
     lag.check()
@@ -150,11 +261,17 @@ import Testing
     stalled.result = .restored
     lag.check()
     #expect(lag.phase == .retry)
-    system.awdl = true
-    lag.confirm(linked: true)
-    #expect(lag.phase == .off && !lag.needsRecoveryControl)
-    #expect(system.requests == [false, true])
     lag.shutdown()
+    let reopened = system.controller(defaults: defaults)
+    #expect(reopened.phase == .retry && reopened.needsRecoveryControl)
+    #expect(system.requests == [false, true])
+    system.awdl = true
+    reopened.confirm(linked: true)
+    #expect(reopened.phase == .off && !reopened.needsRecoveryControl)
+    system.awdl = false
+    #expect(system.controller(defaults: defaults).phase == .off)
+    #expect(system.requests == [false, true])
+    reopened.shutdown()
   }
 
   @Test func pairingBlocksNewRequestsAndStopsARequestWaitingForApproval() {
@@ -193,7 +310,7 @@ import Testing
     #expect(script.contains("remaining=900"))
     let trap = try #require(script.range(of: "trap restore EXIT"))
     let pause = try #require(script.range(of: "/sbin/ifconfig awdl0 down"))
-    let leaseCheck = try #require(script.range(of: "alive || exit 0", options: .backwards))
+    let leaseCheck = try #require(script.range(of: "alive ||", options: .backwards))
     #expect(leaseCheck.upperBound < trap.lowerBound)
     #expect(trap.upperBound < pause.lowerBound)
     let retry = PulseWatchdog.command(parent: 101, lease: 202, restoreOnly: true)

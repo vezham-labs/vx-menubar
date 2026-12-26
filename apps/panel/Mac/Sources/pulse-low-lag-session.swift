@@ -44,10 +44,8 @@ final class PulseWatchdog: PulseLidSession {
   }
 
   enum Purpose { case lowLag, closedLid }
-  private let purpose: Purpose
 
   init(_ purpose: Purpose, restoreOnly: Bool) throws {
-    self.purpose = purpose
     // vx-bot/NOTE: The pipe is a lease. Its only writer lives in Panel.
     // Closing it or losing Panel ends the unprivileged gate, even during approval.
     guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC) == 0
@@ -107,13 +105,17 @@ final class PulseWatchdog: PulseLidSession {
 
   var result: PulseAdminResult? {
     guard !request.isRunning else { return nil }
-    let missing: PulseAdminResult = purpose == .closedLid ? .retry : .declined
-    guard let data = try? output.fileHandleForReading.read(upToCount: 64) else { return missing }
+    return Self.decodeResult(try? output.fileHandleForReading.read(upToCount: 64))
+  }
+
+  // vx-bot/NOTE: A helper can disappear after a write but before Panel's first poll.
+  // Only the explicit pre-write refusal proves the setting was left alone.
+  nonisolated static func decodeResult(_ data: Data?) -> PulseAdminResult {
+    guard let data else { return .retry }
     switch String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) {
     case "restored": return .restored
-    case "retry": return .retry
     case "declined": return .declined
-    default: return missing
+    default: return .retry
     }
   }
 
@@ -140,14 +142,14 @@ final class PulseWatchdog: PulseLidSession {
         done
         printf 'retry'
       }
-      alive || exit 0
+      alive || { printf declined; exit 0; }
 
       """
     if restoreOnly { return preamble + "restore" }
     return preamble + """
-      is_up || exit 0
+      is_up || { printf declined; exit 0; }
       trap 'exit 0' HUP INT TERM
-      alive || exit 0
+      alive || { printf declined; exit 0; }
       trap restore EXIT
       /sbin/ifconfig awdl0 down || exit 0
       remaining=900

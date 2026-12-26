@@ -10,10 +10,14 @@ struct PulseLowLagScriptTests {
     exec 3>&1
     up=1
     ticks=0
+    checks=0
     case "$SCENARIO" in off|recover|noEffect) up=0 ;; esac
     lease_alive() {
       case "$SCENARIO" in
         cancelled) return 1 ;;
+        revoked)
+          if [ "$1" = 202 ]; then checks=$((checks+1)); fi
+          [ "$checks" -lt 2 ] ;;
         lease) [ "$ticks" -eq 0 ] ;;
         *) return 0 ;;
       esac
@@ -63,9 +67,9 @@ struct PulseLowLagScriptTests {
     return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
   }
 
-  @Test(arguments: ["off", "failedRead", "cancelled"])
+  @Test(arguments: ["off", "failedRead", "cancelled", "revoked"])
   func skipsUnverifiedStarts(_ scenario: String) throws {
-    #expect(try run(scenario).isEmpty)
+    #expect(try run(scenario) == ["declined"])
   }
 
   @Test func restoresOnLeaseLossTimeoutAndPartialFailure() throws {
@@ -75,6 +79,7 @@ struct PulseLowLagScriptTests {
   }
 
   @Test func restoreNeverPausesAndVerifiesActualState() throws {
+    #expect(try run("cancelled", recovery: true) == ["declined"])
     #expect(try run("alreadyUp", recovery: true) == ["restored"])
     #expect(try run("recover", recovery: true) == ["up at 0", "restored"])
     #expect(try run("noEffect", recovery: true) == ["up at 0", "up at 1", "up at 2", "retry"])

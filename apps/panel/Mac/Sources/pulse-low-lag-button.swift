@@ -28,7 +28,9 @@ struct PulseLowLagButton: View {
       Button(lag.phase == .retry ? "Restore" : "Pause AWDL") { lag.confirm(linked: linked) }
     } message: {
       if lag.phase == .retry {
-        Text("Panel will ask for administrator approval to turn peer-to-peer Wi-Fi back on.")
+        Text(
+          "Panel couldn’t confirm whether peer-to-peer Wi-Fi is on. Restore asks for administrator approval to enable it. Cancel if another app needs it off."
+        )
       } else {
         Text(
           "Pausing peer-to-peer Wi-Fi (AWDL) interrupts AirDrop and may affect AirPlay, Handoff and Universal Control. It may not reduce lag. macOS will ask for administrator approval for osascript. Panel restores AWDL when Wi-Fi changes, Link connects, you stop or quit, the Mac sleeps, or 15 minutes pass."
