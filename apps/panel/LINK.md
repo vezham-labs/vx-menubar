@@ -111,6 +111,10 @@ With both options on, Panel checks the active Preview window from Link’s exist
 
 With both options enabled, Link can stage the current spread in a nonactivating, click-through AppKit panel once the swipe reaches 36 points along the locked axis. This uses the existing retreat distance. It leaves the turn threshold at 80 points and the short flick threshold at 60 points within 140 ms. A previously verified window can supply its current image while Link checks the new layout. Staging alone never starts a stream. The receiver drops the hold if the fresh check calls for panning. With a confirmed spread, window lookup and the first frame share a 67 ms wait during the approach. An unused hold is scheduled for dismissal after 250 ms. A cancelled dismissal timer checks again when it reaches the main actor, so it cannot uncover a turn that reused the same window.
 
+On a fitted spread, movement after lift can finish a deliberate approach. If the last movement is split across reads, Link adds the pieces in the original direction until they reach 80 points. Reversing, changing axes, starting momentum, cancelling, switching focus or starting another contact ends that opportunity. The first lift starts the 200 ms deadline. A repeated lift cannot restart it.
+
+An eligible frame already staged before lift may remain available for the rest of the 145 ms capture budget. Its original dismissal timer and watchdog still run. After lift, Link reserves 50 ms of that budget for AppKit to show a new frame. If the frame misses that earlier deadline, Link can still use an existing hold or request the native page action directly before 200 ms.
+
 At the turn threshold, Link reuses a matching hold or tries to show the latest complete frame within the remaining time. AppKit draws before the receiver rechecks the window. The receiver resolves adjacent page handles only when the swipe qualifies. Link rechecks direction, focus and the 200 ms input expiry before requesting a page. It uses the same Accessibility actions to select and restore pages as before. The hold normally ends 95 ms after the action and has a separate 900 ms limit. The receiver cancels the hold if the owner, window bounds or focus changes, or Link releases control. It never opens the PDF or stores or transmits a window image.
 
 With both options enabled, a verified fitted window can keep its pending window lookup for up to 1.6 seconds. A speculative lookup otherwise expires after 550 ms. On a cold start with a known selection, Link also requests one still from that window while the stream starts. A confirmed selection invalidates any still with a different or unknown page, including one delivered late. None of these preparations extend the 200 ms cutoff after lift.
@@ -170,6 +174,30 @@ On the Air, the first turn sometimes began before a frame was available. A slow 
 The Air was on AC power with Low Power Mode enabled except for the Automatic comparison. Load also varied, so the single comparison cannot isolate the effect of power mode. We restored the original power setting before the final runs. Each run restored Continuous Scroll and closed the test PDF.
 
 All 671 final images matched their sampled spreads. The longest intervals between images were 48.6 ms on the Dell and 133.4 ms on the Air. The strict checker rejected both recordings at the displays’ respective 144 Hz and 60 Hz. Missing refreshes leave brief flicker possible. These runs establish receiver behavior with generated packets. An installed wireless pass and a physical trackpad check remain open.
+
+##### Split movements after lift on 27 December 2026
+
+Before `35052cec`, 55 points followed by one delayed 25-point movement could turn a spread, while 8, 11 and 6 points arriving separately could not. Tests reproduced 16 missed turns across the two axes, both signs and two layout timings. A separate check caught a second cancellation reaching the fitted spread. A zoomed pan still needs any movement attached to a repeated terminator.
+
+We sent these split movements to a local build of the receiver on the Air. Each pass used eight alternating 22–23 and 24–25 turns in a generated Two Pages PDF, four per axis. The last four included momentum. ScreenCaptureKit recorded the generated Preview window, the receiver’s transition and a timing marker together. Each pass restored Continuous Scroll and closed the fixture. The measured interval starts at lift and ends when the receiver requests the page. Preview can finish drawing later.
+
+| Receiver                               | Display | Correct destinations | Complete images | Median request | Latest request | Changes with missing refreshes |
+| -------------------------------------- | ------- | -------------------: | --------------: | -------------: | -------------: | -----------------------------: |
+| Split movements, instrumented          | Air     |                  8/8 |             345 |       123.5 ms |         159 ms |                            7/8 |
+| Split movements, instrumented          | Dell    |                  8/8 |             345 |       103.5 ms |         116 ms |                            8/8 |
+| Frame reuse, repeat                    | Air     |                  8/8 |             315 |        54.5 ms |         109 ms |                            8/8 |
+| Frame reuse and presentation allowance | Air     |                  8/8 |             415 |        72.5 ms |         194 ms |                            8/8 |
+| Frame reuse and presentation allowance | Dell    |                  8/8 |             368 |        40.5 ms |          63 ms |                            8/8 |
+
+An earlier uninstrumented Air pass reached all eight destinations but captured nine white images, eight incorrect page numbers and one stale counter in 439 images. With reuse alone, one additional run under compiler load stopped after the first miss. Its frame arrived about 138 ms after lift. Presentation finished at 232 ms and the receiver correctly refused the expired action. This led to the presentation allowance in `be7f5a1f`. Tests cover 94, 95, 138, 199 and 200 ms.
+
+In the final two runs, the receiver reused a staged frame on seven Air turns and all eight Dell turns. No white pages, wrong counters or stale counters appeared in 783 sampled images. Both recordings failed the strict refresh check, with 392 intervals over budget at 60 Hz on the Air and 722 at 144 Hz on the Dell. System load varied. These are generated local replays and cannot establish gap-free presentation, physical trackpad behavior or the performance of an installed wireless update.
+
+##### Scroll phases on 27 December 2026
+
+A native local window compared the production decoder, receiver and AppKit on the Air. Four generated sequences contained 38 events. With individual 16 ms waits all 38 reached the window unchanged. With all events decoded from one read, the receiver posted 18 events and AppKit received those 18. With individual reads posted in bursts, the receiver posted 38 and AppKit delivered 18. All three paths preserved phase boundaries and signed distances. Sample count alone cannot identify a broken phase.
+
+Separately, the installed Air receiver still ran `42d35394`. Screen Sharing supplied generated input to the second Air. Its installed app sent input over wireless Link to a disposable AppKit window on the first Air. We checked the receiver process ID. All 12 timed batches preserved signed distance, begin, change and end on both axes, including momentum on the six negative sweeps. The window received 55 events for 114 sent. The first movement arrived in 19.0–149.3 ms with a median of 58.3 ms for the **entire loop**, including Screen Sharing. This cannot measure one-way Link latency. Paced trials encountered mixed input sources or late changes and remain unverified. The Air still reported Secure Input. The test left both pairings, directions and Preview settings unchanged.
 
 ##### Installed input recovery and wireless checks on 27 December 2026
 
