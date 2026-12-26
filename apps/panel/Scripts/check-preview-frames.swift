@@ -10,6 +10,8 @@ struct Turn {
   var reached = false
   var elapsed = -1.0
   var lastUpdate = -1.0
+  var gapSinceImage = false
+  var gapAtCounterChange = false
   var counterErrors = 0
   var whiteFrames = 0
   var spreadTime: Double?
@@ -41,6 +43,10 @@ struct Turn {
   }
 
   mutating func observe(page: Int, white: Bool, time: Double) {
+    // Idle updates have timing but no readable label. Carry a missing
+    // interval up to the next image even when the recorder resumes idle.
+    if let last, last != page, gapSinceImage { gapAtCounterChange = true }
+    gapSinceImage = false
     if page != target && (page != start || reached) { counterErrors += 1 }
     if white { whiteFrames += 1 }
     if page == target { reached = true }
@@ -269,7 +275,10 @@ for (index, row) in frames.rows.enumerated() {
       let interval = ms - turn.lastUpdate
       longestInterval = max(longestInterval, interval)
       // Allow submillisecond timestamp jitter, never a second refresh.
-      if interval > 1000 / refreshRate + 0.25 { gaps += 1 }
+      if interval > 1000 / refreshRate + 0.25 {
+        gaps += 1
+        turn.gapSinceImage = true
+      }
     }
     turn.lastUpdate = ms
     if status == "idle" {
@@ -360,6 +369,10 @@ for display in groups.keys.sorted() {
     "\(display) — \(captures.count) turns, \(wrong) with flicker, "
       + "\(blank) with white pages, \(unsettled) with a wrong final label.")
   print("Incorrect counter frames \(wrongFrames), white frames \(blankFrames).")
+  if refreshRate != nil {
+    let affected = captures.filter { $0.gapAtCounterChange }.count
+    print("Turns with a gap between images showing different counters — \(affected).")
+  }
   if wrong + blank + unsettled > 0 { failed = true }
   if checkSync {
     let stale = captures.filter { $0.stale > 0 }

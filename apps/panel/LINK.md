@@ -207,6 +207,31 @@ The installed receiver still used the earlier signed build. The test captured th
 
 Afterward we verified Continuous Scroll, closed the generated document, revoked Panel’s temporary Accessibility approval on the sender and confirmed the pair still showed **Connected**. The saved connection supports file transfer independently of the permission for sending input.
 
+##### Late motion and installed update on 26 December 2026
+
+A replay of the wireless trace exposed two receiver problems. An extra −35 points after lift could reach Preview ahead of the buffered pan or bounce a fitted spread. In a slow replay, the first −60 points took 280 ms and the page stayed on 22. The last −35 points would have taken the swipe past the full turn threshold.
+
+- `1de5009e` places delayed motion before a buffered lift and momentum. Quartz events get their timestamps when posted. A pan that AppKit has already received cannot be reordered.
+- `50f1255b` lets a fitted Two Pages spread use one final change in the original direction after a deliberate approach. It must meet the full threshold. The first lift still sets the strict 200 ms cutoff. Cancellation, reversal, momentum, a new contact or loss of focus disqualifies recovery. The receiver rechecks the original document, visible pages and viewport before requesting a change.
+
+Both Airs ran the notarized update from `50f1255b`, with CDHash `9759cb3eb8efbc36fd94c901d930e34d93384ef1`. The Air sent the 4,818,452-byte ZIP to VEZHAM-1021 using the previous installed pair. Panel reported delivery. After saving it on the second Mac, we verified the same SHA-256 on both ends, the app signature and Gatekeeper acceptance. Both updated copies reconnected with the saved pairing. This exercised file transfer and saving in one direction using the previous version.
+
+We used a generated PDF in Two Pages with both transition options enabled. The Air and Dell local replays injected packets directly into the receiver. In the wireless checks Screen Sharing supplied generated input on VEZHAM-1021 and both installed copies of Panel handled the handoff. The counter alternated between 22 and 24 on horizontal and vertical swipes.
+
+| Run                           | Expected destinations reached | Images | Idle updates | Intervals over budget | Turns with a gap at counter change |
+| ----------------------------- | ----------------------------: | -----: | -----------: | --------------------: | ---------------------------------: |
+| Air receiver, late change     |                           8/8 |    394 |            3 |                   346 |                                  8 |
+| Dell receiver, late change    |                           8/8 |    498 |          129 |                   394 |                                  8 |
+| Wireless, one 95-point change |                           8/8 |    370 |           14 |                   357 |                                  8 |
+| Wireless, slower first pass   |                 4/4 attempted |    278 |           90 |                   129 |                                  2 |
+| Wireless, slower repeat       |                           8/8 |    547 |          203 |                   264 |                                  6 |
+
+The slower input requested a 235 ms pause between changes of 60 and 35 points. The first pass stopped before the fifth swipe. Panel logged a return at the edge and stayed connected. No sampled image showed a white page, mixed pages or a wrong counter. **All five runs failed 60 Hz coverage.** In 16 of 20 wireless turns, an update was missing between the last image of the starting counter and the first image of the destination. The longest wireless update interval was 50 ms. One slow trial first showed the expected label 1.8 seconds into its recording. That timing includes the driver, input, Preview and capture.
+
+The blank test window received movement and both press and release of `x` and `Shift-X` from the updated Air process. A scroll-only trace showed a change after an end and repeated momentum starts before AppKit delivery. The window also received some boundaries from the driver. This cannot establish faithful wireless scroll or momentum delivery. A separate encrypted loopback test on the earlier local receiver delivered a click, drag and release and preserved all 95 points of movement and 28 points of momentum in ten ordered trials. Physical input, wireless drag and a comparable Universal Control measurement remain open.
+
+We restored Continuous Scroll, closed the generated document and revoked Panel’s temporary Accessibility grant on VEZHAM-1021. Its menu showed **Connected** and **Input paused**. The saved pairing remains available.
+
 ##### Universal Control comparison on 26 December 2026
 
 The receiving Air had all three Universal Control settings on. Initially the other Air appeared only in the mirroring section. After temporarily enabling its main Universal Control switch, it appeared under **Link keyboard and mouse to** and in Arrange to the right of the Dell. Panel’s temporary sender permission had already been revoked.
