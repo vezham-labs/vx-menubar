@@ -179,6 +179,7 @@ final class PreviewTransition: PreviewTransitioning {
   private var preloaded = false
   private var verified: ContinuousClock.Instant?
   private static let checkInterval = Duration.milliseconds(45)
+  private static let preloadLifetime = Duration.milliseconds(250)
   private var showing: Target?
   private var preparing: Target?
 
@@ -389,6 +390,15 @@ final class PreviewTransition: PreviewTransitioning {
         window: id, pid: t.pid, frame: t.frame, layout: layout, frames: output, stream: stream,
         filter: filter, screen: screenID)
       self.armExpiry(for: t, id: id)
+      // On a quick return the first stream sample can take longer than a
+      // swipe. Race it with one fresh window image after the same checks.
+      if reuse != nil {
+        self.refreshIfIdle(t, resuming: true)
+        // Give the still up to two capture intervals of priority. This
+        // only defers stream startup, never the gesture or its deadline.
+        try? await Task.sleep(for: .milliseconds(67))
+        guard !Task.isCancelled, self.feed?.stream === stream else { return }
+      }
       do {
         try await stream.startCapture()
         if Task.isCancelled || self.feed?.stream !== stream { try? await stream.stopCapture() }
@@ -452,9 +462,9 @@ final class PreviewTransition: PreviewTransitioning {
   // Bound the wait and let the caller recheck lift, reversal and expiry.
   func present(_ target: Target, wait: Duration) async -> Int? {
     guard Self.enabled, !Task.isCancelled else { return nil }
-    // The same hold can cross the threshold immediately after the
-    // post-draw check. Avoid a second synchronous WindowServer trip in
-    // that interval. Show still checks the focused document and viewport.
+    // Claim an already visible, monitored hold without a second blocking
+    // WindowServer lookup. Show checks the focused document, viewport and
+    // pages before acting. The watchdog still checks the cover every 45 ms.
     if showing == target, settle != nil, panel.isVisible, let feed,
       PreviewPage.active == target.pid,
       canReuseCheck() || stillInFront(target, id: feed.window)
@@ -485,7 +495,7 @@ final class PreviewTransition: PreviewTransitioning {
   }
 
   private func canReuseCheck() -> Bool {
-    guard preloaded, let verified else { return false }
+    guard preloaded, watchdog != nil, let verified else { return false }
     let sinceClick = CGEventSource.secondsSinceLastEventType(
       .combinedSessionState, eventType: .leftMouseDown)
     return Self.recentCheck(at: verified, now: .now, sinceClick: sinceClick)
@@ -495,7 +505,8 @@ final class PreviewTransition: PreviewTransitioning {
     at verified: ContinuousClock.Instant, now: ContinuousClock.Instant, sinceClick: Double
   ) -> Bool {
     let age = now - verified
-    return age >= .zero && age < checkInterval && sinceClick > 0.05
+    guard age >= .zero, age < preloadLifetime else { return false }
+    return sinceClick > max(0.05, Double(age / .seconds(1)))
   }
 
   private func display(_ image: CGImage, for target: Target, feed: Feed) -> Int? {
@@ -587,7 +598,7 @@ final class PreviewTransition: PreviewTransitioning {
     settle?.cancel()
     // The early hold can span an in-flight layout probe. This bounds
     // unused pixels only. The release deadline still belongs to Contact.
-    let delay: Duration = preloaded ? .milliseconds(250) : .milliseconds(95)
+    let delay: Duration = preloaded ? Self.preloadLifetime : .milliseconds(95)
     settle = Task { [weak self] in
       do { try await Task.sleep(for: delay) } catch { return }
       // The timer can finish sleeping while AppKit is busy. A turn may
@@ -603,11 +614,11 @@ final class PreviewTransition: PreviewTransitioning {
   // Preview sometimes finishes drawing before the page action returns.
   // After clearing the old spread the stream can then emit only idle
   // samples. Refill that empty slot once, outside the swipe deadline.
-  private func refreshIfIdle(_ target: Target) {
+  private func refreshIfIdle(_ target: Target, resuming: Bool = false) {
     guard let feed, feed.frames.needsFrame, UserDefaults.standard.bool(forKey: Self.readyKey)
     else { return }
     let serial = generation
-    refresh = Task { [weak self] in
+    refresh = Task.immediate { [weak self] in
       defer {
         if self?.generation == serial, !Task.isCancelled { self?.refresh = nil }
       }
@@ -617,9 +628,18 @@ final class PreviewTransition: PreviewTransitioning {
           && Self.enabled && UserDefaults.standard.bool(forKey: Self.readyKey)
           && Self.top(target) == feed.window && Self.matches(target, id: feed.window)
       }
-      guard eligible(), let current = await PreviewPage.fittedWindow(pid: target.pid),
-        current.frame == target.frame, eligible()
-      else { return }
+      let current: Target
+      if resuming {
+        // Task.immediate starts in the same main-actor turn that verified
+        // this window. Avoid another blocking lookup before capture.
+        current = target
+      } else {
+        await Task.yield()
+        guard eligible(), let fitted = await PreviewPage.fittedWindow(pid: target.pid),
+          fitted.frame == target.frame, eligible()
+        else { return }
+        current = fitted
+      }
       let config = SCScreenshotConfiguration()
       config.sourceRect = feed.layout.local
       config.width = feed.layout.width

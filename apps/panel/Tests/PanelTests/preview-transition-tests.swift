@@ -8,7 +8,7 @@ import Testing
   typealias Target = PreviewTransition.Target
   typealias Layout = PreviewTransition.Layout
 
-  @Test func aStagedCheckLastsAtMostOneWatchdogInterval() {
+  @Test func aStagedCheckExpiresWithThePreloadAndRejectsInterveningClicks() {
     let start = ContinuousClock.now
     func reusable(_ elapsed: Int, click: Double = 1) -> Bool {
       PreviewTransition.recentCheck(
@@ -16,8 +16,11 @@ import Testing
     }
     #expect(reusable(0))
     #expect(reusable(44))
-    #expect(!reusable(45))
-    #expect(!reusable(205))
+    #expect(reusable(45))
+    #expect(reusable(249))
+    #expect(!reusable(250))
+    #expect(!reusable(205, click: 0.1))
+    #expect(!reusable(100, click: 0.1))
     #expect(!reusable(30, click: 0.01))
     #expect(!reusable(-1))
   }
@@ -49,6 +52,25 @@ import Testing
     frames.discard(stop: true)
     frames.supplyIfEmpty(first)
     #expect(!frames.needsFrame && !frames.needsRecovery && frames.image() == nil)
+  }
+
+  @Test func aNewWindowCanUseAFreshStillBeforeTheStreamStarts() throws {
+    let context = try #require(
+      CGContext(
+        data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let still = try #require(context.makeImage())
+    let previous = PreviewFrames()
+    previous.discard(stop: true)
+    let resumed = PreviewFrames()
+    previous.supplyIfEmpty(still, page: 19)
+    #expect(previous.image() == nil && resumed.image() == nil)
+    resumed.supplyIfEmpty(still, page: 19)
+    resumed.checkSelection(19)
+    #expect(resumed.image() === still)
+    resumed.checkSelection(17)
+    #expect(resumed.image() == nil && resumed.needsFrame)
   }
 
   @Test func coordinatesRespectRetinaAndDisplaysAboveOrBelowThePrimary() throws {
@@ -127,7 +149,11 @@ import Testing
       return token
     }
     func finish(_ token: Int) { finished.append(token) }
-    func leavePreview() { cancel() }
+    var departures = 0
+    func leavePreview() {
+      departures += 1
+      cancel()
+    }
     func cancel() {
       staged = false
       cancellations += 1
@@ -258,6 +284,8 @@ import Testing
     fixture.pan = true
     await fixture.activate(12)
     #expect(fixture.probes == 4 && fixture.transition.prepared.count == 2)
+    // Both departures and the unsuccessful AX retry must drop all pixels.
+    #expect(fixture.transition.departures == 3)
     pages.cancel()
   }
 

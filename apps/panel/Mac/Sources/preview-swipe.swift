@@ -244,10 +244,14 @@ final class PreviewPageTurn {
       guard self.pending == nil, self.contact == nil || self.contact?.finished != nil else {
         return
       }
-      guard self.transition.isEnabled, self.keepReady(), self.active() == pid,
-        let target, target.pid == pid
-      else {
+      guard self.transition.isEnabled, self.keepReady(), self.active() == pid else {
         self.transition.cancel()
+        return
+      }
+      guard let target, target.pid == pid else {
+        // Leave the short-lived window description available if AX is
+        // still settling. A gesture must validate its own layout first.
+        if returning { self.transition.leavePreview() } else { self.transition.cancel() }
         return
       }
       self.lastProbe = (pid, target.point)
