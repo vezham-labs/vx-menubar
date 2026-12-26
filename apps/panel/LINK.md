@@ -207,6 +207,12 @@ The installed receiver still used the earlier signed build. The test captured th
 
 Afterward we verified Continuous Scroll, closed the generated document, revoked Panel’s temporary Accessibility approval on the sender and confirmed the pair still showed **Connected**. The saved connection supports file transfer independently of the permission for sending input.
 
+##### Universal Control comparison on 26 December 2026
+
+The receiving Air had all three Universal Control settings on. Initially the other Air appeared only in the mirroring section. After temporarily enabling its main Universal Control switch, it appeared under **Link keyboard and mouse to** and in Arrange to the right of the Dell. Panel’s temporary sender permission had already been revoked.
+
+Two process-directed movement attempts produced no events in a dedicated receiving window before focus changed. A repeat with three generated Quartz movement sequences through Screen Sharing also produced no movement in that window. The test required a received movement before sending a scroll. No comparable page turn or latency measurement was obtained. These results cannot predict physical trackpad performance. We restored the second Air’s original switch states, verified that its native display tile disappeared and confirmed that Panel’s saved connection remained active.
+
 ##### First refresh on 26 December 2026
 
 The first wireless pass below showed 18, briefly returned to 16, then settled on 18. In `23f07f61`, Panel flushes the AppKit cover transaction before Preview gets the page request. A newly displayed cover can use up to one estimated refresh interval from the remaining capture budget. A cover staged earlier uses only the remainder of that interval. After the wait, the receiver rechecks the generation, active app, cancellation and release deadline. A request at 200 ms is still rejected.

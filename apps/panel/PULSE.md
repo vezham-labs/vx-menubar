@@ -301,7 +301,7 @@ If both processes stop abruptly, the setting can persist. Keep the Mac open, pow
 
 ### Recovery checks on 26 December 2026
 
-With a saved Mac connected, the installed Pulse menu refused to start Low Lag. The Wi-Fi interface for peer-to-peer services stayed up. We verified that normal sleep was enabled. Neither check required administrator approval.
+With a saved Mac connected, the installed Pulse menu refused to start Low Lag. Pulse displayed “Finish pairing and disconnect Panel Link before starting Low Lag.” The Wi-Fi interface for peer-to-peer services stayed up. We verified that normal sleep was enabled. Neither check required administrator approval.
 
 The Low Lag script tests replace interface reads and writes, clock ticks and lease checks with a shell fixture. A failing status command that printed a plausible UP flag previously allowed a pause. The helper now checks the exit status before trusting the flag. Tests cover cancellation, failed reads, expiration, loss of the lease, a partially successful pause, idempotent restoration and three ineffective restore attempts. These tests and the closed-lid simulations leave live administrator and hardware recovery unverified.
 
