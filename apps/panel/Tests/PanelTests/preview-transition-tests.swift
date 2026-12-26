@@ -479,6 +479,69 @@ import Testing
     #expect(!fixture.transition.staged && fixture.selected.isEmpty)
   }
 
+  @Test(arguments: [false, true])
+  func alreadyStagedFrameSurvivesSplitMotionWithoutRestartingCapture(vertical: Bool) async {
+    let fixture = Fixture()
+    fixture.ready = true
+    let pages = fixture.pages
+    func change(_ distance: Int) {
+      fixture.post(.changed, vertical ? 0 : distance, y: vertical ? distance : 0)
+    }
+    fixture.post(.began)
+    change(-55)
+    await pages.pending?.value
+    #expect(fixture.transition.staged)
+    fixture.time += .milliseconds(160)
+    fixture.post(.ended)
+    await pages.pending?.value
+    #expect(fixture.transition.staged && fixture.selected.isEmpty)
+    change(-8)
+    change(-11)
+    #expect(fixture.transition.staged && fixture.selected.isEmpty)
+    var reused = false
+    fixture.transition.duringCapture = { reused = fixture.transition.staged }
+    change(-6)
+    await pages.pending?.value
+    #expect(reused && fixture.selected == [.next])
+    #expect(fixture.transition.preloads.count == 1)
+    #expect(!fixture.transition.staged)
+  }
+
+  @Test func unfinishedHoldExpiresOrReleasesOnInterruption() async {
+    enum Reason: CaseIterable {
+      case cancelled, momentum, next, reversal, moved, paused, focus, timeout
+    }
+    for reason in Reason.allCases {
+      let fixture = Fixture()
+      fixture.ready = true
+      let pages = fixture.pages
+      pages.refreshPreview(canReceive: true)
+      await pages.checking?.value
+      fixture.post(.began)
+      fixture.post(.changed, -55)
+      await pages.pending?.value
+      fixture.time += .milliseconds(160)
+      fixture.post(.ended)
+      await pages.pending?.value
+      #expect(fixture.transition.staged)
+      switch reason {
+      case .cancelled: fixture.post(.cancelled)
+      case .momentum:
+        pages.observe(ScrollPacket(x: -35, y: 0, momentum: 1), at: fixture.point) { _ in
+          Issue.record("Momentum turned a spread")
+        }
+      case .next: fixture.post(.began)
+      case .reversal: fixture.post(.changed, 10)
+      case .moved: pages.moved(to: .zero)
+      case .paused: pages.refreshPreview(canReceive: false)
+      case .focus: await fixture.activate(nil)
+      case .timeout: await pages.tailExpiry?.value
+      }
+      #expect(!fixture.transition.staged && fixture.selected.isEmpty)
+      pages.cancel()
+    }
+  }
+
   @Test(arguments: [152, 199, 200])
   func preparationOverlapsMotionWithoutExtendingRelease(_ afterLift: Int) async {
     let fixture = Fixture()

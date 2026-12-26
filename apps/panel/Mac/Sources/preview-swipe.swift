@@ -171,6 +171,7 @@ final class PreviewPageTurn {
   private let workspace: NotificationCenter
   private var activation: AnyCancellable?
   private var lastProbe: (pid: pid_t, point: CGPoint)?
+  private(set) var tailExpiry: Task<Void, Never>?
   private var contact: Contact?
   private var queue = [Contact]()
   private(set) var pending: Task<Void, Never>?
@@ -203,6 +204,7 @@ final class PreviewPageTurn {
   // Stop immediately on revocation. Never race the swipe's own AX actions.
   func refreshPreview(canReceive: Bool) {
     guard canReceive, transition.isEnabled, keepReady() else {
+      releaseTail()
       activation = nil
       if nextCheck != nil || lastProbe != nil {
         lastProbe = nil
@@ -297,7 +299,10 @@ final class PreviewPageTurn {
     let packet: ScrollPacket
     let cancelled = incoming.phase == Int64(CGScrollPhase.cancelled.rawValue)
     if contact?.lifted == true, cancelled || incoming.phase == Int64(CGScrollPhase.ended.rawValue) {
-      if cancelled { contact?.unfinishedSwipe = nil }
+      if cancelled {
+        contact?.unfinishedSwipe = nil
+        releaseTail()
+      }
       guard incoming.x != 0 || incoming.y != 0 else { return }
       packet = ScrollPacket(
         x: incoming.x, y: incoming.y, phase: Int64(CGScrollPhase.changed.rawValue))
@@ -305,6 +310,7 @@ final class PreviewPageTurn {
       packet = incoming
     }
     let forward = { post(packet) }
+    if packet.phase != Int64(CGScrollPhase.changed.rawValue) { releaseTail() }
     let time = now()
     if packet.phase == Int64(CGScrollPhase.mayBegin.rawValue),
       contact == nil || contact?.finished != nil
@@ -358,6 +364,11 @@ final class PreviewPageTurn {
           contact.axis != nil
         {
           contact.unfinishedSwipe = prior
+          if contact.triedPreload, contact.hasSpreadWindow, keepReady(),
+            prior.approachingTurn(verticalPaging: contact.axis == .vertical)
+          {
+            keepStagedFrame(until: time + Self.captureBudget)
+          }
         }
       }
     }
@@ -403,6 +414,23 @@ final class PreviewPageTurn {
     pending = Task { [weak self] in await self?.drain() }
   }
 
+  // vx-bot/NOTE: A lift can precede the final movements. Reuse only a frame
+  // already staged while moving. Its own watchdog and expiry keep running.
+  private func keepStagedFrame(until deadline: ContinuousClock.Instant) {
+    tailExpiry = Task { [weak self] in
+      do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+      guard !Task.isCancelled else { return }
+      self?.releaseTail()
+    }
+  }
+
+  private func releaseTail() {
+    guard let tailExpiry else { return }
+    tailExpiry.cancel()
+    self.tailExpiry = nil
+    transition.discardPreload()
+  }
+
   // Never let a late delta lead a buffered pan or bounce a fitted spread.
   private func afterLift(
     _ packet: ScrollPacket, for contact: Contact, forward: @escaping () -> Void
@@ -424,11 +452,16 @@ final class PreviewPageTurn {
     let vertical = contact.axis == .vertical
     guard let extended = prior.extending(packet, at: lift, verticalPaging: vertical),
       valid(contact)
-    else { return }
+    else {
+      releaseTail()
+      return
+    }
     guard let direction = extended.position(verticalPaging: vertical, current: nil) else {
       contact.unfinishedSwipe = extended
       return
     }
+    tailExpiry?.cancel()
+    tailExpiry = nil
     contact.lateTurn = direction
     // Layout may have already resolved the short contact. Only a fitted
     // spread can reuse its original AX target, which Show revalidates.
@@ -526,12 +559,11 @@ final class PreviewPageTurn {
         }
         let desired = selection()
         if desired == nil, item.approaching, let target {
+          let enabled = transition.isEnabled && keepReady()
+          if enabled { await transition.preload(target) }
           item.triedPreload = true
-          if transition.isEnabled, keepReady() {
-            await transition.preload(target)
-            // The next packet may already have committed, reversed or cancelled.
-            continue
-          }
+          // The next packet may already have committed, reversed or cancelled.
+          if enabled { continue }
         }
         if desired != item.requested {
           // Never spend an old contact's remaining lifetime waiting for an
@@ -579,7 +611,7 @@ final class PreviewPageTurn {
         }
       }
       guard !Task.isCancelled else { return }
-      if item.triedPreload { transition.discardPreload() }
+      if item.triedPreload, item !== contact || tailExpiry == nil { transition.discardPreload() }
       queue.removeFirst()
     }
   }
@@ -672,6 +704,7 @@ final class PreviewPageTurn {
   }
 
   private func clearContacts() {
+    releaseTail()
     dwell?.cancel()
     dwell = nil
     pending?.cancel()
