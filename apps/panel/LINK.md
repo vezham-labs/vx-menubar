@@ -257,6 +257,30 @@ Pointer entry, opposite-edge return and X and Shift-X press and release came fro
 
 Continuous Scroll was restored and the generated PDF and VEZHAM-1021 test sharing window closed. Panel remained connected. The user opted to keep Panel's Accessibility grant on the second Air.
 
+##### Reverse input and repeated lifts on 26 December 2026
+
+**Installed wireless test.** Both Airs ran `b5435590`. The Air sent a 23,940-byte plain text file through Panel to VEZHAM-1021. The receiver accepted it, saved it in the temporary folder and opened the numbered rows in TextEdit. We selected Full left on the Air before enabling the temporary direction. The mini kept Full right. Screen Sharing observed the second Air from the Dell and stayed out of focus during input.
+
+Generated Quartz input entered via the Air’s left edge and returned through the opposite edge on VEZHAM-1021. Dragging selected a longer span on row 9 than a click and five Shift–Right presses. The two selection captures were distinct. We closed the file, restored both directions and the inactive lower-right assignment, selected This Mac on both Airs and closed the test sharing window. The saved connection and Accessibility permission stayed enabled.
+
+**Scroll measurements.** Each of two continuous sessions contained eight generated scrolls with alternating directions, four including momentum. A listen-only observer counted 72 tagged events at the sender in each session. Signed vertical deltas summed to zero. We requested spacing of 32 ms and 8 ms. The text moved in both directions. Its final visible row varied. These observations do not establish every receiver delta, physical finger tracking or a latency comparison with Universal Control.
+
+The same generated sequences in a local AppKit scroll view produced different visual distances even without Link. At the 32 ms spacing, the four momentum sequences moved 197–200.5 points with the default event source and 197–199 points with the private event source used by the receiver. The largest paired difference was 2 points. At 8 ms, AppKit sometimes combined adjacent events, and the visual distances varied more. We kept the existing scale.
+
+**Local receiver tests.** The tests for `51d0854d` reproduced an extra momentum ending and a repeated lift carrying motion that could get ahead of a queued pan. A lift with motion now follows the same ordering as a late change. A pan that reached AppKit keeps the remaining motion as standalone pixels. A fitted spread keeps its original deadline of less than 200 ms after lift. Late momentum cannot reopen an ended stream.
+
+The local harness used the updated receiver with a generated Two Pages PDF. Each run alternated 22 → 24 and 24 → 22, with four horizontal and four vertical inputs. All completed trials reached the requested destination with no white page, early or stale label, or incorrect counter in the sampled images. The last two rows describe the same eight turns, observed independently. The gap threshold is 60 Hz with a 0.25 ms tolerance.
+
+| Run                                                         | Images | Idle updates | Intervals over budget | Turns with a gap at the counter change |
+| ----------------------------------------------------------- | -----: | -----------: | --------------------: | -------------------------------------: |
+| Air                                                         |    529 |          112 |                    35 |                                    3/8 |
+| Dell                                                        |    637 |            4 |                   345 |                                    4/8 |
+| Air, two streams with matching samples at shared timestamps |    379 |          238 |                    67 |                                    3/8 |
+| Dell, independent stream A                                  |    495 |          253 |                   257 |                                    4/8 |
+| Dell, independent stream B                                  |    495 |          393 |                   179 |                                    2/8 |
+
+The first attempt to merge two Dell streams stopped when their samples disagreed at one timestamp. We excluded that incomplete run and restored Continuous Scroll. In the independent repeat the 495 images at matching times agreed, but idle update coverage differed. The first Dell run at its native 144 Hz had 629 gaps, including all eight counter changes. None of these runs proves uninterrupted coverage. Each completed run restored Continuous Scroll and closed the test PDF.
+
 ##### Universal Control comparison on 26 December 2026
 
 The receiving Air had all three Universal Control settings on. Initially the other Air appeared only in the mirroring section. After temporarily enabling its main Universal Control switch, it appeared under **Link keyboard and mouse to** and in Arrange to the right of the Dell. Panel’s temporary sender permission had already been revoked.

@@ -144,7 +144,7 @@ The numbers show bytes per second on this Mac’s primary network interface, inc
 
 Show the menu bar icon always, only with external displays, only when sliders are available, or hide it. The icon stays visible during Link sessions. Set the settings button to text, an icon, or hidden. Right-click the menu bar icon or open Panel again from Finder to return to Preferences.
 
-Filter the display list, hide system sound, or enable slider percentages, quarter marks, snapping and scrolling. For keyboard feedback, choose Panel, Off or **macOS (Experimental)**. Panel is the default. The experimental indicator uses the private OSDUIHelper service and can vary across macOS releases. **Show backlight and dimming on separate scales** changes how the combined range appears in keyboard feedback.
+Filter the display list, hide system sound, or enable slider percentages, quarter marks, snapping and scrolling. For keyboard feedback, choose Panel, Off or **macOS (Experimental)**. Panel is the default. The experimental indicator uses the private OSDUIHelper service and can vary across macOS releases. **Show backlight and dimming on separate scales** gives the hardware and software ranges their own keyboard steps and indicators. The keys stop at the crossover before entering the other range. Holding a brightness or volume key repeats its adjustment. Holding Mute toggles it once.
 
 ## Mirroring
 
