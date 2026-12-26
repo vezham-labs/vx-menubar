@@ -171,6 +171,17 @@ The Air was on AC power with Low Power Mode enabled except for the Automatic com
 
 All 671 final images matched their sampled spreads. The longest intervals between images were 48.6 ms on the Dell and 133.4 ms on the Air. The strict checker rejected both recordings at the displays’ respective 144 Hz and 60 Hz. Missing refreshes leave brief flicker possible. These runs establish receiver behavior with generated packets. An installed wireless pass and a physical trackpad check remain open.
 
+##### Installed input recovery and wireless checks on 27 December 2026
+
+The Air was connected to both peers when its local input handler stopped. **Retry input** restored pointer and scroll capture on the previous build. Its log did not distinguish a timeout from an explicit stop. macOS Secure Input remained active, so we left typing and media keys paused.
+
+We installed the signed, notarized build from `42d35394` on the Air alone. Both saved peers reconnected after relaunch. The directions, edges, two enabled Preview options and 200 ms cutoff stayed unchanged. The uncached checks passed lint, type checking and 624 tests (565 Panel, 36 LinkKit, 23 DisplayKit). Tests simulated a successful restart, a repeat timeout within 30 seconds and explicit stops. We did not force a live timeout.
+
+- **Air to mini.** With the Dell to the right of the built-in display, generated motion crossed the Dell’s far-right edge. The installed app reported control of the mini and received its return request at the opposite edge.
+- **Second Air to Air.** We sent generated input through Screen Sharing to the second Air. Its installed Panel forwarded input over wireless Link to a disposable window on the first Air. That window recorded ten pointer positions and four scroll sequences from the local Panel process. We excluded runs with mixed input sources or incomplete delivery.
+
+All four signed distances matched. Each axis received +55 points and −71 points, including −16 points of momentum on the negative sweep. None of the four phase sequences matched exactly. The receiver recorded 30 events for 38 generated events. Both momentum tails arrived as one movement and an end event. Each generated sequence took 0.50–0.98 seconds, with uneven timing before Link. This test cannot isolate which stage changed the phases or establish physical trackpad timing. It did not measure Preview refresh coverage.
+
 ##### Installed wireless input on 26 December 2026
 
 Two MacBook Airs on macOS 27.2 ran the notarized Developer ID build from `23f07f61` (CDHash `b330a778e76fe576409995c5cba4980191edd5c3`). We created a temporary pairing in Panel with the second Air sending input through its right edge. The receiving Air accepted control and had both Preview options enabled. We verified the Panel process had an established IPv6 connection on Wi-Fi. Pausing only the test pair kept the Mac mini connected. Resuming established a new connection without another key.
