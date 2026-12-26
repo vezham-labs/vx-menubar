@@ -388,21 +388,7 @@ final class PreviewPageTurn {
       }
       if contact.buffer.count > 24 && contact.route == nil { contact.route = .scroll }
     }
-    // A busy Preview can answer the layout request after the fingers lift.
-    // Only stage an already prepared window while that request is pending.
-    // Keep WindowServer work out of the packet callback.
-    if contact.route == nil, !contact.warming, canStage(contact), nextCheck != nil,
-      queue.first === contact
-    {
-      contact.warming = true
-      Task { [weak self, weak contact] in
-        guard let self, let contact, self.queue.first === contact, contact.route == nil,
-          self.canStage(contact), self.nextCheck != nil, self.transition.isEnabled,
-          self.keepReady(), self.targetsPreview(contact)
-        else { return }
-        contact.triedPreload = self.transition.stageReady(pid: contact.pid, at: contact.point)
-      }
-    }
+    stageDuringLayout(contact)
     // Avoid a window-server lookup for every sample of a stationary hold.
     if contact.trackingSpread, contact.finished == nil, !contact.approaching,
       contact.swipe.position(verticalPaging: contact.axis == .vertical, current: contact.requested)
@@ -463,6 +449,7 @@ final class PreviewPageTurn {
     tailExpiry?.cancel()
     tailExpiry = nil
     contact.lateTurn = direction
+    stageDuringLayout(contact)
     // Layout may have already resolved the short contact. Only a fitted
     // spread can reuse its original AX target, which Show revalidates.
     if case .spread = contact.route, pending == nil, queue.isEmpty {
@@ -471,13 +458,33 @@ final class PreviewPageTurn {
     }
   }
 
+  // vx-bot/NOTE: Only use the prepared frame while the layout is pending.
+  // A split swipe may cross the threshold after the first task saw a short lift.
+  private func stageDuringLayout(_ item: Contact) {
+    guard item.route == nil, !item.warming, canStage(item), nextCheck != nil,
+      queue.first === item
+    else { return }
+    item.warming = true
+    Task { [weak self, weak item] in
+      guard let self, let item, self.queue.first === item, item.route == nil else { return }
+      guard self.canStage(item) else {
+        item.warming = false
+        return
+      }
+      guard self.nextCheck != nil, self.transition.isEnabled, self.keepReady(),
+        self.targetsPreview(item)
+      else { return }
+      item.triedPreload = self.transition.stageReady(pid: item.pid, at: item.point)
+    }
+  }
+
   private func canStage(_ item: Contact) -> Bool {
     guard let end = item.finished else { return item.approaching }
     // A network read can deliver the lift before the staging task runs.
     // The swipe accumulator has reset by then. Only an accepted direction
     // can use the existing frame while the layout check is still pending.
-    return !item.background && !item.triedPreload && item.direction != nil
-      && item.requested == nil
+    return !item.background && !item.triedPreload && item.requested == nil
+      && (item.direction != nil || item.lateTurn != nil)
       && now() - end < PreviewTransition.frameWait(Self.captureBudget, afterLift: true)
   }
 

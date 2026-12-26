@@ -199,6 +199,27 @@ A native local window compared the production decoder, receiver and AppKit on th
 
 Separately, the installed Air receiver still ran `42d35394`. Screen Sharing supplied generated input to the second Air. Its installed app sent input over wireless Link to a disposable AppKit window on the first Air. We checked the receiver process ID. All 12 timed batches preserved signed distance, begin, change and end on both axes, including momentum on the six negative sweeps. The window received 55 events for 114 sent. The first movement arrived in 19.0–149.3 ms with a median of 58.3 ms for the **entire loop**, including Screen Sharing. This cannot measure one-way Link latency. Paced trials encountered mixed input sources or late changes and remain unverified. The Air still reported Secure Input. The test left both pairings, directions and Preview settings unchanged.
 
+##### Preview transitions when the last movements arrive together
+
+On 27 December 2026 we repeated the eight alternating turns on the Air’s 60 Hz display, with momentum in the last four. Each contact sent either 95 points before lift or 55 points followed by lift and changes of 8, 11 and 6 points in a single batch. We tracked the generated Preview window, its transition window and a 6-point timing marker. The title and two page samples came from the same image.
+
+| Input path                             | Movement | Destinations | Images | Mismatched images | Affected turns | Refresh gaps |
+| -------------------------------------- | -------- | -----------: | -----: | ----------------: | -------------: | -----------: |
+| Installed wireless receiver `42d35394` | 95       |          8/8 |    334 |                 6 |              3 |          315 |
+| Installed wireless receiver `42d35394` | 55 + 25  |          8/8 |    327 |                 6 |              2 |          315 |
+| Local receiver `be7f5a1f`              | 95       |          8/8 |    431 |                 0 |              0 |          407 |
+| Local receiver `be7f5a1f`              | 55 + 25  |          8/8 |    513 |                 4 |              3 |          472 |
+| Revised local receiver, first pass     | 55 + 25  |          8/8 |    447 |                 0 |              0 |          420 |
+| Revised local receiver, second pass    | 55 + 25  |          8/8 |    456 |                 0 |              0 |          423 |
+
+For the installed runs, Screen Sharing supplied generated events to the second Air. Its Panel sent input to the first Air over the saved wireless link. The local runs passed the packets directly to the receiver without network delivery or event coalescing. The recordings have different lengths. No run measured physical finger movement. All runs restored Continuous Scroll and closed the generated document.
+
+The installed runs contained eight images showing page 25 and four with the previous counter. In all five affected turns the observer did not see the transition window during the turn. Polling can miss a brief appearance. The direct split replay also exposed missed transitions. All recordings had missing refreshes, so zero observed white frames does not establish continuous coverage.
+
+A split movement could reach 80 points after lift while the layout probe was pending. The original preparation check only recognized a direction selected at lift. The receiver now considers the accepted late direction as well and rechecks eligibility when the task runs. It can use an existing frame during the first 95 ms after lift. The 145 ms presentation budget and 200 ms input cutoff are unchanged. The test reproduced missing preparation on both axes before the fix. It also checks short movements, pan routing, the reserved interval and expired input.
+
+In the two revised local passes, the observer saw a transition on every turn. All 903 sampled images agreed with the visible spread. Every counter change still had a recording gap and the longest update interval was 83.33 ms. The revised receiver has yet to be verified in an installed wireless session.
+
 ##### Installed input recovery and wireless checks on 27 December 2026
 
 The Air was connected to both peers when its local input handler stopped. **Retry input** restored pointer and scroll capture on the previous build. Its log did not distinguish a timeout from an explicit stop. macOS Secure Input remained active, so we left typing and media keys paused.
@@ -506,6 +527,8 @@ swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sy
 ```
 
 This mode checks trials 1 through 8 in order on the same display and OS version. Each trial uses the gesture `turn`. Repeat `next`, `previous`, `down`, `up` twice, alternating 22 → 24 and 24 → 22. Keep recording for at least 200 ms after both the destination spread and its title appear. This observation period is separate from the input deadline, which still starts when the fingers lift. A truncated run, an unexpected direction or an early stop fails even if every saved counter looks correct.
+
+The counter and spread disagreement total counts each readable image once. It includes a previous label still visible after the spread changes, a new label appearing early and any other page number that disagrees with the spread. A counter can be stale and also regress in the sequence. Do not add those category totals. White, mixed and incorrectly ordered pages have separate checks.
 
 The checker reports image intervals separately from refresh intervals. It returns 2 for missing updates longer than one refresh plus 0.25 ms of timestamp jitter, unsupported statuses, repeated timestamps or malformed idle rows. Check each recorded turn from before the gesture to after the counter settles. The checker cannot detect missing time outside those boundaries.
 

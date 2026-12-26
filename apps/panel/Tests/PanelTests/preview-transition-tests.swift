@@ -714,6 +714,49 @@ import Testing
     }
   }
 
+  @Test(arguments: [false, true])
+  func splitThresholdCanStageWhileLayoutIsPending(vertical: Bool) async {
+    enum Scenario: CaseIterable {
+      case batched, separate, short, pan, reserved, expired
+    }
+    for scenario in Scenario.allCases {
+      let fixture = Fixture()
+      fixture.ready = true
+      fixture.delayLayout = true
+      let pages = fixture.pages
+      pages.refreshPreview(canReceive: true)
+      await pages.checking?.value
+      func move(_ distance: Int) {
+        fixture.post(.changed, vertical ? 0 : -distance, y: vertical ? -distance : 0)
+      }
+      fixture.post(.began)
+      while fixture.layoutGate == nil { await Task.yield() }
+      move(55)
+      fixture.post(.ended)
+      if scenario != .batched {
+        await Task.yield()
+        #expect(!fixture.transition.staged)
+      }
+      move(8)
+      move(11)
+      if scenario == .reserved { fixture.time += .milliseconds(95) }
+      move(scenario == .short ? 5 : 6)
+      for _ in 0..<20 where !fixture.transition.staged { await Task.yield() }
+      let eligible = scenario != .short && scenario != .reserved
+      #expect(fixture.transition.staged == eligible)
+      #expect(fixture.transition.readyAttempts == (eligible ? 1 : 0))
+      #expect(fixture.selected.isEmpty)
+      if scenario == .pan { fixture.pan = true }
+      if scenario == .expired { fixture.time += .milliseconds(200) }
+      fixture.layoutGate?.resume()
+      await pages.pending?.value
+      #expect(!fixture.transition.staged)
+      #expect(fixture.forwardCount == (scenario == .pan ? 6 : 0))
+      let accepted = [.batched, .separate, .reserved].contains(scenario)
+      #expect(fixture.selected == (accepted ? [.next] : []))
+    }
+  }
+
   @Test func batchedLiftPresentsOnceWithoutASecondWindowProbe() async {
     let fixture = Fixture()
     fixture.ready = true
