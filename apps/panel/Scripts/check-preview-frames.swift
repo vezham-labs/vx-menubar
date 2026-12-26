@@ -13,6 +13,7 @@ struct Turn {
   var gapSinceImage = false
   var gapAtCounterChange = false
   var counterErrors = 0
+  var mismatches = 0
   var whiteFrames = 0
   var spreadTime: Double?
   var labelTime: Double?
@@ -31,6 +32,11 @@ struct Turn {
     let correctOrder = (5...22).contains(right - left)
     if leftReady && rightReady && correctOrder && spreadTime == nil { spreadTime = time }
     if page == target && labelTime == nil { labelTime = time }
+    // vx-bot/NOTE: A stale or early title can also be a sequence error.
+    // Count each readable spread once, independently of the error categories.
+    if correctOrder, leftReady == rightReady, page != (leftReady ? target : start) {
+      mismatches += 1
+    }
     if leftReady != rightReady {
       mixed += 1
     } else if !correctOrder {
@@ -393,6 +399,11 @@ for display in groups.keys.sorted() {
   }
   if wrong + blank + unsettled > 0 { failed = true }
   if checkSync {
+    let mismatched = captures.filter { $0.mismatches > 0 }
+    let mismatchFrames = mismatched.reduce(0) { $0 + $1.mismatches }
+    print(
+      "\(display) — counter and spread disagree in \(mismatchFrames) images across "
+        + "\(mismatched.count) turns.")
     let stale = captures.filter { $0.stale > 0 }
     let ahead = captures.filter { $0.ahead > 0 }.count
     let mixed = captures.filter { $0.mixed > 0 }.count
