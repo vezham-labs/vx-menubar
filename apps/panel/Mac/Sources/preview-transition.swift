@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 @preconcurrency import ScreenCaptureKit
 import VideoToolbox
 
@@ -178,6 +179,7 @@ final class PreviewTransition: PreviewTransitioning {
   private var generation = 0
   private var preloaded = false
   private var verified: ContinuousClock.Instant?
+  private var firstRefresh: ContinuousClock.Instant?
   private static let checkInterval = Duration.milliseconds(45)
   private static let preloadLifetime = Duration.milliseconds(250)
   private var showing: Target?
@@ -465,6 +467,7 @@ final class PreviewTransition: PreviewTransitioning {
     // Claim an already visible, monitored hold without a second blocking
     // WindowServer lookup. Show checks the focused document, viewport and
     // pages before acting. The watchdog still checks the cover every 45 ms.
+    let deadline = ContinuousClock.now + max(.zero, wait)
     if showing == target, settle != nil, panel.isVisible, let feed,
       PreviewPage.active == target.pid,
       canReuseCheck() || stillInFront(target, id: feed.window)
@@ -472,11 +475,10 @@ final class PreviewTransition: PreviewTransitioning {
       settle?.cancel()
       settle = nil
       preloaded = false
-      return generation
+      return await submitted(generation, by: deadline)
     }
     if showing != nil { cancel() }
     guard wait > .zero else { return nil }
-    let deadline = ContinuousClock.now + wait
     if feed?.pid != target.pid || feed?.frame != target.frame { prepare(target) }
     // Window lookup and the first image share a single time budget.
     let serial = generation
@@ -487,11 +489,37 @@ final class PreviewTransition: PreviewTransitioning {
       }
       guard let feed, feed.pid == target.pid, feed.frame == target.frame else { return nil }
       if let image = feed.frames.image() {
-        return display(image, for: target, feed: feed)
+        guard let token = display(image, for: target, feed: feed) else { return nil }
+        return await submitted(token, by: deadline)
       }
       do { try await Task.sleep(for: .milliseconds(5)) } catch { return nil }
     }
     return nil
+  }
+
+  // Ordering an AppKit window is not a presentation fence. Preview can
+  // otherwise redraw before the first committed image reaches the display.
+  // Spend at most one refresh inside the existing capture budget. The caller
+  // rechecks the release deadline, focus and direction after this suspension.
+  static func refreshWait(
+    now: ContinuousClock.Instant, refresh: ContinuousClock.Instant?,
+    deadline: ContinuousClock.Instant
+  ) -> Duration {
+    guard let refresh else { return .zero }
+    return max(.zero, min(refresh, deadline) - now)
+  }
+
+  private func submitted(_ token: Int, by deadline: ContinuousClock.Instant) async -> Int? {
+    let wait = Self.refreshWait(now: .now, refresh: firstRefresh, deadline: deadline)
+    if wait > .zero { try? await Task.sleep(for: wait) }
+    guard generation == token else { return nil }
+    guard !Task.isCancelled, Self.enabled, let target = showing,
+      PreviewPage.active == target.pid, panel.isVisible
+    else {
+      cancel()
+      return nil
+    }
+    return token
   }
 
   private func canReuseCheck() -> Bool {
@@ -529,8 +557,11 @@ final class PreviewTransition: PreviewTransitioning {
     panel.displayIfNeeded()
     panel.order(.above, relativeTo: Int(feed.window))
     panel.display()
-    // Recheck immediately after AppKit draws. Sleeping here can queue
-    // the release check behind unrelated work on the main actor.
+    // Commit the cover before the separate Preview process receives Show.
+    // A staged cover pays the refresh interval once, while fingers are moving.
+    CATransaction.flush()
+    let interval = panel.screen?.minimumRefreshInterval ?? 0
+    firstRefresh = .now + .seconds(min(1.0 / 30, interval > 0 ? interval : 1.0 / 60))
     armWatchdog(for: target, id: feed.window, serial: serial)
     guard !Task.isCancelled, generation == serial, Self.enabled,
       stillInFront(target, id: feed.window)
@@ -699,6 +730,7 @@ final class PreviewTransition: PreviewTransitioning {
     refresh?.cancel()
     refresh = nil
     verified = nil
+    firstRefresh = nil
     preloaded = false
     generation &+= 1
     watchdog?.cancel()

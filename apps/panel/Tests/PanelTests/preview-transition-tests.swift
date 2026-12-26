@@ -25,6 +25,29 @@ import Testing
     #expect(!reusable(-1))
   }
 
+  @Test func firstRefreshUsesOnlyTheRemainingCaptureBudget() {
+    let now = ContinuousClock.now
+    func wait(_ refresh: Int?, budget: Int = 130) -> Duration {
+      PreviewTransition.refreshWait(
+        now: now, refresh: refresh.map { now + .milliseconds($0) },
+        deadline: now + .milliseconds(budget))
+    }
+    #expect(wait(nil) == .zero)
+    #expect(wait(-1) == .zero)
+    #expect(wait(16) == .milliseconds(16))
+    #expect(wait(16, budget: 3) == .milliseconds(3))
+    #expect(wait(16, budget: -1) == .zero)
+  }
+
+  @Test(arguments: [199, 200, 201])
+  func firstRefreshCannotExtendLiftDeadline(_ age: Int) async {
+    let fixture = Fixture()
+    fixture.transition.duringCapture = { fixture.time += .milliseconds(age) }
+    await fixture.turn()
+    #expect(fixture.selected == (age < 200 ? [.next] : []))
+    #expect(fixture.transition.finished == [7])
+  }
+
   @Test func refreshOnlyFillsAnEmptyLiveSlot() throws {
     let frames = PreviewFrames()
     let context = try #require(
