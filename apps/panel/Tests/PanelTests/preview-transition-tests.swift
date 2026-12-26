@@ -239,7 +239,7 @@ import Testing
     func post(_ phase: CGScrollPhase, _ dx: Int = 0, y: Int = 0) {
       pages.observe(
         ScrollPacket(x: dx, y: y, phase: Int64(phase.rawValue)), at: point,
-        forward: { [weak self] in self?.forwardCount += 1 },
+        forward: { [weak self] _ in self?.forwardCount += 1 },
         turn: { _ in Issue.record("Unexpected discrete swipe") })
     }
     func turn() async {

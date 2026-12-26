@@ -268,7 +268,10 @@ extension ScrollPacket {
         || phase == Int64(CGScrollPhase.ended.rawValue)
         || phase == Int64(CGScrollPhase.cancelled.rawValue))
     let momentumEnd = Int64(CGMomentumScrollPhase.end.rawValue)
-    if afterLift || (previous.momentum == momentumEnd && momentum == momentumEnd) {
+    let afterMomentum =
+      previous.momentum == momentumEnd
+      && (momentum == momentumEnd || momentum == Int64(CGMomentumScrollPhase.continuous.rawValue))
+    if afterLift || afterMomentum {
       // Standalone wheel motion carries both axes without starting another
       // gesture or arming a spurious cancellation on disconnect.
       return x == 0 && y == 0 ? nil : ScrollPacket(x: x, y: y)
@@ -412,7 +415,7 @@ final class RemotePointer {
     let flags = keyboard.flags
     // Preview may buffer, reorder or consume a contact. Timestamp events
     // in delivery order and interrupt only streams that reached macOS.
-    let forward = { [weak self] in
+    let forward = { [weak self] (packet: ScrollPacket) in
       guard let self, self.active, let sample = packet.following(self.lastPhasedScroll),
         let event = sample.event(source: self.source)
       else { return }
@@ -424,7 +427,7 @@ final class RemotePointer {
     if cursor.buttons.isEmpty && flags.isEmpty {
       gestures.scroll(packet, at: point, forward: forward)
     } else {
-      forward()
+      forward(packet)
     }
   }
 

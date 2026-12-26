@@ -268,6 +268,19 @@ func repeatedMomentumMarkersKeepMovementAndEndExactlyOnce() {
   #expect(deliveredScroll(clean + clean) == clean + clean)
 }
 
+@MainActor @Test
+func lateMomentumCannotReopenAnEndedStream() {
+  let begin = ScrollPacket(x: 0, y: 0, momentum: 1)
+  let end = ScrollPacket(x: 0, y: 0, momentum: 3)
+  let late = ScrollPacket(x: -4, y: 3, momentum: 2)
+  let expected = [begin, end, ScrollPacket(x: -4, y: 3)]
+  #expect(deliveredScroll([begin, end, late]) == expected)
+  #expect(deliveredScroll([begin, end, late, end]) == expected)
+  let fresh = [begin, late, end]
+  #expect(deliveredScroll([begin, end, late, end] + fresh) == expected + fresh)
+  #expect(deliveredScroll([begin, end, ScrollPacket(x: 0, y: 0, momentum: 2)]) == [begin, end])
+}
+
 @Test func abuttingDisplaysKeepBothDirectionsLocal() throws {
   let left = CGRect(x: -1200, y: 0, width: 1200, height: 901)
   let right = CGRect(x: 0, y: 0, width: 1440, height: 901)

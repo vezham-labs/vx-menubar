@@ -288,9 +288,21 @@ final class PreviewPageTurn {
   }
 
   func observe(
-    _ packet: ScrollPacket, at point: CGPoint, forward: @escaping () -> Void = {},
+    _ incoming: ScrollPacket, at point: CGPoint,
+    forward post: @escaping (ScrollPacket) -> Void = { _ in },
     turn: @escaping (PreviewSwipe.Direction) -> Void
   ) {
+    // A repeated lift can carry the final delta. Route it like a late change
+    // so a buffered pan sees one lift and a fitted spread keeps its deadline.
+    let packet: ScrollPacket
+    if contact?.lifted == true, incoming.phase == Int64(CGScrollPhase.ended.rawValue) {
+      guard incoming.x != 0 || incoming.y != 0 else { return }
+      packet = ScrollPacket(
+        x: incoming.x, y: incoming.y, phase: Int64(CGScrollPhase.changed.rawValue))
+    } else {
+      packet = incoming
+    }
+    let forward = { post(packet) }
     let time = now()
     if packet.phase == Int64(CGScrollPhase.mayBegin.rawValue),
       contact == nil || contact?.finished != nil
@@ -319,16 +331,8 @@ final class PreviewPageTurn {
       contact = next
       queue.append(next)
     }
-    // A second empty lift can arrive on either side of the last delta.
-    // Don't let it skip a queued pan, leak into a fitted spread or clear
-    // the first lift's recovery state. A new mayBegin has its own boundary.
-    if let contact {
-      if packet.phase == Int64(CGScrollPhase.mayBegin.rawValue) { contact.lifted = false }
-      if packet.phase == Int64(CGScrollPhase.ended.rawValue) {
-        if contact.lifted, packet.x == 0, packet.y == 0 { return }
-        contact.lifted = true
-      }
-    }
+    if packet.phase == Int64(CGScrollPhase.mayBegin.rawValue) { contact?.lifted = false }
+    if packet.phase == Int64(CGScrollPhase.ended.rawValue) { contact?.lifted = true }
     if packet.phase != Int64(CGScrollPhase.changed.rawValue) { contact?.beforeLift = nil }
     guard let contact, packet.phase != 0 || packet.momentum != 0 else {
       forward()

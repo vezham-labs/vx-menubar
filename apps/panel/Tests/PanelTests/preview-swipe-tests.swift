@@ -412,7 +412,8 @@ import Testing
       func scroll(_ amount: Int, phase: Int64 = 0, momentum: Int64 = 0) {
         let packet = ScrollPacket(
           x: vertical ? 0 : amount, y: vertical ? amount : 0, phase: phase, momentum: momentum)
-        receiver.scroll(packet, at: point) { Issue.record("Fitted page received a raw scroll") }
+        receiver.scroll(packet, at: point) { _ in Issue.record("Fitted page received a raw scroll")
+        }
       }
       scroll(0, phase: 1)
       await pages.pending?.value
@@ -450,7 +451,7 @@ import Testing
         ScrollPacket(x: 0, y: 0, phase: end),
       ] {
         if packet.phase == end { time += .milliseconds(ms) }
-        receiver.scroll(packet, at: point) { Issue.record("Unscrollable page bounced") }
+        receiver.scroll(packet, at: point) { _ in Issue.record("Unscrollable page bounced") }
       }
       await pages.pending?.value
     }
@@ -481,7 +482,7 @@ import Testing
         x: vertical ? 0 : delta, y: vertical ? delta : 0, phase: phase, momentum: momentum)
       pages.observe(
         packet, at: CGPoint(x: 150, y: 67),
-        forward: { Issue.record("Fitted spread received a raw scroll") },
+        forward: { _ in Issue.record("Fitted spread received a raw scroll") },
         turn: { _ in Issue.record("Spread also received a discrete turn") })
     }
   }
@@ -825,6 +826,47 @@ import Testing
     }
   }
 
+  @Test(arguments: [true, false])
+  func secondLiftWithMotionUsesOriginalSpreadDeadline(vertical: Bool) async {
+    for resolved in [false, true] {
+      for delay in [199, 200] {
+        let spread = Spread()
+        spread.scroll(0, vertical: vertical, phase: 1)
+        spread.scroll(-60, vertical: vertical, phase: 2)
+        spread.time += .milliseconds(280)
+        spread.scroll(0, vertical: vertical, phase: 4)
+        if resolved { await spread.pages.pending?.value }
+        spread.time += .milliseconds(delay)
+        spread.scroll(-35, vertical: vertical, phase: 4)
+        await spread.pages.pending?.value
+        #expect(spread.selections == (delay < 200 ? [.next] : []))
+      }
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func secondLiftWithMotionStaysInThePan(resolved: Bool) async {
+    let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .scroll })
+    var sent = [ScrollPacket]()
+    let pointer = RemotePointer(
+      gestures: NativeGestureReceiver(
+        pages: pages, deliver: { _ in Issue.record("Unexpected page action") }),
+      bounds: { CGRect(x: 0, y: 0, width: 400, height: 301) },
+      post: { if let packet = RemotePointer.scrollPacket($0) { sent.append(packet) } })
+    pointer.enter(at: 0.5, from: .full)
+    let begin = ScrollPacket(x: 0, y: 0, phase: 1)
+    let motion = ScrollPacket(x: 10, y: -60, phase: 2)
+    let lift = ScrollPacket(x: 0, y: 0, phase: 4)
+    for packet in [begin, motion, lift] { pointer.scroll(packet) }
+    if resolved { await pages.pending?.value }
+    pointer.scroll(ScrollPacket(x: 6, y: -35, phase: 4))
+    if !resolved { #expect(sent.isEmpty) }
+    await pages.pending?.value
+    pointer.release()
+    let extra = ScrollPacket(x: 6, y: -35, phase: resolved ? 0 : 2)
+    #expect(sent == (resolved ? [begin, motion, lift, extra] : [begin, motion, extra, lift]))
+  }
+
   @Test func lateScrollChangesStayBeforeBufferedLiftAndMomentum() async {
     let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .scroll })
     var sent = [CGEvent]()
@@ -854,7 +896,7 @@ import Testing
     var sent = [Int]()
     func scroll(_ x: Int, phase: Int64) {
       pages.observe(
-        ScrollPacket(x: x, y: 0, phase: phase), at: point, forward: { sent.append(x) },
+        ScrollPacket(x: x, y: 0, phase: phase), at: point, forward: { sent.append($0.x) },
         turn: { _ in Issue.record("Unexpected turn") })
     }
     scroll(0, phase: 1)
@@ -904,7 +946,7 @@ import Testing
     ]
     var sent = [ScrollPacket]()
     for packet in pan {
-      receiver.scroll(packet, at: point) { sent.append(packet) }
+      receiver.scroll(packet, at: point) { sent.append($0) }
       await pages.pending?.value
     }
     #expect(sent == pan)
@@ -938,10 +980,10 @@ import Testing
       ScrollPacket(x: -12, y: 0, momentum: 1), ScrollPacket(x: 0, y: 0, momentum: 3),
     ]
     var sent = [ScrollPacket]()
-    for packet in pan.prefix(2) { receiver.scroll(packet, at: point) { sent.append(packet) } }
+    for packet in pan.prefix(2) { receiver.scroll(packet, at: point) { sent.append($0) } }
     await pages.pending?.value
     #expect(sent == Array(pan.prefix(2)))
-    for packet in pan.dropFirst(2) { receiver.scroll(packet, at: point) { sent.append(packet) } }
+    for packet in pan.dropFirst(2) { receiver.scroll(packet, at: point) { sent.append($0) } }
     await pages.pending?.value
     #expect(progress.values.count == 1)
     #expect(sent == pan)
@@ -960,9 +1002,9 @@ import Testing
     var sent = [ScrollPacket]()
     progress.firstWrite = {
       for packet in pan {
-        receiver.scroll(packet, at: point) {
+        receiver.scroll(packet, at: point) { sample in
           #expect(progress.values.last == 1)
-          sent.append(packet)
+          sent.append(sample)
         }
       }
     }
