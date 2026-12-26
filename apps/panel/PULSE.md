@@ -299,6 +299,12 @@ Panel checks power, lid, battery, temperature and the original sleep setting. Th
 
 If both processes stop abruptly, the setting can persist. Keep the Mac open, powered and ventilated until you confirm restoration. Open Pulse and choose **Restore sleep…** if offered. Check other keep-awake apps first. In Terminal, `pmset -g` should show `SleepDisabled 0`. If it still shows 1 and no other app needs it, run `sudo pmset -a disablesleep 0` and verify again. Never share the administrator password.
 
+### Recovery checks on 26 December 2026
+
+With a saved Mac connected, the installed Pulse menu refused to start Low Lag. The Wi-Fi interface for peer-to-peer services stayed up. We verified that normal sleep was enabled. Neither check required administrator approval.
+
+The Low Lag script tests replace interface reads and writes, clock ticks and lease checks with a shell fixture. A failing status command that printed a plausible UP flag previously allowed a pause. The helper now checks the exit status before trusting the flag. Tests cover cancellation, failed reads, expiration, loss of the lease, a partially successful pause, idempotent restoration and three ineffective restore attempts. These tests and the closed-lid simulations leave live administrator and hardware recovery unverified.
+
 ## Operating boundaries
 
 [Low Lag](https://mole.fit/blog/mac-wifi-stutter-awdl) can disrupt other peer-to-peer services and does not guarantee lower latency. Panel checks that Wi-Fi and AWDL are on and Link is neither pairing nor connected. Only an explicit request opens a macOS administrator prompt. A temporary process attempts to restore AWDL on stop, Wi-Fi change, Link pairing or connection, timeout, sleep or exit. Both the dashboard and menu offer recovery while the native sampler warms up. If a helper stops responding, Panel checks AWDL ten seconds after Stop or 90 seconds after a Restore request. If AWDL is down or its state is unknown, Restore becomes available again. Each retry requires confirmation. If the watchdog itself is forcibly killed or hardware disappears, restoration is best effort. Check the **Restore** action when verification fails.

@@ -183,18 +183,29 @@ A separate AppKit test on the sender saw all four generated 95-point scrolls wit
 
 A scroll change and its lift can arrive before Preview finishes resolving the page layout. The receiver now checks for an eligible prepared frame at that point. The 145 ms capture budget and 200 ms cutoff after lift still apply.
 
-We compiled the receiver from `727257b9` into a local harness on the Air. Preview opened a generated 28-page PDF in Two Pages and restored Continuous Scroll afterward. With both transition options enabled, we alternated 22 → 24 and 24 → 22 on both axes. Each pass started with four generated, seven-change swipes at 10 ms intervals and ended with four swipes batched through lift. We checked page colors, white areas and title crops in the same composite samples.
+We compiled the receiver from `727257b9` into a local harness on the Air, using both its built-in screen and a Dell SE2726D. Preview opened a generated 28-page PDF in Two Pages and restored Continuous Scroll afterward. With both transition options enabled, we alternated 22 → 24 and 24 → 22 on both axes. Each pass started with four generated, seven-change swipes at 10 ms intervals and ended with four swipes batched through lift. We checked page colors, white areas and title crops in the same composite samples.
 
-| Sampling marker | Correct destinations | Images | Idle updates | Intervals over budget | Longest update interval |
-| --------------- | -------------------: | -----: | -----------: | --------------------: | ----------------------: |
-| Display link    |                  8/8 |    399 |           42 |                   349 |                66.67 ms |
-| Core Animation  |                  8/8 |    421 |            2 |                   371 |                   50 ms |
+| Sampling marker      | Correct destinations | Images | Idle updates | Intervals over budget | Longest update interval |
+| -------------------- | -------------------: | -----: | -----------: | --------------------: | ----------------------: |
+| Air, display link    |                  8/8 |    399 |           42 |                   349 |                66.67 ms |
+| Air, Core Animation  |                  8/8 |    421 |            2 |                   371 |                   50 ms |
+| Dell, Core Animation |                  8/8 |    446 |          295 |                   564 |                34.73 ms |
 
-No sampled image had a wrong, early or stale label, mixed pages or a white page. Both captures **failed** strict 60 Hz coverage. The Air reported Low Power Mode enabled. We left it unchanged and did not establish causation. These were local receiver tests using generated packets. They do not cover physical input or the installed wireless path.
+No sampled image had a wrong, early or stale label, mixed pages or a white page. All three captures **failed** the common 60 Hz coverage test. The Dell reported a maximum of 144 Hz. The Air reported Low Power Mode enabled. We left it unchanged and did not establish causation. These were local receiver tests using generated packets. They do not cover physical input or the installed wireless path.
 
 For a separate wireless test, both installed copies of Panel showed the existing pair as connected. The sender on the second Air also showed input paused. The first Air sent a 131,093-byte generated text file to the second through the device picker. We checked the name and 128 KB size before accepting. The first Air showed **Delivered** and the second showed **Ready on this Mac** after the receiver validated the transfer digest. We discarded the received test item in Panel and returned the sender to **This Mac**. This did not test saving to disk or sending in the reverse direction.
 
 An 80-packet ICMP check between the Airs had no loss, with a 5.306 ms minimum, 45.070 ms average and 255.247 ms maximum round trip. These are network timings only. The separate encrypted loopback regression interleaves drag, key, reversal, momentum and return events with a multi-chunk file and verifies their order and the received bytes.
+
+##### Wireless follow-up after the address changed
+
+The same saved device was connected again after its Wi-Fi address changed. The second Air sent generated input via the installed Panel pair. Enabling Panel’s temporary Accessibility grant and choosing **Retry input** activated sending. The receiver identified the installed Panel process as the source of pointer movement and both press and release for `x` and `Shift-X`. The opposite edge returned control.
+
+An early scroll test mixed events from the driver and Panel. In the repeat, the app received both vertical ±95-point contacts with begin, change and end from Panel. On the horizontal pass, the app received −60 points, an end, then another −35 points, followed by a full momentum sequence totaling −28 points. The total distance survived, but the arrival order was wrong. Screen Sharing also transforms generated scroll input, so this result does not isolate the cause. A separate attempt to deliver a drag to the test window produced no button or drag events. Physical gestures and drag behavior remain unverified.
+
+The installed receiver still used the earlier signed build. The test captured the generated Preview window, Panel and the sampling marker. The recorded wireless pass used two horizontal and six vertical generated swipes with one 95-point change per contact. All eight reached the intended spread with no sampled white pages or counter errors. The 357 images and 14 explicit idle updates contained 348 intervals over the 60 Hz budget. The longest update interval was 66.66 ms. This recording fails the refresh check and cannot establish the absence of flicker.
+
+Afterward we verified Continuous Scroll, closed the generated document, revoked Panel’s temporary Accessibility approval on the sender and confirmed the pair still showed **Connected**. The saved connection supports file transfer independently of the permission for sending input.
 
 ##### First refresh on 26 December 2026
 
