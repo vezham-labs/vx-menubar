@@ -134,6 +134,22 @@ On 26 December 2026 we checked receiver `05cbe601` on an Air with a Dell SE2726D
 
 With `85c8eed8`, the combined view briefly showed a mismatched counter on 19 → 17 after the 100 ms return on each display. An intermediate build also missed 24 → 26 on the Dell when presentation took 255 ms. Both turns passed in all four final runs. Preview alone continued to draw intermediate counters. The table measures the combined view with the AppKit cover. The largest gap between samples was 66.7 ms, so shorter changes could go undetected. The times measure the decision to request a turn. These tests used generated Link input and exclude physical trackpad, network and subsequent drawing time.
 
+##### Wireless Preview checks on 26 December 2026
+
+We installed and relaunched the notarized Developer ID build from `97358f6e` on the Air. The last receiver change was `05cbe601`. The signature and stapled ticket validated after installation. Both Preview options stayed enabled.
+
+A second MacBook Air generated phased horizontal scroll events in memory and sent them over an authenticated, temporary LinkKit connection on Wi-Fi. A separate instrumented receiver on the updated Air used the release LinkKit and Panel’s Preview logic. Each run turned eight spreads forward and eight back, with four returns from Finder. The PDF was fitted in Two Pages. The Dell was attached to the receiving Air.
+
+| Visible recording | Turns completed | Samples | Turns with flicker | White frames | Latest request after lift |
+| ----------------- | --------------: | ------: | -----------------: | -----------: | ------------------------: |
+| Air, first pass   |           16/16 |     428 |                  1 |            0 |                  109.5 ms |
+| Air, repeat       |           16/16 |     431 |                  0 |            0 |                  112.6 ms |
+| Dell SE2726D      |           16/16 |     537 |                  0 |            0 |                   96.2 ms |
+
+On the first 16 → 18 turn the title lagged for one sample, showed 19, then reached 18. The old spread and title returned for four samples before settling on 18. The first harness checked the focused window on every packet. The other runs moved those checks to swipe boundaries and continued checking app activation. The repeat did not establish the cause of the flicker. All three 22 → 24 turns were clean in the visible recordings.
+
+The longest gaps between visible samples were 66.7 ms on the Air and 55.6 ms on the Dell. Shorter artifacts can go undetected. The 200 ms cutoff applies to the receiver requesting a page after lift. These timings exclude physical gesture recognition and do not measure end-to-end latency. The tests bypassed edge entry, saved pairing and the installed app’s input path. We verified Continuous Scroll separately after the Dell run and closed the generated document.
+
 ##### Release deadline on the Air and Dell
 
 In a vertical run with `e2a8b1cd`, the Dell stayed on 22. The transition was ready 237 ms after lift and Link rejected the request. With `823c2a22`, Link checked 22 → 24 at 1.4 ms, 14 → 16 at 26 ms and 15 → 13 at 18 ms after lift. Preview briefly showed 25 in its own title. The combined recording held 22 until both page colors and the title matched 24 at 778 ms from the first sample. The cutoff applies to requesting the turn. Rendering may take longer.
