@@ -423,6 +423,14 @@ The first five fields identify a turn. Give each reversal or cancellation leg a 
 
 For a fixed refresh rate, append `--refresh-hz 60` (or the measured rate) after all other options. Include a `Frame status` column. Start each turn at zero with a `complete` image. Use ScreenCaptureKit’s display timestamps for every update. Write `idle` only when ScreenCaptureKit explicitly reports an unchanged display. Leave all image measurements empty on that row. Only complete images advance the crop index. Never infer idle rows or repeat pixels to fill a gap.
 
+For the eight alternating turns, run the following from the repository root. Set the rate to the measured refresh rate for the display. Check a common 60 Hz budget separately when comparing screens.
+
+```sh
+swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sync --title-crops crops --require-alternating --refresh-hz 60
+```
+
+This mode checks trials 1 through 8 in order on the same display and OS version. Each trial uses the gesture `turn`. Repeat `next`, `previous`, `down`, `up` twice, alternating 22 → 24 and 24 → 22. Keep recording for at least 200 ms after both the destination spread and its title appear. This observation period is separate from the input deadline, which still starts when the fingers lift. A truncated run, an unexpected direction or an early stop fails even if every saved counter looks correct.
+
 The checker reports image intervals separately from refresh intervals. It returns 2 for missing updates longer than one refresh plus 0.25 ms of timestamp jitter, unsupported statuses, repeated timestamps or malformed idle rows. Check each recorded turn from before the gesture to after the counter settles. The checker cannot detect missing time outside those boundaries.
 
 To verify the page numbers independently from saved title crops, run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sync --title-crops crops`. This mode is for the 28-page color fixture with recorded selections from 10 through 27. Use one directory per display and recording.

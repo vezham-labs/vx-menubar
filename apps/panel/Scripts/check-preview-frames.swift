@@ -212,15 +212,20 @@ if arguments.count >= 4, arguments[arguments.count - 2] == "--refresh-hz" {
 }
 let sequence = arguments.last == "--require-sequence"
 let returns = arguments.last == "--require-returns"
-let fullRun = sequence || returns
+let alternating = arguments.last == "--require-alternating"
+let fullRun = sequence || returns || alternating
+let trials = alternating ? 1..<9 : 0..<16
 let args = Array(arguments.dropLast(fullRun ? 1 : 0))
 let useCrops = args.count == 5 && args[3] == "--title-crops"
 let checkSync = (args.count == 3 || useCrops) && args[2] == "--check-spread-sync"
 guard fullRun ? useCrops && checkSync : args.count == 2 || checkSync else {
   print(
-    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync [--title-crops directory [--require-sequence | --require-returns]]] [--refresh-hz rate]"
+    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync [--title-crops directory [--require-sequence | --require-returns | --require-alternating]]] [--refresh-hz rate]"
   )
   exit(2)
+}
+if alternating && refreshRate == nil {
+  invalid("The alternating fixture requires --refresh-hz after --require-alternating")
 }
 let file = URL(fileURLWithPath: args[1])
 var titles = useCrops ? TitleCrops(folder: URL(fileURLWithPath: args[4])) : nil
@@ -259,8 +264,8 @@ for (index, row) in frames.rows.enumerated() {
   else { invalid("Invalid sample at row \(index + 2)") }
 
   if fullRun {
-    guard let trial = Int(key[3]), trial >= 0, trial < 16,
-      trial == (lastTrial ?? -1) + 1 || trial == lastTrial,
+    guard let trial = Int(key[3]), trials.contains(trial),
+      trial == (lastTrial.map { $0 + 1 } ?? trials.lowerBound) || trial == lastTrial,
       trial == lastTrial || ms == 0
     else { invalid("Out-of-order fixture trial or missing initial timestamp at row \(index + 2)") }
     lastTrial = trial
@@ -321,15 +326,21 @@ for (index, row) in frames.rows.enumerated() {
 // A stopped recorder can leave a clean prefix. Validate the whole
 // ordered fixture and keep the display, version and gesture fixed.
 if fullRun {
-  guard turns.count == 16, let first = turns.keys.first(where: { $0[3] == "0" }) else {
-    invalid("Expected all sixteen fixture legs in one recording")
+  guard turns.count == trials.count,
+    let first = turns.keys.first(where: { $0[3] == String(trials.lowerBound) })
+  else {
+    invalid("Expected all \(trials.count) fixture legs in one recording")
   }
   let pairs = [(22, 24), (23, 25), (24, 22), (25, 23)]
-  for trial in 0..<16 {
+  for trial in trials {
     var key = first
     key[3] = String(trial)
     let expected: (Int, Int)
-    if returns {
+    if alternating {
+      key[1] = ["next", "previous", "down", "up"][(trial - 1) % 4]
+      key[4] = "turn"
+      expected = trial.isMultiple(of: 2) ? (24, 22) : (22, 24)
+    } else if returns {
       let (origin, destination) = pairs[(trial / 2) % pairs.count]
       let outward = trial.isMultiple(of: 2)
       expected = outward ? (origin, destination) : (destination, origin)
@@ -344,6 +355,13 @@ if fullRun {
     }
     guard let turn = turns[key], (turn.start, turn.target) == expected, turn.frameCount >= 2
     else { invalid("Missing or incorrect fixture turn \(trial)") }
+    // vx-bot/NOTE: Ending on the first correct image can hide a return to the old
+    // counter. Require a further 200 ms of measured updates, including genuine idle ticks.
+    if alternating, let label = turn.labelTime, let spread = turn.spreadTime,
+      turn.lastUpdate - max(label, spread) < 200
+    {
+      invalid("Fixture turn \(trial) ended before the destination settled for 200 ms")
+    }
   }
 }
 
