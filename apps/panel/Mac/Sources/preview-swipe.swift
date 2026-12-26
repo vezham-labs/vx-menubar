@@ -100,6 +100,7 @@ final class PreviewPageTurn {
     var swipe = PreviewSwipe()
     var route: PreviewNavigation?
     var buffer = [() -> Void]()
+    var bufferedLift: Int?
     var direction: PreviewSwipe.Direction?
     var requested: PreviewSwipe.Direction?
     var trackingSpread: Bool {
@@ -304,7 +305,18 @@ final class PreviewPageTurn {
     }
     if packet.momentum == 0 {
       guard contact.finished == nil else {
-        forward()
+        // A final finger delta can arrive after lift. Never let it lead
+        // the buffered pan or bounce a spread that has claimed the swipe.
+        // Preserve the decision and deadline at lift. A pan already sent
+        // to AppKit cannot be reordered, so keep forwarding its motion.
+        if packet.phase != Int64(CGScrollPhase.changed.rawValue) {
+          forward()
+        } else if let lift = contact.bufferedLift, contact.buffer.indices.contains(lift) {
+          contact.buffer.insert(forward, at: lift)
+          contact.bufferedLift = lift + 1
+        } else if case .scroll = contact.route, contact.buffer.isEmpty {
+          forward()
+        }
         return
       }
       contact.direction = contact.swipe.update(
@@ -323,6 +335,9 @@ final class PreviewPageTurn {
     // Keep the original events until Preview accepts the first position.
     // If the layout changed during the probe, the gesture is still a pan.
     if !contact.tracking {
+      if packet.phase == Int64(CGScrollPhase.ended.rawValue) {
+        contact.bufferedLift = contact.buffer.count
+      }
       contact.buffer.append(forward)
       if contact.axis == nil && contact.swipe.hasMotion {
         contact.axis = contact.swipe.isVertical ? .vertical : .horizontal
@@ -393,6 +408,7 @@ final class PreviewPageTurn {
       }
       guard valid(item) else {
         if item.triedPreload { transition.discardPreload() }
+        item.buffer.removeAll()
         queue.removeFirst()
         continue
       }

@@ -380,16 +380,22 @@ final class RemotePointer {
   }
 
   func scroll(_ packet: ScrollPacket) {
-    guard active, let event = packet.event(source: source) else { return }
-    if packet.phase != 0 || packet.momentum != 0 { scrollEnd = packet.interruption }
-    event.location = cursor.point
-    event.flags = keyboard.flags
-    if cursor.buttons.isEmpty && keyboard.flags.isEmpty {
-      gestures.scroll(packet, at: cursor.point) { [post] in
-        post(event)
-      }
+    guard active, packet.canForward else { return }
+    let point = cursor.point
+    let flags = keyboard.flags
+    // Preview may buffer, reorder or consume a contact. Timestamp events
+    // in delivery order and interrupt only streams that reached macOS.
+    let forward = { [weak self] in
+      guard let self, self.active, let event = packet.event(source: self.source) else { return }
+      if packet.phase != 0 || packet.momentum != 0 { self.scrollEnd = packet.interruption }
+      event.location = point
+      event.flags = flags
+      self.post(event)
+    }
+    if cursor.buttons.isEmpty && flags.isEmpty {
+      gestures.scroll(packet, at: point, forward: forward)
     } else {
-      post(event)
+      forward()
     }
   }
 

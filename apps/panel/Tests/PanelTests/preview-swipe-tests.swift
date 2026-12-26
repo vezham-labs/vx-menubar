@@ -735,6 +735,90 @@ import Testing
     }
   }
 
+  @Test(arguments: [false, true])
+  func lateScrollChangeCannotBounceAFittedSpread(afterLayout: Bool) async {
+    let spread = Spread()
+    spread.scroll(0, phase: 1)
+    spread.scroll(-60, phase: 2)
+    spread.scroll(0, phase: 4)
+    if afterLayout { await spread.pages.pending?.value }
+    spread.scroll(-35, phase: 2)
+    spread.scroll(0, momentum: 1)
+    spread.scroll(-28, momentum: 2)
+    spread.scroll(0, momentum: 3)
+    await spread.pages.pending?.value
+    spread.scroll(100, phase: 1)
+    spread.scroll(0, phase: 4)
+    await spread.pages.pending?.value
+    #expect(spread.selections == [.next, .previous])
+  }
+
+  @Test func lateScrollChangesStayBeforeBufferedLiftAndMomentum() async {
+    let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .scroll })
+    var sent = [CGEvent]()
+    let pointer = RemotePointer(
+      gestures: NativeGestureReceiver(
+        pages: pages, deliver: { _ in Issue.record("Unexpected turn") }),
+      bounds: { CGRect(x: 0, y: 0, width: 400, height: 301) },
+      post: { sent.append($0) })
+    pointer.enter(at: 0.5, from: .full)
+    sent.removeAll()
+    let pan = [
+      ScrollPacket(x: 0, y: 0, phase: 1), ScrollPacket(x: -60, y: 0, phase: 2),
+      ScrollPacket(x: -30, y: 0, phase: 2), ScrollPacket(x: -5, y: 0, phase: 2),
+      ScrollPacket(x: 0, y: 0, phase: 4), ScrollPacket(x: 0, y: 0, momentum: 1),
+      ScrollPacket(x: -28, y: 0, momentum: 2), ScrollPacket(x: 0, y: 0, momentum: 3),
+    ]
+    for index in [0, 1, 4, 2, 3, 5, 6, 7] { pointer.scroll(pan[index]) }
+    #expect(sent.isEmpty)
+    await pages.pending?.value
+    pointer.release()
+    #expect(sent.compactMap(RemotePointer.scrollPacket) == pan)
+    #expect(sent.map(\.timestamp) == sent.map(\.timestamp).sorted())
+  }
+
+  @Test func lateScrollChangePreservesDeliveredPansAndIndependentWheelInput() async {
+    let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .scroll })
+    var sent = [Int]()
+    func scroll(_ x: Int, phase: Int64) {
+      pages.observe(
+        ScrollPacket(x: x, y: 0, phase: phase), at: point, forward: { sent.append(x) },
+        turn: { _ in Issue.record("Unexpected turn") })
+    }
+    scroll(0, phase: 1)
+    scroll(-60, phase: 2)
+    scroll(0, phase: 4)
+    await pages.pending?.value
+    #expect(sent == [0, -60, 0])
+    scroll(-35, phase: 2)
+    scroll(10, phase: 0)
+    #expect(sent == [0, -60, 0, -35, 10])
+  }
+
+  @Test func lateScrollChangeCannotReopenAnExpiredOrConsumedContact() async {
+    for delay in [0, 200] {
+      var time = start
+      var turns = 0
+      let pages = PreviewPageTurn(
+        now: { time }, active: { 12 }, navigation: { _, _ in .fittedPage })
+      var sent = [CGEvent]()
+      let pointer = RemotePointer(
+        gestures: NativeGestureReceiver(pages: pages, deliver: { _ in turns += 1 }),
+        bounds: { CGRect(x: 0, y: 0, width: 400, height: 301) },
+        post: { sent.append($0) })
+      pointer.enter(at: 0.5, from: .full)
+      sent.removeAll()
+      pointer.scroll(ScrollPacket(x: 0, y: 95, phase: 1))
+      pointer.scroll(ScrollPacket(x: 0, y: 0, phase: 4))
+      time += .milliseconds(delay)
+      pointer.scroll(ScrollPacket(x: 0, y: 35, phase: 2))
+      await pages.pending?.value
+      pointer.release()
+      #expect(sent.isEmpty)
+      #expect(turns == (delay == 0 ? 1 : 0))
+    }
+  }
+
   @Test func smallSidewaysDriftDoesNotClaimAVerticalPan() async {
     let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .page })
     let receiver = NativeGestureReceiver(
