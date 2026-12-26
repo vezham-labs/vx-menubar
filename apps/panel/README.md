@@ -246,6 +246,8 @@ pnpm nx run panel:format
 pnpm nx run-many -t lint typecheck test build -p panel --parallel=1
 ```
 
+Panel runs its Swift tests serially. AppKit layout tests can occupy the main thread long enough to delay pinch delivery and Pulse callbacks past their test deadlines. LinkKit and DisplayKit keep their default test scheduling. Build concurrency stays at four jobs.
+
 Run native verification on macOS. The inherited Linux workspace jobs skip native tasks. Run `PANEL_PREVIEWS="$PWD/dist" pnpm nx run panel:test` to render the main and Link views in light and dark mode. The optional preview test uses ScreenCaptureKit to capture only its own windows over a colored test pattern. Check that the labels fit, handles stay hidden at rest, and the menu stays anchored when switching views. ScreenCaptureKit can render the desktop material as a solid color when limited to the test process. Check the running app for background softness between controls and the shadow around the footer. The PNGs can contain device names and stay under the ignored `dist` directory.
 
 To check for flicker on an external display, open **This Mac** on the Mac driving the monitor. Record brightness and contrast, then drag each slider back and forth above the dimming threshold. Watch the display name and the blue display icon through release and the next hardware update. Both should stay enabled. Ignore the hover chevron and slider thumb. Restore the starting levels and verify them from the paired Mac when available. The remote slider alone does not exercise the local display icon.

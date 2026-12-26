@@ -20,12 +20,14 @@ final class LocalKeys: PeerSecrets {
 }
 
 @MainActor
-private func waitForLink(_ predicate: () -> Bool) async throws {
+private func waitForLink(
+  sourceLocation: SourceLocation = #_sourceLocation, _ predicate: () -> Bool
+) async throws {
   for _ in 0..<120 {
     if predicate() { return }
     try await Task.sleep(for: .milliseconds(50))
   }
-  try #require(predicate())
+  try #require(predicate(), sourceLocation: sourceLocation)
 }
 
 @Test @MainActor func twoMacsWithIndependentOutputs() async throws {
@@ -432,6 +434,10 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
 }
 
 @Test @MainActor func transferRequiresTwoPeopleToApproveAndDiesWithThePair() async throws {
+  let suite = "link.transfer." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  var secure = true
   let id = UUID()
   var listener: Channel?
   let key = Channel.makeCode()
@@ -450,7 +456,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
         try channel.connect(host: "127.0.0.1", code: key, port: port)
       }
     }
-    return LinkModel(storage: store, pool: pool)
+    return LinkModel(defaults: defaults, storage: store, pool: pool, secureInput: { secure })
   }
   let mini = try computer(receiving: true)
   let air = try computer(receiving: false)
@@ -467,7 +473,16 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   let item = SharedItem(kind: .file, name: "Example.bin", data: Data(repeating: 255, count: 123456))
   var reviews = 0
   air.presentTransfer = { reviews += 1 }
-  sender.prepare(reviewAfterPicking: true) { item }
+  // The host may have a password field focused. Exercise both states
+  // on the same live loopback connection without touching system settings.
+  #expect(
+    !sender.prepare(reviewAfterPicking: true) {
+      Issue.record("Secure Input must prevent loading a file")
+      return item
+    })
+  #expect(sender.ready && reviews == 0 && receiver.offer == nil)
+  secure = false
+  try #require(sender.prepare(reviewAfterPicking: true) { item })
   try await waitForLink { sender.prepared != nil }
   #expect(reviews == 1)
   #expect(air.targetMac == id && air.attention == [id])
@@ -481,7 +496,8 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   #expect(receiver.receivedItem?.data == item.data)
   receiver.cancel()
   sender.cancel()
-  receiver.prepare { SharedItem(kind: .text, name: "Note.txt", data: Data("Note".utf8)) }
+  let note = SharedItem(kind: .text, name: "Note.txt", data: Data("Note".utf8))
+  try #require(receiver.prepare { note })
   try await waitForLink { receiver.prepared != nil }
   receiver.offerPrepared()
   try await waitForLink { sender.phase == .pending }
@@ -489,7 +505,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   try await waitForLink { receiver.phase == .cancelled }
   #expect(sender.receivedItem == nil)
   receiver.cancel()
-  sender.prepare { item }
+  try #require(sender.prepare { item })
   try await waitForLink { sender.prepared != nil }
   #expect(reviews == 1)
   sender.offerPrepared()
