@@ -9,6 +9,7 @@ struct Turn {
   var last: Int?
   var reached = false
   var elapsed = -1.0
+  var lastUpdate = -1.0
   var counterErrors = 0
   var whiteFrames = 0
   var spreadTime: Double?
@@ -194,15 +195,24 @@ struct TitleCrops {
   }
 }
 
-let sequence = CommandLine.arguments.last == "--require-sequence"
-let returns = CommandLine.arguments.last == "--require-returns"
+var arguments = CommandLine.arguments
+var refreshRate: Double?
+if arguments.count >= 4, arguments[arguments.count - 2] == "--refresh-hz" {
+  guard let hz = Double(arguments.last!), (1...1000).contains(hz) else {
+    invalid("Expected a refresh rate between 1 and 1000 Hz")
+  }
+  refreshRate = hz
+  arguments.removeLast(2)
+}
+let sequence = arguments.last == "--require-sequence"
+let returns = arguments.last == "--require-returns"
 let fullRun = sequence || returns
-let args = Array(CommandLine.arguments.dropLast(fullRun ? 1 : 0))
+let args = Array(arguments.dropLast(fullRun ? 1 : 0))
 let useCrops = args.count == 5 && args[3] == "--title-crops"
 let checkSync = (args.count == 3 || useCrops) && args[2] == "--check-spread-sync"
 guard fullRun ? useCrops && checkSync : args.count == 2 || checkSync else {
   print(
-    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync [--title-crops directory [--require-sequence | --require-returns]]]"
+    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync [--title-crops directory [--require-sequence | --require-returns]]] [--refresh-hz rate]"
   )
   exit(2)
 }
@@ -212,7 +222,8 @@ let keys = ["Display", "Scenario", "Version", "Trial", "Gesture"]
 let measures = [
   "Page at start", "Page expected", "Elapsed ms", "Title match", "Left white %", "Right white %",
 ]
-let fields = keys + measures + (checkSync ? ["Left red mean", "Right red mean"] : [])
+let colors = checkSync ? ["Left red mean", "Right red mean"] : []
+let fields = keys + measures + colors + (refreshRate == nil ? [] : ["Frame status"])
 let frames: DataFrame
 do {
   frames = try DataFrame(
@@ -228,6 +239,9 @@ guard !frames.rows.isEmpty, Set(fields).isSubset(of: frames.columns.map(\.name))
 var turns: [[String]: Turn] = [:]
 var largestGap = 0.0
 var lastTrial: Int?
+var idleCount = 0
+var longestInterval = 0.0
+var gaps = 0
 for (index, row) in frames.rows.enumerated() {
   let key = keys.compactMap { row[$0] as? String }
   func number(_ field: String) -> Double? { (row[field] as? String).flatMap(Double.init) }
@@ -235,10 +249,8 @@ for (index, row) in frames.rows.enumerated() {
   guard key.count == keys.count, !key.contains(""),
     let start = page("Page at start"), let target = page("Page expected"),
     min(start, target) > 0, start != target,
-    let ms = number("Elapsed ms"), ms.isFinite, ms >= 0,
-    let left = number("Left white %"), let right = number("Right white %"),
-    (0...100).contains(left), (0...100).contains(right)
-  else { invalid("Invalid sample or unrecognized title at row \(index + 2)") }
+    let ms = number("Elapsed ms"), ms.isFinite, ms >= 0
+  else { invalid("Invalid sample at row \(index + 2)") }
 
   if fullRun {
     guard let trial = Int(key[3]), trial >= 0, trial < 16,
@@ -248,6 +260,33 @@ for (index, row) in frames.rows.enumerated() {
     lastTrial = trial
   }
   var turn = turns[key] ?? Turn(start: start, target: target)
+  if let refreshRate {
+    guard let status = row["Frame status"] as? String,
+      turn.start == start, turn.target == target, ms > turn.lastUpdate,
+      turn.lastUpdate >= 0 || ms == 0
+    else { invalid("Inconsistent refresh timeline at row \(index + 2)") }
+    if turn.lastUpdate >= 0 {
+      let interval = ms - turn.lastUpdate
+      longestInterval = max(longestInterval, interval)
+      // Allow submillisecond timestamp jitter, never a second refresh.
+      if interval > 1000 / refreshRate + 0.25 { gaps += 1 }
+    }
+    turn.lastUpdate = ms
+    if status == "idle" {
+      let pixels = ["Title match", "Left white %", "Right white %"] + colors
+      guard turn.frameCount > 0, pixels.allSatisfy({ row[$0] == nil }) else {
+        invalid("Idle refresh must follow an image and contain no pixels at row \(index + 2)")
+      }
+      idleCount += 1
+      turns[key] = turn
+      continue
+    }
+    guard status == "complete" else { invalid("Invalid frame status at row \(index + 2)") }
+  }
+  guard let left = number("Left white %"), let right = number("Right white %"),
+    (0...100).contains(left), (0...100).contains(right)
+  else { invalid("Invalid sample or unrecognized title at row \(index + 2)") }
+
   let measured = titles?.read(
     trial: key[3], frame: turn.frameCount, annotated: row["Title match"] as? String)
   guard let label = measured ?? page("Title match"), label > 0 else {
@@ -302,7 +341,11 @@ if fullRun {
 titles?.report()
 let groups = Dictionary(grouping: turns, by: { $0.key[0] })
 let gap = largestGap.formatted(.number.precision(.fractionLength(1)))
-print("\(frames.rows.count) samples in \(turns.count) turns. Longest gap \(gap) ms.")
+if refreshRate != nil {
+  let interval = longestInterval.formatted(.number.precision(.fractionLength(2)))
+  print("\(idleCount) idle refreshes. Longest update interval \(interval) ms. Gaps: \(gaps).")
+}
+print("\(frames.rows.count - idleCount) samples in \(turns.count) turns. Longest image interval \(gap) ms.")
 var failed = false
 for display in groups.keys.sorted() {
   let captures = groups[display, default: []].map(\.value)
@@ -341,4 +384,5 @@ for display in groups.keys.sorted() {
     if stale.count + ahead + mixed + wrongSides + missed > 0 { failed = true }
   }
 }
+if gaps > 0 { invalid("Refresh timeline has \(gaps) gaps") }
 exit(failed ? 1 : 0)

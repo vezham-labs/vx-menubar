@@ -298,6 +298,10 @@ Display,Scenario,Version,Trial,Gesture,Page at start,Page expected,Elapsed ms,Ti
 
 The first five fields identify a turn. Give each reversal or cancellation leg a distinct key. Include the starting label, then use increasing display timestamps relative to the turn start. Leave an unreadable title empty. The checker exits with 2 for invalid data or a missing start, 1 for an unexpected counter, a return to the old number, a white page or an incorrect final number, and 0 for a clean sample sequence. Check page colors separately. Sampling gaps can hide brief changes.
 
+For a fixed refresh rate, append `--refresh-hz 60` (or the measured rate) after all other options. Include a `Frame status` column. Start each turn at zero with a `complete` image. Use ScreenCaptureKit’s display timestamps for every update. Write `idle` only when ScreenCaptureKit explicitly reports an unchanged display. Leave all image measurements empty on that row. Only complete images advance the crop index. Never infer idle rows or repeat pixels to fill a gap.
+
+The checker reports image intervals separately from refresh intervals. It returns 2 for missing updates longer than one refresh plus 0.25 ms of timestamp jitter, unsupported statuses, repeated timestamps or malformed idle rows. Check each recorded turn from before the gesture to after the counter settles. The checker cannot detect missing time outside those boundaries.
+
 To verify the page numbers independently from saved title crops, run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sync --title-crops crops`. This mode is for the 28-page color fixture with recorded selections from 10 through 27. Use one directory per display and recording.
 
 - Save unmodified, equal-sized 8-bit grayscale PGM crops in binary P5 format with a three-line header. Use the same title region and color channel for samples and references.
