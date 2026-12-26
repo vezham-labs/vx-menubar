@@ -37,6 +37,23 @@ struct PreviewSwipe {
     return position(verticalPaging: verticalPaging, current: delta < 0 ? .next : .previous) != nil
   }
 
+  // A delayed final sample may finish a deliberate approach. It cannot
+  // start a gesture, reverse it or qualify for the short-flick threshold.
+  func completing(_ packet: ScrollPacket, at lift: ContinuousClock.Instant, verticalPaging: Bool)
+    -> Direction?
+  {
+    let distance = verticalPaging ? y : x
+    let extra = verticalPaging ? packet.y : packet.x
+    guard abs(distance) == (verticalPaging ? vertical : horizontal),
+      extra != 0, extra.signum() == distance.signum(),
+      approachingTurn(verticalPaging: verticalPaging),
+      position(verticalPaging: verticalPaging, current: nil) == nil
+    else { return nil }
+    var extended = self
+    _ = extended.update(packet, now: lift)
+    return extended.position(verticalPaging: verticalPaging, current: nil)
+  }
+
   mutating func update(
     _ packet: ScrollPacket, now: ContinuousClock.Instant = .now, verticalPaging: Bool = false,
     trackingSpread: Bool = false, shown: Direction? = nil
@@ -101,6 +118,8 @@ final class PreviewPageTurn {
     var route: PreviewNavigation?
     var buffer = [() -> Void]()
     var bufferedLift: Int?
+    var beforeLift: PreviewSwipe?
+    var lateTurn: PreviewSwipe.Direction?
     var direction: PreviewSwipe.Direction?
     var requested: PreviewSwipe.Direction?
     var trackingSpread: Bool {
@@ -299,26 +318,17 @@ final class PreviewPageTurn {
       contact = next
       queue.append(next)
     }
+    if packet.phase != Int64(CGScrollPhase.changed.rawValue) { contact?.beforeLift = nil }
     guard let contact, packet.phase != 0 || packet.momentum != 0 else {
       forward()
       return
     }
     if packet.momentum == 0 {
       guard contact.finished == nil else {
-        // A final finger delta can arrive after lift. Never let it lead
-        // the buffered pan or bounce a spread that has claimed the swipe.
-        // Preserve the decision and deadline at lift. A pan already sent
-        // to AppKit cannot be reordered, so keep forwarding its motion.
-        if packet.phase != Int64(CGScrollPhase.changed.rawValue) {
-          forward()
-        } else if let lift = contact.bufferedLift, contact.buffer.indices.contains(lift) {
-          contact.buffer.insert(forward, at: lift)
-          contact.bufferedLift = lift + 1
-        } else if case .scroll = contact.route, contact.buffer.isEmpty {
-          forward()
-        }
+        afterLift(packet, for: contact, forward: forward)
         return
       }
+      let prior = contact.swipe
       contact.direction = contact.swipe.update(
         packet, now: time, verticalPaging: contact.axis == .vertical,
         trackingSpread: contact.trackingSpread, shown: contact.requested)
@@ -326,6 +336,12 @@ final class PreviewPageTurn {
         && packet.phase != Int64(CGScrollPhase.changed.rawValue)
       {
         contact.finished = time
+        if packet.phase == Int64(CGScrollPhase.ended.rawValue), packet.x == 0, packet.y == 0,
+          !contact.background, contact.direction == nil, contact.requested == nil,
+          contact.axis != nil
+        {
+          contact.beforeLift = prior
+        }
       }
     }
     if case .scroll = contact.route, contact.buffer.isEmpty {
@@ -370,6 +386,37 @@ final class PreviewPageTurn {
     pending = Task { [weak self] in await self?.drain() }
   }
 
+  // Never let a late delta lead a buffered pan or bounce a fitted spread.
+  private func afterLift(
+    _ packet: ScrollPacket, for contact: Contact, forward: @escaping () -> Void
+  ) {
+    guard packet.phase == Int64(CGScrollPhase.changed.rawValue) else {
+      forward()
+      return
+    }
+    if let lift = contact.bufferedLift, contact.buffer.indices.contains(lift) {
+      contact.buffer.insert(forward, at: lift)
+      contact.bufferedLift = lift + 1
+    } else if case .scroll = contact.route, contact.buffer.isEmpty {
+      // AppKit has already received this pan. Preserve its remaining motion.
+      forward()
+      return
+    }
+    guard let prior = contact.beforeLift, let lift = contact.finished else { return }
+    contact.beforeLift = nil
+    guard
+      let direction = prior.completing(
+        packet, at: lift, verticalPaging: contact.axis == .vertical), valid(contact)
+    else { return }
+    contact.lateTurn = direction
+    // Layout may have already resolved the short contact. Only a fitted
+    // spread can reuse its original AX target, which Show revalidates.
+    if case .spread = contact.route, pending == nil, queue.isEmpty {
+      queue.append(contact)
+      pending = Task { [weak self] in await self?.drain() }
+    }
+  }
+
   private func canStage(_ item: Contact) -> Bool {
     guard let end = item.finished else { return item.approaching }
     // A network read can deliver the lift before the staging task runs.
@@ -409,6 +456,7 @@ final class PreviewPageTurn {
       guard valid(item) else {
         if item.triedPreload { transition.discardPreload() }
         item.buffer.removeAll()
+        item.beforeLift = nil
         queue.removeFirst()
         continue
       }
@@ -433,6 +481,10 @@ final class PreviewPageTurn {
         guard item.finished != nil else { return }
         if let direction = item.direction { item.turn(direction) }
       case .spread(let window, let show):
+        if let direction = item.lateTurn {
+          item.direction = direction
+          item.lateTurn = nil
+        }
         let target =
           item.background
           ? nil

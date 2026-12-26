@@ -753,6 +753,54 @@ import Testing
     #expect(spread.selections == [.next, .previous])
   }
 
+  @Test(arguments: [false, true])
+  func lateScrollChangeCompletesSlowSpreadWithinOriginalDeadline(resolved: Bool) async {
+    for vertical in [false, true] {
+      for sign in [-1, 1] {
+        let spread = Spread()
+        spread.scroll(0, vertical: vertical, phase: 1)
+        spread.scroll(sign * 60, vertical: vertical, phase: 2)
+        spread.time += .milliseconds(280)
+        spread.scroll(0, vertical: vertical, phase: 4)
+        if resolved { await spread.pages.pending?.value }
+        #expect(spread.selections.isEmpty)
+        spread.time += .milliseconds(35)
+        spread.scroll(sign * 35, vertical: vertical, phase: 2)
+        spread.scroll(sign * 35, vertical: vertical, phase: 2)
+        spread.scroll(0, momentum: 1)
+        spread.scroll(sign * 28, vertical: vertical, momentum: 2)
+        spread.scroll(0, momentum: 3)
+        await spread.pages.pending?.value
+        #expect(spread.selections == [sign < 0 ? .next : .previous])
+      }
+    }
+  }
+
+  @Test func lateScrollChangeCannotReviveDiscardedOrReversedMotion() async {
+    enum Boundary: CaseIterable {
+      case expired, cancelled, focus, reversal, crossedAxis, momentum, small, expiredInQueue
+    }
+    for boundary in Boundary.allCases {
+      let spread = Spread()
+      spread.scroll(0, phase: 1)
+      spread.scroll(boundary == .small ? -10 : -60, phase: 2)
+      spread.time += .milliseconds(280)
+      spread.scroll(0, phase: boundary == .cancelled ? 8 : 4)
+      await spread.pages.pending?.value
+      switch boundary {
+      case .expired: spread.time += .milliseconds(200)
+      case .focus: spread.owner = nil
+      case .momentum: spread.scroll(0, momentum: 1)
+      default: break
+      }
+      spread.scroll(
+        boundary == .reversal ? 180 : -90, vertical: boundary == .crossedAxis, phase: 2)
+      if boundary == .expiredInQueue { spread.time += .milliseconds(200) }
+      await spread.pages.pending?.value
+      #expect(spread.selections.isEmpty, "Unexpected turn at \(boundary)")
+    }
+  }
+
   @Test func lateScrollChangesStayBeforeBufferedLiftAndMomentum() async {
     let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .scroll })
     var sent = [CGEvent]()
