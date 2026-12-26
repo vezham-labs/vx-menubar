@@ -1,0 +1,82 @@
+import Foundation
+import Testing
+
+@testable import Panel
+
+@Suite(.serialized)
+struct PulseLowLagScriptTests {
+  // Exercise the helper's actual lease and exit traps. Only the shell fixture can change state.
+  private static let fixture = #"""
+    exec 3>&1
+    up=1
+    ticks=0
+    case "$SCENARIO" in off|recover|noEffect) up=0 ;; esac
+    lease_alive() {
+      case "$SCENARIO" in
+        cancelled) return 1 ;;
+        lease) [ "$ticks" -eq 0 ] ;;
+        *) return 0 ;;
+      esac
+    }
+    clock_tick() {
+      ticks=$((ticks+1))
+      if [ "$ticks" -gt 905 ]; then exit 2; fi
+    }
+    interface() {
+      [ "$1" = awdl0 ] || exit 3
+      case "${2-}" in
+        down)
+          printf 'down\n' >&3
+          up=0
+          [ "$SCENARIO" != partial ] ;;
+        up)
+          printf 'up at %s\n' "$ticks" >&3
+          if [ "$SCENARIO" != noEffect ]; then up=1; fi ;;
+        "")
+          if [ "$up" = 1 ]; then printf 'awdl0: flags=8863<UP,BROADCAST>\n'
+          else printf 'awdl0: flags=8862<BROADCAST>\n'; fi
+          [ "$SCENARIO" != failedRead ] ;;
+        *) exit 4 ;;
+      esac
+    }
+    """#
+
+  private func run(_ scenario: String, recovery: Bool = false) throws -> [String] {
+    let command = PulseWatchdog.command(parent: 101, lease: 202, restoreOnly: recovery)
+      .replacingOccurrences(of: "/sbin/ifconfig", with: "interface")
+      .replacingOccurrences(of: "/bin/sleep", with: "clock_tick")
+      .replacingOccurrences(of: "kill -0", with: "lease_alive")
+    let checked = command.replacingOccurrences(of: "/usr/bin/grep", with: "")
+      .replacingOccurrences(of: "/dev/null", with: "")
+    try #require(!checked.contains("/") && !checked.contains("kill") && !checked.contains("PATH="))
+    let job = Process()
+    job.executableURL = URL(filePath: "/bin/sh")
+    job.environment = ["SCENARIO": scenario, "LC_ALL": "C", "PATH": "/dev/null"]
+    job.arguments = ["-c", Self.fixture + "\n" + command]
+    let pipe = Pipe()
+    job.standardInput = FileHandle.nullDevice
+    job.standardOutput = pipe
+    try job.run()
+    let data = try pipe.fileHandleForReading.readToEnd() ?? Data()
+    job.waitUntilExit()
+    try #require(job.terminationStatus == 0)
+    return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+  }
+
+  @Test(arguments: ["off", "failedRead", "cancelled"])
+  func skipsUnverifiedStarts(_ scenario: String) throws {
+    #expect(try run(scenario).isEmpty)
+  }
+
+  @Test func restoresOnLeaseLossTimeoutAndPartialFailure() throws {
+    #expect(try run("lease") == ["down", "up at 1", "restored"])
+    #expect(try run("timeout") == ["down", "up at 900", "restored"])
+    #expect(try run("partial") == ["down", "up at 0", "restored"])
+  }
+
+  @Test func restoreNeverPausesAndVerifiesActualState() throws {
+    #expect(try run("alreadyUp", recovery: true) == ["restored"])
+    #expect(try run("recover", recovery: true) == ["up at 0", "restored"])
+    #expect(try run("noEffect", recovery: true) == ["up at 0", "up at 1", "up at 2", "retry"])
+  }
+}

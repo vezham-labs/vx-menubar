@@ -119,13 +119,16 @@ final class PulseWatchdog: PulseLidSession {
 
   // vx-bot/NOTE: Fixed privileged operations only. The two interpolations are
   // kernel-issued process IDs, never options, interface names or user text.
-  static func command(parent: pid_t, lease: pid_t, restoreOnly: Bool) -> String {
+  nonisolated static func command(parent: pid_t, lease: pid_t, restoreOnly: Bool) -> String {
     precondition(parent > 1 && lease > 1)
     let preamble = """
       set -u
       exec 2>/dev/null
       alive() { kill -0 \(parent) && kill -0 \(lease); }
-      is_up() { /sbin/ifconfig awdl0 | /usr/bin/grep -Eq '^awdl0: flags=[[:xdigit:]]+<UP[,>]'; }
+      is_up() {
+        status=$(/sbin/ifconfig awdl0) || return 1
+        printf '%s\\n' "$status" | /usr/bin/grep -Eq '^awdl0: flags=[[:xdigit:]]+<UP[,>]'
+      }
       restore() {
         trap '' HUP INT TERM
         for attempt in 1 2 3; do
