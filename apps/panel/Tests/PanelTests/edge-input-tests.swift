@@ -216,6 +216,58 @@ func verticalReturnIgnoresDraggingAndLateralMotion(_ edge: Edge) {
   #expect(end.interruption == nil)
 }
 
+@MainActor
+private func deliveredScroll(_ samples: [ScrollPacket]) -> [ScrollPacket] {
+  var delivered = [ScrollPacket]()
+  let pointer = RemotePointer(
+    gestures: NativeGestureReceiver(
+      pages: PreviewPageTurn(active: { nil }, background: { _ in nil }), deliver: { _ in }),
+    bounds: { remoteArea },
+    post: { if let sample = RemotePointer.scrollPacket($0) { delivered.append(sample) } })
+  pointer.enter(at: 0.5, from: .full)
+  for sample in samples { pointer.scroll(sample) }
+  pointer.release()
+  return delivered
+}
+
+@MainActor @Test(arguments: [true, false])
+func completedPanKeepsLateMotionWithoutReopeningTheContact(vertical: Bool) {
+  func movement(_ delta: Int, phase: Int64 = 0, momentum: Int64 = 0) -> ScrollPacket {
+    ScrollPacket(x: vertical ? 0 : delta, y: vertical ? delta : 0, phase: phase, momentum: momentum)
+  }
+  let pan = [
+    movement(0, phase: 1), movement(-25, phase: 2), movement(-35, phase: 2), movement(0, phase: 4),
+  ]
+  let late = movement(-35, phase: 2)
+  let lift = movement(0, phase: 4)
+  let start = movement(0, momentum: 1)
+  let first = movement(-16, momentum: 2)
+  let tail = movement(-28, momentum: 2)
+  let stop = movement(0, momentum: 3)
+  let trace = pan + [late, lift, start, first, start, tail, start, tail, stop]
+  let expected = pan + [movement(-35), start, first, tail, tail, stop]
+  #expect(deliveredScroll(trace) == expected)
+  #expect(deliveredScroll(pan + [late]) == pan + [movement(-35)])
+  #expect(
+    deliveredScroll(pan + [late, lift, movement(5)] + pan) == pan + [movement(-35), movement(5)]
+      + pan)
+}
+
+@MainActor @Test
+func repeatedMomentumMarkersKeepMovementAndEndExactlyOnce() {
+  let start = ScrollPacket(x: -4, y: 3, momentum: 1)
+  let update = ScrollPacket(x: -4, y: 3, momentum: 2)
+  let end = ScrollPacket(x: 0, y: 0, momentum: 3)
+  let wheel = ScrollPacket(x: 0, y: 10)
+  #expect(deliveredScroll([start, start, wheel, update]) == [start, update, wheel, update, end])
+  #expect(deliveredScroll([start, end, end, start, end]) == [start, end, start, end])
+  let clean = [
+    ScrollPacket(x: 0, y: 0, phase: 128), ScrollPacket(x: 2, y: 0, phase: 1),
+    ScrollPacket(x: 0, y: 3, phase: 2), ScrollPacket(x: 1, y: 1, phase: 4), start, update, end,
+  ]
+  #expect(deliveredScroll(clean + clean) == clean + clean)
+}
+
 @Test func abuttingDisplaysKeepBothDirectionsLocal() throws {
   let left = CGRect(x: -1200, y: 0, width: 1200, height: 901)
   let right = CGRect(x: 0, y: 0, width: 1440, height: 901)

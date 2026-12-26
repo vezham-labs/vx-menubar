@@ -255,6 +255,33 @@ extension ScrollPacket {
     return nil
   }
 
+  // Repair only the stream AppKit sees. Preview can still move a late delta
+  // before a buffered lift. Once posted, that lift cannot be taken back.
+  fileprivate func following(_ previous: ScrollPacket?) -> ScrollPacket? {
+    guard let previous else { return self }
+    let lifted =
+      previous.phase == Int64(CGScrollPhase.ended.rawValue)
+      || previous.phase == Int64(CGScrollPhase.cancelled.rawValue) || previous.momentum != 0
+    let afterLift =
+      lifted
+      && (phase == Int64(CGScrollPhase.changed.rawValue)
+        || phase == Int64(CGScrollPhase.ended.rawValue)
+        || phase == Int64(CGScrollPhase.cancelled.rawValue))
+    let momentumEnd = Int64(CGMomentumScrollPhase.end.rawValue)
+    if afterLift || (previous.momentum == momentumEnd && momentum == momentumEnd) {
+      // Standalone wheel motion carries both axes without starting another
+      // gesture or arming a spurious cancellation on disconnect.
+      return x == 0 && y == 0 ? nil : ScrollPacket(x: x, y: y)
+    }
+    if momentum == Int64(CGMomentumScrollPhase.begin.rawValue),
+      previous.momentum != 0, previous.momentum != momentumEnd
+    {
+      guard x != 0 || y != 0 else { return nil }
+      return ScrollPacket(x: x, y: y, momentum: Int64(CGMomentumScrollPhase.continuous.rawValue))
+    }
+    return self
+  }
+
   func event(source: CGEventSource?) -> CGEvent? {
     guard canForward,
       let event = CGEvent(
@@ -275,7 +302,7 @@ final class RemotePointer {
   private(set) var active = false
   private var cursor = RemoteCursor()
   private var keyboard = RemoteKeys()
-  private var scrollEnd: ScrollPacket?
+  private var lastPhasedScroll: ScrollPacket?
   private let gestures: NativeGestureReceiver
   private let source = CGEventSource(stateID: .privateState)
   private let bounds: () -> CGRect
@@ -386,8 +413,10 @@ final class RemotePointer {
     // Preview may buffer, reorder or consume a contact. Timestamp events
     // in delivery order and interrupt only streams that reached macOS.
     let forward = { [weak self] in
-      guard let self, self.active, let event = packet.event(source: self.source) else { return }
-      if packet.phase != 0 || packet.momentum != 0 { self.scrollEnd = packet.interruption }
+      guard let self, self.active, let sample = packet.following(self.lastPhasedScroll),
+        let event = sample.event(source: self.source)
+      else { return }
+      if sample.phase != 0 || sample.momentum != 0 { self.lastPhasedScroll = sample }
       event.location = point
       event.flags = flags
       self.post(event)
@@ -430,8 +459,8 @@ final class RemotePointer {
   func release() {
     guard active else { return }
     gestures.cancel(at: cursor.point)
-    if let scrollEnd { scroll(scrollEnd) }
-    self.scrollEnd = nil
+    if let end = lastPhasedScroll?.interruption { scroll(end) }
+    lastPhasedScroll = nil
     for press in cursor.buttons.reversed() {
       button(press.right, down: false, count: press.count)
     }
