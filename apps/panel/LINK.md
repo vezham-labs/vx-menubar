@@ -134,6 +134,21 @@ On 26 December 2026 we checked receiver `05cbe601` on an Air with a Dell SE2726D
 
 With `85c8eed8`, the combined view briefly showed a mismatched counter on 19 → 17 after the 100 ms return on each display. An intermediate build also missed 24 → 26 on the Dell when presentation took 255 ms. Both turns passed in all four final runs. Preview alone continued to draw intermediate counters. The table measures the combined view with the AppKit cover. The largest gap between samples was 66.7 ms, so shorter changes could go undetected. The times measure the decision to request a turn. These tests used generated Link input and exclude physical trackpad, network and subsequent drawing time.
 
+##### First refresh on 26 December 2026
+
+The first wireless pass below showed 18, briefly returned to 16, then settled on 18. In `23f07f61`, Panel flushes the AppKit cover transaction before Preview gets the page request. A newly displayed cover can use up to one estimated refresh interval from the remaining capture budget. A cover staged earlier uses only the remainder of that interval. After the wait, the receiver rechecks the generation, active app, cancellation and release deadline. A request at 200 ms is still rejected.
+
+Both MacBook Airs ran the notarized Developer ID build with CDHash `b330a778e76fe576409995c5cba4980191edd5c3`. We repeated the per-packet focus checks over a temporary authenticated Wi-Fi link, this time using IPv6. The generated input reached a separate instrumented receiver using the release LinkKit. The sender generated phased scroll events in memory. Both Preview options were on. The recorded document returned to Continuous Scroll and closed.
+
+| Air recording   | Turns completed | Samples | Turns with counter errors | White frames | Latest request after lift |
+| --------------- | --------------: | ------: | ------------------------: | -----------: | ------------------------: |
+| Before, visible |           16/16 |     428 |                         1 |            0 |                  109.5 ms |
+| After, visible  |           16/16 |     433 |                         0 |            0 |                  198.1 ms |
+
+The repeat included 16 → 18, 22 → 24 and four returns from Finder. No visible sample returned to the starting spread after reaching the destination. Preview alone still showed intermediate counters. The maximum sampling gap was 66.7 ms. The two runs used different network routes and had different scheduling delays, so request times are observations only.
+
+The network changed before we could establish a temporary pairing between the installed apps. The installed sender’s event tap, edge handoff, saved connection, receiving app and physical trackpad remain unverified together.
+
 ##### Wireless Preview checks on 26 December 2026
 
 We installed and relaunched the notarized Developer ID build from `97358f6e` on the Air. The last receiver change was `05cbe601`. The signature and stapled ticket validated after installation. Both Preview options stayed enabled.
