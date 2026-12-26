@@ -37,10 +37,10 @@ struct PreviewSwipe {
     return position(verticalPaging: verticalPaging, current: delta < 0 ? .next : .previous) != nil
   }
 
-  // A delayed final sample may finish a deliberate approach. It cannot
-  // start a gesture, reverse it or qualify for the short-flick threshold.
-  func completing(_ packet: ScrollPacket, at lift: ContinuousClock.Instant, verticalPaging: Bool)
-    -> Direction?
+  // vx-bot/NOTE: Link may split the same tail across reads. Only extend an
+  // existing approach in its original direction, without a new flick window.
+  func extending(_ packet: ScrollPacket, at lift: ContinuousClock.Instant, verticalPaging: Bool)
+    -> Self?
   {
     let distance = verticalPaging ? y : x
     let extra = verticalPaging ? packet.y : packet.x
@@ -51,7 +51,7 @@ struct PreviewSwipe {
     else { return nil }
     var extended = self
     _ = extended.update(packet, now: lift)
-    return extended.position(verticalPaging: verticalPaging, current: nil)
+    return extended.approachingTurn(verticalPaging: verticalPaging) ? extended : nil
   }
 
   mutating func update(
@@ -119,7 +119,7 @@ final class PreviewPageTurn {
     var buffer = [() -> Void]()
     var bufferedLift: Int?
     var lifted = false
-    var beforeLift: PreviewSwipe?
+    var unfinishedSwipe: PreviewSwipe?
     var lateTurn: PreviewSwipe.Direction?
     var direction: PreviewSwipe.Direction?
     var requested: PreviewSwipe.Direction?
@@ -292,10 +292,12 @@ final class PreviewPageTurn {
     forward post: @escaping (ScrollPacket) -> Void = { _ in },
     turn: @escaping (PreviewSwipe.Direction) -> Void
   ) {
-    // A repeated lift can carry the final delta. Route it like a late change
-    // so a buffered pan sees one lift and a fitted spread keeps its deadline.
+    // vx-bot/NOTE: A second terminator can carry movement for a buffered pan.
+    // Keep a single lift. Cancellation also rules out completing a spread.
     let packet: ScrollPacket
-    if contact?.lifted == true, incoming.phase == Int64(CGScrollPhase.ended.rawValue) {
+    let cancelled = incoming.phase == Int64(CGScrollPhase.cancelled.rawValue)
+    if contact?.lifted == true, cancelled || incoming.phase == Int64(CGScrollPhase.ended.rawValue) {
+      if cancelled { contact?.unfinishedSwipe = nil }
       guard incoming.x != 0 || incoming.y != 0 else { return }
       packet = ScrollPacket(
         x: incoming.x, y: incoming.y, phase: Int64(CGScrollPhase.changed.rawValue))
@@ -333,7 +335,7 @@ final class PreviewPageTurn {
     }
     if packet.phase == Int64(CGScrollPhase.mayBegin.rawValue) { contact?.lifted = false }
     if packet.phase == Int64(CGScrollPhase.ended.rawValue) { contact?.lifted = true }
-    if packet.phase != Int64(CGScrollPhase.changed.rawValue) { contact?.beforeLift = nil }
+    if packet.phase != Int64(CGScrollPhase.changed.rawValue) { contact?.unfinishedSwipe = nil }
     guard let contact, packet.phase != 0 || packet.momentum != 0 else {
       forward()
       return
@@ -355,7 +357,7 @@ final class PreviewPageTurn {
           !contact.background, contact.direction == nil, contact.requested == nil,
           contact.axis != nil
         {
-          contact.beforeLift = prior
+          contact.unfinishedSwipe = prior
         }
       }
     }
@@ -417,12 +419,16 @@ final class PreviewPageTurn {
       forward()
       return
     }
-    guard let prior = contact.beforeLift, let lift = contact.finished else { return }
-    contact.beforeLift = nil
-    guard
-      let direction = prior.completing(
-        packet, at: lift, verticalPaging: contact.axis == .vertical), valid(contact)
+    guard let prior = contact.unfinishedSwipe, let lift = contact.finished else { return }
+    contact.unfinishedSwipe = nil
+    let vertical = contact.axis == .vertical
+    guard let extended = prior.extending(packet, at: lift, verticalPaging: vertical),
+      valid(contact)
     else { return }
+    guard let direction = extended.position(verticalPaging: vertical, current: nil) else {
+      contact.unfinishedSwipe = extended
+      return
+    }
     contact.lateTurn = direction
     // Layout may have already resolved the short contact. Only a fitted
     // spread can reuse its original AX target, which Show revalidates.
@@ -471,7 +477,7 @@ final class PreviewPageTurn {
       guard valid(item) else {
         if item.triedPreload { transition.discardPreload() }
         item.buffer.removeAll()
-        item.beforeLift = nil
+        item.unfinishedSwipe = nil
         queue.removeFirst()
         continue
       }

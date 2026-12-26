@@ -801,6 +801,66 @@ import Testing
     }
   }
 
+  @Test(arguments: [false, true])
+  func splitTailMatchesOneReadAtTheFullSpreadThreshold(resolved: Bool) async {
+    for vertical in [false, true] {
+      for sign in [-1, 1] {
+        for deltas in [[25], [8, 11, 6], [24, 1]] {
+          let spread = Spread()
+          spread.scroll(0, phase: 1)
+          spread.scroll(sign * 55, vertical: vertical, phase: 2)
+          spread.time += .milliseconds(280)
+          spread.scroll(0, phase: 4)
+          if resolved { await spread.pages.pending?.value }
+          for delta in deltas {
+            spread.time += .milliseconds(18)
+            spread.scroll(sign * delta, vertical: vertical, phase: 2)
+            if resolved { await spread.pages.pending?.value }
+          }
+          spread.scroll(sign * 10, vertical: vertical, phase: 4)
+          spread.scroll(0, momentum: 1)
+          spread.scroll(sign * 16, vertical: vertical, momentum: 2)
+          spread.scroll(0, momentum: 3)
+          await spread.pages.pending?.value
+          #expect(spread.selections == [sign < 0 ? .next : .previous])
+        }
+      }
+    }
+  }
+
+  @Test func splitTailKeepsTheFirstLiftAndStopsAtContactBoundaries() async {
+    enum Boundary: CaseIterable {
+      case short, reversal, wrongAxis, momentum, cancelled, focus, nextContact, expired, inTime
+    }
+    for boundary in Boundary.allCases {
+      let spread = Spread()
+      spread.scroll(-55, phase: 1)
+      spread.time += .milliseconds(280)
+      spread.scroll(0, phase: 4)
+      await spread.pages.pending?.value
+      spread.time += .milliseconds(120)
+      spread.scroll(-12, phase: 2)
+      await spread.pages.pending?.value
+      #expect(spread.selections.isEmpty)
+      switch boundary {
+      case .reversal: spread.scroll(3, phase: 2)
+      case .wrongAxis: spread.scroll(-4, vertical: true, phase: 2)
+      case .momentum: spread.scroll(-4, momentum: 1)
+      case .cancelled: spread.scroll(0, phase: 8)
+      case .focus:
+        spread.owner = nil
+        spread.scroll(-4, phase: 2)
+        spread.owner = 12
+      case .nextContact: spread.scroll(0, phase: 1)
+      default: break
+      }
+      spread.time += .milliseconds(boundary == .expired ? 80 : 79)
+      spread.scroll(boundary == .short ? -12 : -20, phase: 2)
+      await spread.pages.pending?.value
+      #expect(spread.selections == (boundary == .inTime ? [.next] : []))
+    }
+  }
+
   @Test func lateScrollChangeCannotReviveDiscardedOrReversedMotion() async {
     enum Boundary: CaseIterable {
       case expired, cancelled, focus, reversal, crossedAxis, momentum, small, expiredInQueue
@@ -844,8 +904,8 @@ import Testing
     }
   }
 
-  @Test(arguments: [false, true])
-  func secondLiftWithMotionStaysInThePan(resolved: Bool) async {
+  @Test(arguments: [false, true], [Int64(4), Int64(8)])
+  func secondTerminatorWithMotionStaysInThePan(resolved: Bool, phase: Int64) async {
     let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .scroll })
     var sent = [ScrollPacket]()
     let pointer = RemotePointer(
@@ -859,7 +919,7 @@ import Testing
     let lift = ScrollPacket(x: 0, y: 0, phase: 4)
     for packet in [begin, motion, lift] { pointer.scroll(packet) }
     if resolved { await pages.pending?.value }
-    pointer.scroll(ScrollPacket(x: 6, y: -35, phase: 4))
+    pointer.scroll(ScrollPacket(x: 6, y: -35, phase: phase))
     if !resolved { #expect(sent.isEmpty) }
     await pages.pending?.value
     pointer.release()
