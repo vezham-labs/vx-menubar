@@ -220,6 +220,24 @@ A split movement could reach 80 points after lift while the layout probe was pen
 
 In the two revised local passes, the observer saw a transition on every turn. All 903 sampled images agreed with the visible spread. Every counter change still had a recording gap and the longest update interval was 83.33 ms. The revised receiver has yet to be verified in an installed wireless session.
 
+##### Standby checks and display timing on 27 December 2026
+
+We replayed the same split movements against the local receiver in `999ac24b` on the Air. Each run used eight alternating page turns with momentum on the last four. The Dell was a second display. No wireless connection or physical touch was involved in these runs. The test filtered capture to the generated Preview window, transition and a 6-point timing marker, then restored Continuous Scroll.
+
+| Display      | Standby checks  | Images | Mismatched images | Affected turns | Presented markers found | Page changes with a refresh gap |
+| ------------ | --------------- | -----: | ----------------: | -------------: | ----------------------: | ------------------------------: |
+| Air, 60 Hz   | Initial, sparse |    458 |                 0 |              0 |                 449/449 |                             8/8 |
+| Dell, 144 Hz | Initial, sparse |    483 |                 4 |              2 |                 480/480 |                             8/8 |
+| Dell, 144 Hz | Every 250 ms    |    459 |                 0 |              0 |                 455/455 |                             8/8 |
+| Dell, 144 Hz | Sparse repeat   |    473 |                 1 |              1 |                 469/469 |                             8/8 |
+| Air, 60 Hz   | Every 250 ms    |    548 |                 0 |              0 |                 541/541 |                             7/8 |
+
+All 40 turns reached the expected spread. No sampled image was white. The sparse runs checked readiness during observation and at the end of a turn. This can leave more than 1.6 seconds between checks, enough for the prepared frame to expire. The application schedules checks at 250 ms intervals. With that schedule, the observer saw the transition on all 16 turns. The three affected Dell turns in sparse runs had no observed transition. Load varied and the observer can miss a short appearance.
+
+With the application interval, the first request to the receiver’s spread action started 19.51–37.98 ms after lift on the Air and 51.00–80.44 ms on the Dell. Median time from lift to the first recorded destination image was 196.6 ms and 328.3 ms respectively. That time includes Preview, the transition and capture delay. The request deadline remains 200 ms.
+
+Each Metal drawable encoded a sequence number in its color. We matched nonzero [presentation times](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime) to observed marker values in order within 200 ms on the same host clock. That matching window only identifies the marker and is independent of the input cutoff. The matched samples can precede the drawable’s presentation. The marker itself skipped refreshes. Finding all 2,394 presented values in the recordings cannot establish that every Preview update was sampled. The strict timeline check failed on all five runs.
+
 ##### Installed input recovery and wireless checks on 27 December 2026
 
 The Air was connected to both peers when its local input handler stopped. **Retry input** restored pointer and scroll capture on the previous build. Its log did not distinguish a timeout from an explicit stop. macOS Secure Input remained active, so we left typing and media keys paused.
@@ -529,6 +547,8 @@ swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sy
 This mode checks trials 1 through 8 in order on the same display and OS version. Each trial uses the gesture `turn`. Repeat `next`, `previous`, `down`, `up` twice, alternating 22 → 24 and 24 → 22. Keep recording for at least 200 ms after both the destination spread and its title appear. This observation period is separate from the input deadline, which still starts when the fingers lift. A truncated run, an unexpected direction or an early stop fails even if every saved counter looks correct.
 
 The counter and spread disagreement total counts each readable image once. It includes a previous label still visible after the spread changes, a new label appearing early and any other page number that disagrees with the spread. A counter can be stale and also regress in the sequence. Do not add those category totals. White, mixed and incorrectly ordered pages have separate checks.
+
+With both `--check-spread-sync` and `--refresh-hz`, the checker measures the first visible spread change separately from title changes. It needs an intact origin image immediately before the first intact destination image. A white, mixed or incorrectly ordered image between them makes that interval unavailable. Actual idle ticks can bridge two images. Any missing refresh between those images still counts as a gap. In the installed wireless split run, all eight title changes had gaps while seven visible spread changes had gaps.
 
 The checker reports image intervals separately from refresh intervals. It returns 2 for missing updates longer than one refresh plus 0.25 ms of timestamp jitter, unsupported statuses, repeated timestamps or malformed idle rows. Check each recorded turn from before the gesture to after the counter settles. The checker cannot detect missing time outside those boundaries.
 

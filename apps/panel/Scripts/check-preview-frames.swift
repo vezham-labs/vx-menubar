@@ -16,6 +16,9 @@ struct Turn {
   var mismatches = 0
   var whiteFrames = 0
   var spreadTime: Double?
+  var lastOriginTime: Double?
+  var spreadChangeInterval: Double?
+  var gapAtSpreadChange = false
   var labelTime: Double?
   var stale = 0
   var ahead = 0
@@ -30,7 +33,19 @@ struct Turn {
     // Each right page in the generated test PDF has a brighter red channel.
     // The 128 threshold alone accepts duplicated pages and swapped sides.
     let correctOrder = (5...22).contains(right - left)
-    if leftReady && rightReady && correctOrder && spreadTime == nil { spreadTime = time }
+    // vx-bot/NOTE: The counter can change before or after the pages.
+    // Only bracket the first destination with an adjacent, intact origin.
+    if correctOrder, leftReady == rightReady, spreadTime == nil {
+      if leftReady {
+        spreadTime = time
+        if let lastOriginTime, lastOriginTime == elapsed {
+          spreadChangeInterval = time - lastOriginTime
+          gapAtSpreadChange = gapSinceImage
+        }
+      } else {
+        lastOriginTime = time
+      }
+    }
     if page == target && labelTime == nil { labelTime = time }
     // vx-bot/NOTE: A stale or early title can also be a sequence error.
     // Count each readable spread once, independently of the error categories.
@@ -396,6 +411,15 @@ for display in groups.keys.sorted() {
   if refreshRate != nil {
     let affected = captures.filter { $0.gapAtCounterChange }.count
     print("Turns with a gap between images showing different counters — \(affected).")
+    if checkSync {
+      let intervals = captures.compactMap(\.spreadChangeInterval)
+      let missing = captures.filter { $0.gapAtSpreadChange }.count
+      let longest = intervals.max()?.formatted(.number.precision(.fractionLength(2)))
+      print(
+        "First spread changes measured \(intervals.count)/\(captures.count), "
+          + "\(missing) with a refresh gap. Longest image interval at change "
+          + (longest.map { "\($0) ms." } ?? "unavailable."))
+    }
   }
   if wrong + blank + unsettled > 0 { failed = true }
   if checkSync {
