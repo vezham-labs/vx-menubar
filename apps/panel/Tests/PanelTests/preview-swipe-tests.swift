@@ -754,6 +754,30 @@ import Testing
   }
 
   @Test(arguments: [false, true])
+  func duplicateLiftCannotEscapeOrResetTheSpreadDeadline(afterLayout: Bool) async {
+    for duplicateFirst in [true, false] {
+      for delay in [35, 200] {
+        let spread = Spread()
+        spread.scroll(0, phase: 1)
+        spread.scroll(-25, phase: 2)
+        spread.scroll(-35, phase: 2)
+        spread.time += .milliseconds(280)
+        spread.scroll(0, phase: 4)
+        if afterLayout { await spread.pages.pending?.value }
+        spread.time += .milliseconds(delay)
+        if duplicateFirst { spread.scroll(0, phase: 4) }
+        spread.scroll(-35, phase: 2)
+        if !duplicateFirst { spread.scroll(0, phase: 4) }
+        spread.scroll(0, momentum: 1)
+        spread.scroll(-16, momentum: 2)
+        spread.scroll(0, momentum: 3)
+        await spread.pages.pending?.value
+        #expect(spread.selections == (delay < 200 ? [.next] : []))
+      }
+    }
+  }
+
+  @Test(arguments: [false, true])
   func lateScrollChangeCompletesSlowSpreadWithinOriginalDeadline(resolved: Bool) async {
     for vertical in [false, true] {
       for sign in [-1, 1] {
@@ -817,7 +841,7 @@ import Testing
       ScrollPacket(x: 0, y: 0, phase: 4), ScrollPacket(x: 0, y: 0, momentum: 1),
       ScrollPacket(x: -28, y: 0, momentum: 2), ScrollPacket(x: 0, y: 0, momentum: 3),
     ]
-    for index in [0, 1, 4, 2, 3, 5, 6, 7] { pointer.scroll(pan[index]) }
+    for index in [0, 1, 4, 2, 3, 4, 5, 6, 7] { pointer.scroll(pan[index]) }
     #expect(sent.isEmpty)
     await pages.pending?.value
     pointer.release()
@@ -841,6 +865,9 @@ import Testing
     scroll(-35, phase: 2)
     scroll(10, phase: 0)
     #expect(sent == [0, -60, 0, -35, 10])
+    scroll(0, phase: 128)
+    scroll(0, phase: 4)
+    #expect(sent == [0, -60, 0, -35, 10, 0, 0])
   }
 
   @Test func lateScrollChangeCannotReopenAnExpiredOrConsumedContact() async {

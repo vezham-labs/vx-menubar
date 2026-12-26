@@ -118,6 +118,7 @@ final class PreviewPageTurn {
     var route: PreviewNavigation?
     var buffer = [() -> Void]()
     var bufferedLift: Int?
+    var lifted = false
     var beforeLift: PreviewSwipe?
     var lateTurn: PreviewSwipe.Direction?
     var direction: PreviewSwipe.Direction?
@@ -317,6 +318,16 @@ final class PreviewPageTurn {
       if front != nil { transition.locate(pid: pid, at: point) }
       contact = next
       queue.append(next)
+    }
+    // A second empty lift can arrive on either side of the last delta.
+    // Don't let it skip a queued pan, leak into a fitted spread or clear
+    // the first lift's recovery state. A new mayBegin has its own boundary.
+    if let contact {
+      if packet.phase == Int64(CGScrollPhase.mayBegin.rawValue) { contact.lifted = false }
+      if packet.phase == Int64(CGScrollPhase.ended.rawValue) {
+        if contact.lifted, packet.x == 0, packet.y == 0 { return }
+        contact.lifted = true
+      }
     }
     if packet.phase != Int64(CGScrollPhase.changed.rawValue) { contact?.beforeLift = nil }
     guard let contact, packet.phase != 0 || packet.momentum != 0 else {
