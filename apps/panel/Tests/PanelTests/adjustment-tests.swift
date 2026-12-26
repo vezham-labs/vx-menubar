@@ -3,6 +3,43 @@ import Testing
 
 @testable import Panel
 
+@Test func heldMediaKeysRepeatLevelsButToggleMuteOnlyOnce() throws {
+  for code in [0, 1, 2, 3, 7] {
+    let press = try #require(LinkMediaKey(data: (code << 16) | 0xA00))
+    let held = try #require(LinkMediaKey(data: (code << 16) | 0xA01))
+    let release = try #require(LinkMediaKey(data: (code << 16) | 0xB00))
+    #expect(press.shouldAdjust)
+    #expect(held.shouldAdjust == (code != 7))
+    #expect(!release.shouldAdjust)
+  }
+}
+
+@Test(arguments: BrightnessScale.percentages)
+func separateBrightnessKeysUseOneScalePerRange(percent: Int) {
+  let scale = BrightnessScale(percent: percent)
+  let boundary = scale.threshold
+  for count in [16, 64] {
+    let step = 1 / Double(count)
+    var value = 0.0
+    for stop in [boundary, 1, boundary, 0] {
+      let delta = value < stop ? step : -step
+      for _ in 0..<count {
+        value = Control.brightness.keyboardValue(from: value, step: delta, scale: scale)
+      }
+      #expect(value == stop)
+    }
+  }
+}
+
+@Test func brightnessKeysStopAtCrossoverOnlyForSeparateScales() {
+  let scale = BrightnessScale(percent: 75)
+  let step = 1.0 / 16
+  #expect(Control.brightness.keyboardValue(from: 0.749, step: step, scale: scale) == 0.75)
+  #expect(Control.brightness.keyboardValue(from: 0.751, step: -step, scale: scale) == 0.75)
+  #expect(Control.brightness.keyboardValue(from: 0.75, step: step, scale: nil) == 0.75 + step)
+  #expect(Control.contrast.keyboardValue(from: 0.75, step: step, scale: scale) == 0.75 + step)
+}
+
 @Test func brightnessRampCrossesBoundaryAndReverses() {
   var value = 0.98
   for target in [0.12, 0.88] {

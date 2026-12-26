@@ -12,6 +12,9 @@ struct LinkMediaKey {
   let down: Bool
   let repeating: Bool
 
+  // A held mute key toggles only once. Local routing still decides whether macOS owns it.
+  var shouldAdjust: Bool { down && !(code == 7 && repeating) }
+
   static func supported(_ code: Int) -> Bool {
     switch code {
     case 0, 1, 2, 3, 7: true
@@ -287,7 +290,7 @@ final class InputRelay {
       // vx-bot/NOTE: While controlling, the receiver owns brightness and sound.
       // The sender's Media Keys switch applies only to its local displays.
       if let controlling {
-        if key.down { send(controlling.id, .media(key.code)) }
+        if key.shouldAdjust { send(controlling.id, .media(key.code)) }
         return true
       }
       if mediaKeys, key.code == 3,
@@ -299,7 +302,7 @@ final class InputRelay {
         }
         return true
       }
-      return mediaKeys && media(key.code, key.down, false)
+      return mediaKeys && media(key.code, key.shouldAdjust, false)
     }
     guard let id = controlling?.id else {
       if type == .leftMouseUp { edgeDrop.release() }

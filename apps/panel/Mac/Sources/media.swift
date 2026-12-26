@@ -2,6 +2,25 @@ import AppKit
 import DisplayKit
 import SwiftUI
 
+extension Control {
+  func keyboardValue(from value: Double, step: Double, scale: BrightnessScale?) -> Double {
+    if self == .mute { return value > 0 ? 0 : 1 }
+    guard self == .brightness, let scale, scale.percent > 0 else {
+      return min(1, max(0, value + step))
+    }
+    // Land on the crossover before entering the next range, even after 64 fine steps.
+    let boundary = scale.threshold
+    let dimming = value < boundary || (value == boundary && step < 0)
+    let lower = dimming ? 0 : boundary
+    let upper = dimming ? boundary : 1
+    let next = value + step * (upper - lower)
+    let tolerance = 64 * Double.ulpOfOne
+    if next <= lower + tolerance { return lower }
+    if next >= upper - tolerance { return upper }
+    return next
+  }
+}
+
 extension PanelModel {
   func handleMedia(_ key: Int, pressed: Bool, remote: Bool) -> Bool {
     let modifiers = remote ? NSEvent.ModifierFlags() : NSEvent.modifierFlags
@@ -91,13 +110,15 @@ extension PanelModel {
     guard pressed else { return true }
     for screen in targets {
       guard let value = screen.values[control] else { continue }
-      let next = control == .mute ? (value > 0 ? 0.0 : 1.0) : min(1, max(0, value + step))
+      let scale =
+        control == .brightness && options.separateScale && screen.isCombined
+        ? screen.scale : nil
+      let next = control.keyboardValue(from: value, step: step, scale: scale)
       screen.change(control, next)
       if !screen.profile.hideIndicator, let applied = screen.values[control] {
         hud.show(
           control, applied, Mirroring.group(for: screen.id), style: options.indicator,
-          scale: control == .brightness && options.separateScale && screen.isCombined
-            ? screen.scale : nil)
+          scale: scale)
       }
     }
     return true
