@@ -77,6 +77,32 @@ import Testing
     #expect(!frames.needsFrame && !frames.needsRecovery && frames.image() == nil)
   }
 
+  @Test func aDelayedStartupStillCannotRestoreThePreviousCounter() throws {
+    let context = try #require(
+      CGContext(
+        data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let stale = try #require(context.makeImage())
+    let current = try #require(context.makeImage())
+    let frames = PreviewFrames()
+    frames.supplyIfEmpty(stale)
+    #expect(frames.image() === stale)
+    frames.checkSelection(22)
+    #expect(frames.needsFrame)
+    frames.checkSelection(24)
+    frames.checkSelection(nil)
+    frames.supplyIfEmpty(stale, page: 22)
+    #expect(frames.needsFrame)
+    frames.supplyIfEmpty(stale)
+    #expect(frames.needsFrame)
+    frames.supplyIfEmpty(current, page: 24)
+    #expect(frames.image() === current)
+    frames.discard(stop: true)
+    frames.supplyIfEmpty(current, page: 24)
+    #expect(frames.image() == nil)
+  }
+
   @Test func aNewWindowCanUseAFreshStillBeforeTheStreamStarts() throws {
     let context = try #require(
       CGContext(

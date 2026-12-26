@@ -10,6 +10,7 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
   private var latest: CVPixelBuffer?
   private var still: CGImage?
   private var stillPage: Int?
+  private var selection: Int?
   private var accepting = true
   private var since: UInt64 = 0
 
@@ -54,7 +55,9 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
   // when the user selects the right page. Never hold that old counter.
   func checkSelection(_ page: Int?) {
     lock.withLock {
-      if let page, let stillPage, page != stillPage {
+      guard let page else { return }
+      selection = page
+      if still != nil, stillPage != page {
         still = nil
         self.stillPage = nil
       }
@@ -63,6 +66,7 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
 
   func supplyIfEmpty(_ image: CGImage, page: Int? = nil) {
     lock.withLock {
+      if let selection, page != selection { return }
       if accepting, latest == nil, still == nil {
         still = image
         stillPage = page
@@ -276,8 +280,13 @@ final class PreviewTransition: PreviewTransitioning {
       else { return nil }
       return Candidate(pid: pid, window: w, display: display)
     }
+    expireLookup(after: .milliseconds(550))
+  }
+
+  private func expireLookup(after delay: Duration) {
+    listingExpiry?.cancel()
     listingExpiry = Task { [weak self] in
-      do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+      do { try await Task.sleep(for: delay) } catch { return }
       guard !Task.isCancelled else { return }
       self?.clearListing()
     }
@@ -317,6 +326,8 @@ final class PreviewTransition: PreviewTransitioning {
     if let preparing, preparing.pid == t.pid, preparing.frame == t.frame,
       Self.top(preparing) == id
     {
+      // Discovery can outlast a selection change in the same spread.
+      if let page = t.selection { self.preparing?.selection = page }
       return
     }
     if feed != nil || preparing != nil { cancel() }
@@ -337,7 +348,15 @@ final class PreviewTransition: PreviewTransitioning {
       else { return nil }
       return previous
     }
-    if reuse == nil { locate(pid: t.pid, at: t.point) }
+    if reuse == nil {
+      locate(pid: t.pid, at: t.point)
+      // Once a fitted window claims a speculative lookup, its original
+      // timer must not cancel the work halfway through stream setup.
+      // The gesture still uses its own independent release deadline.
+      if pending != nil, UserDefaults.standard.bool(forKey: Self.readyKey) {
+        expireLookup(after: .seconds(1.6))
+      }
+    }
     preparing = t
     setup = Task { [weak self] in
       guard let self else { return }
@@ -381,6 +400,8 @@ final class PreviewTransition: PreviewTransitioning {
       config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
       config.pixelFormat = kCVPixelFormatType_32BGRA
       let output = PreviewFrames()
+      let initial = self.preparing ?? t
+      output.checkSelection(initial.selection)
       let stream = SCStream(filter: filter, configuration: config, delegate: nil)
       do {
         try stream.addStreamOutput(
@@ -392,10 +413,12 @@ final class PreviewTransition: PreviewTransitioning {
         window: id, pid: t.pid, frame: t.frame, layout: layout, frames: output, stream: stream,
         filter: filter, screen: screenID)
       self.armExpiry(for: t, id: id)
-      // On a quick return the first stream sample can take longer than a
-      // swipe. Race it with one fresh window image after the same checks.
+      // A new stream can also miss its first swipe. Start one window-only
+      // still for a verified standby selection, without delaying the stream.
+      if reuse != nil || initial.selection != nil {
+        self.refreshIfIdle(initial, starting: true)
+      }
       if reuse != nil {
-        self.refreshIfIdle(t, resuming: true)
         // Give the still up to two capture intervals of priority. This
         // only defers stream startup, never the gesture or its deadline.
         try? await Task.sleep(for: .milliseconds(67))
@@ -622,6 +645,14 @@ final class PreviewTransition: PreviewTransitioning {
   func finish(_ serial: Int) {
     guard generation == serial else { return }
     feed?.frames.discard(stop: false)
+    // A slow page action consumes part of the standby interval. Start
+    // counting idle time at completion so the next poll can refill the
+    // empty slot. The cover still has its original dismissal deadline.
+    if let target = showing, let feed, Self.enabled,
+      UserDefaults.standard.bool(forKey: Self.readyKey)
+    {
+      armExpiry(for: target, id: feed.window)
+    }
     scheduleDismissal(serial)
   }
 
@@ -645,7 +676,7 @@ final class PreviewTransition: PreviewTransitioning {
   // Preview sometimes finishes drawing before the page action returns.
   // After clearing the old spread the stream can then emit only idle
   // samples. Refill that empty slot once, outside the swipe deadline.
-  private func refreshIfIdle(_ target: Target, resuming: Bool = false) {
+  private func refreshIfIdle(_ target: Target, starting: Bool = false) {
     guard let feed, feed.frames.needsFrame, UserDefaults.standard.bool(forKey: Self.readyKey)
     else { return }
     let serial = generation
@@ -660,7 +691,7 @@ final class PreviewTransition: PreviewTransitioning {
           && Self.top(target) == feed.window && Self.matches(target, id: feed.window)
       }
       let current: Target
-      if resuming {
+      if starting {
         // Task.immediate starts in the same main-actor turn that verified
         // this window. Avoid another blocking lookup before capture.
         current = target
@@ -670,6 +701,7 @@ final class PreviewTransition: PreviewTransitioning {
           fitted.frame == target.frame, eligible()
         else { return }
         current = fitted
+        feed.frames.checkSelection(fitted.selection)
       }
       let config = SCScreenshotConfiguration()
       config.sourceRect = feed.layout.local

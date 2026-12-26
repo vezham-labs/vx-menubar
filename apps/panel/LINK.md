@@ -103,7 +103,7 @@ To check a fitted spread, choose **Two Pages**, zoom out until you can see margi
 
 **Panel Settings → Link → Smooth Two Pages turns in Preview** is disabled by default. Enabling it applies to incoming Link input on this Mac. Screen Recording access is separate. With no grant, Panel leaves the normal page action available. No change to pairing or to the sender is needed.
 
-The receiver checks Preview’s focused document, fitted geometry and selected page. With the option enabled, it can prepare after the pointer rests for 120 ms, on the trackpad’s early contact signal or at the start of a swipe. The window must be entirely on one display. The ScreenCaptureKit filter includes only the identified Preview window and uses that display’s coordinate system and color space. Capture excludes the pointer and audio. Panel keeps only the latest complete surface for the next transition and clears the surface after the page action. The stream expires after 1.6 seconds without preparation.
+The receiver checks Preview’s focused document, fitted geometry and selected page. With the option enabled, it can prepare after the pointer rests for 120 ms, on the trackpad’s early contact signal or at the start of a swipe. The window must be entirely on one display. The ScreenCaptureKit filter includes only the identified Preview window and uses that display’s coordinate system and color space. Capture excludes the pointer and audio. Panel keeps only the latest complete surface for the next transition and clears the surface after the page action. The stream expires after 1.6 seconds of inactivity. With both options on, a completed hold restarts this idle timer so time spent waiting for Preview does not shorten preparation for the next turn.
 
 **Keep a frame ready before swiping** appears when the first switch is on. It starts off on each Mac. Link checks for a connected Mac requesting permission to send input to this receiver. The receiver must allow that Mac, have Accessibility access and be available for input. Local control of another Mac, a paused link, a locked session or secure input on the route prevents advance preparation.
 
@@ -112,6 +112,8 @@ With both options on, Panel checks the active Preview window from Link’s exist
 With both options enabled, Link can stage the current spread in a nonactivating, click-through AppKit panel once the swipe reaches 36 points along the locked axis. This uses the existing retreat distance. It leaves the turn threshold at 80 points and the short flick threshold at 60 points within 140 ms. A previously verified window can supply its current image while Link checks the new layout. Staging alone never starts a stream. The receiver drops the hold if the fresh check calls for panning. With a confirmed spread, window lookup and the first frame share a 67 ms wait during the approach. An unused hold is scheduled for dismissal after 250 ms. A cancelled dismissal timer checks again when it reaches the main actor, so it cannot uncover a turn that reused the same window.
 
 At the turn threshold, Link reuses a matching hold or tries to show the latest complete frame within the remaining time. AppKit draws before the receiver rechecks the window. The receiver resolves adjacent page handles only when the swipe qualifies. Link rechecks direction, focus and the 200 ms input expiry before requesting a page. It uses the same Accessibility actions to select and restore pages as before. The hold normally ends 95 ms after the action and has a separate 900 ms limit. The receiver cancels the hold if the owner, window bounds or focus changes, or Link releases control. It never opens the PDF or stores or transmits a window image.
+
+With both options enabled, a verified fitted window can keep its pending window lookup for up to 1.6 seconds. A speculative lookup otherwise expires after 550 ms. On a cold start with a known selection, Link also requests one still from that window while the stream starts. A confirmed selection invalidates any still with a different or unknown page, including one delivered late. None of these preparations extend the 200 ms cutoff after lift.
 
 If Preview finished painting before the action returned, ScreenCaptureKit can report only idle frames after the old image is cleared. With standby enabled and an empty slot after a completed hold, Link can request one fresh image through the same window filter. The request runs between turns, checks the fitted layout, ignores a late result and never replaces a newer frame. The receiver discards the image on a new stream update or when Link stops.
 
@@ -151,6 +153,23 @@ On the Air, a local harness compiled the production receiver sources and recorde
 For the mini, generated events entered the installed Air app through the saved right edge. Screen Sharing observed the receiver while a separate local window on the Air held focus. The final four gestures included momentum. The mini recorded just Preview using macOS window recording. This isolates the app’s redraws and can omit Panel’s separate transition window. The concurrent Screen Sharing view can update the counter and pages at different times. Neither recording establishes every refresh seen on the physical display.
 
 The mini’s 45.01-second movie contained 137 images. Six images across five turns disagreed with the sampled spread. With zero-based indices, 59, 81 and 93 showed 25, while 64, 70 and 92 still showed the preceding page. Frame 92 showed 22, frame 93 showed 25 and frame 94 settled on 24. The next correct image arrived 16.7–50 ms after the first observed mismatch. Intervals preceding the eight spread changes ranged from 116.7 to 916.7 ms in this variable-rate recording. Both Preview preferences on the mini were originally unset. We removed the two temporary values, verified both were absent, restored Continuous Scroll and closed the generated PDF.
+
+##### Preparing the first and next spreads on 27 December 2026
+
+On the Air, the first turn sometimes began before a frame was available. A slow page action could also use up the standby interval for the next turn. We repeated the eight generated turns above with the local receiver and the generated PDF. The capture included the transition and the Preview window. A small animation outside the counter and page samples provided a timing reference.
+
+| Receiver and display           | Destinations | Images | Turns showing 25 | Stale turns | White turns | Changes with gaps |
+| ------------------------------ | -----------: | -----: | ---------------: | ----------: | ----------: | ----------------: |
+| Original with timing logs, Air |          8/8 |    385 |                1 |           1 |           0 |               8/8 |
+| Startup still, Air             |          8/8 |    411 |                0 |           1 |           0 |               8/8 |
+| Same build, Air on Automatic   |          8/8 |    300 |                0 |           0 |           0 |               7/8 |
+| Idle timer renewed, Air        |          8/8 |    291 |                0 |           0 |           0 |               8/8 |
+| Final selection checks, Dell   |          8/8 |    343 |                0 |           0 |           0 |               8/8 |
+| Final selection checks, Air    |          8/8 |    328 |                0 |           0 |           0 |               8/8 |
+
+The Air was on AC power with Low Power Mode enabled except for the Automatic comparison. Load also varied, so the single comparison cannot isolate the effect of power mode. We restored the original power setting before the final runs. Each run restored Continuous Scroll and closed the test PDF.
+
+All 671 final images matched their sampled spreads. The longest intervals between images were 48.6 ms on the Dell and 133.4 ms on the Air. The strict checker rejected both recordings at the displays’ respective 144 Hz and 60 Hz. Missing refreshes leave brief flicker possible. These runs establish receiver behavior with generated packets. An installed wireless pass and a physical trackpad check remain open.
 
 ##### Installed wireless input on 26 December 2026
 
