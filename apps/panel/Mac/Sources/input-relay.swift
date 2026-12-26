@@ -35,7 +35,20 @@ struct LinkMediaKey {
 final class InputRelay {
   var send: (UUID, Message) -> Void = { _, _ in }
   var changed: () -> Void = {}
-  var interrupted: () -> Void = {}
+  enum Failure {
+    case unavailable, user, repeatedTimeout
+
+    var message: String {
+      switch self {
+      case .unavailable: "Input paused. Check Accessibility and Input Monitoring, then retry."
+      case .user: "macOS stopped input sharing. Choose Retry input when you want to resume."
+      case .repeatedTimeout:
+        "Input paused after repeated timeouts. Retry when this Mac is responsive."
+      }
+    }
+  }
+
+  var interrupted: (Failure) -> Void = { _ in }
   var secureInput: () -> Bool = { IsSecureEventInputEnabled() }
   private var securePeers = Set<UUID>()
   var pauseAll: () -> Void = {}
@@ -45,7 +58,10 @@ final class InputRelay {
 
   private let log = Logger(subsystem: "app.vezham.panel", category: "LinkInput")
   let edgeDrop = EdgeDrop()
-  private let tap = EventTap()
+  private let tap: any LinkInputTap
+  private var userStopPending = false
+  private var lastRecovery: ContinuousClock.Instant?
+  private(set) var pendingInterruption: Task<Void, Never>?
   private let target: RemotePointer
   private let trackpad = NativeGestureSource()
   private let cursor = ControllerCursor()
@@ -60,20 +76,58 @@ final class InputRelay {
   private var localFraction = 0.5
   private var lastReturn = ContinuousClock.now
 
-  init(target: RemotePointer = RemotePointer()) {
+  init(target: RemotePointer = RemotePointer(), tap: any LinkInputTap = EventTap()) {
     self.target = target
+    self.tap = tap
     resign = NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)
       .sink { [weak self] _ in
         guard self?.cursor.detached == true else { return }
         self?.releaseController()
       }
     tap.filter = { [weak self] in self?.handle($0, $1) ?? false }
-    tap.interrupted = { [weak self] in
-      Task { @MainActor in
-        self?.log.notice("Input tap interrupted")
-        self?.interrupted()
-      }
+    tap.interrupted = { [weak self] reason in
+      self?.scheduleInterruption(reason)
     }
+  }
+
+  // Leave the callback before touching the port or returning a remote cursor.
+  // A user stop supersedes a pending timeout, never the other way around.
+  private func scheduleInterruption(_ reason: TapInterruption) {
+    if pendingInterruption != nil && reason == .timeout { return }
+    userStopPending = reason == .user
+    pendingInterruption?.cancel()
+    pendingInterruption = Task { @MainActor [weak self] in
+      guard let self, !Task.isCancelled else { return }
+      pendingInterruption = nil
+      userStopPending = false
+      edgeDrop.check([])
+      releaseController()
+      releaseReceiver()
+      guard reason == .timeout else {
+        log.notice("Input tap disabled by user request")
+        interrupted(.user)
+        return
+      }
+      let now = ContinuousClock.now
+      if let lastRecovery, now - lastRecovery < .seconds(30) {
+        log.notice("Input tap timed out again within 30 seconds")
+        interrupted(.repeatedTimeout)
+        return
+      }
+      guard tap.resumeAfterTimeout() else {
+        log.notice("Input tap unavailable after timeout")
+        interrupted(.unavailable)
+        return
+      }
+      lastRecovery = now
+      lastReturn = now
+      log.notice("Input tap resumed after timeout")
+    }
+  }
+
+  private func cancelInterruption() {
+    pendingInterruption?.cancel()
+    pendingInterruption = nil
   }
 
   func configure(routes: [TrustedPeer], hosts: Set<UUID>, mediaKeys: Bool) {
@@ -107,11 +161,16 @@ final class InputRelay {
     self.routes = routes
     self.mediaKeys = mediaKeys
     guard reinstall else { return }
+    if userStopPending {
+      tap.remove()
+      return
+    }
+    cancelInterruption()
     if routes.isEmpty && !mediaKeys {
       tap.remove()
-    } else if !tap.install(includeInput: !routes.isEmpty) {
+    } else if !tap.install(includeInput: !routes.isEmpty, additional: 0) {
       log.notice("Input tap installation failed")
-      interrupted()
+      interrupted(.unavailable)
     }
   }
 
@@ -133,6 +192,7 @@ final class InputRelay {
   }
 
   func stop() {
+    if !userStopPending { cancelInterruption() }
     securePeers.removeAll()
     configure(routes: [], hosts: [], mediaKeys: false)
   }

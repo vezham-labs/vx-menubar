@@ -2,10 +2,23 @@ import AppKit
 import IOKit.hidsystem
 import LinkKit
 
+enum TapInterruption {
+  case timeout, user
+}
+
 @MainActor
-final class EventTap {
+protocol LinkInputTap: AnyObject {
+  var filter: (CGEventType, CGEvent) -> Bool { get set }
+  var interrupted: (TapInterruption) -> Void { get set }
+  func install(includeInput: Bool, additional: CGEventMask) -> Bool
+  func resumeAfterTimeout() -> Bool
+  func remove()
+}
+
+@MainActor
+final class EventTap: LinkInputTap {
   var filter: (CGEventType, CGEvent) -> Bool = { _, _ in false }
-  var interrupted: () -> Void = {}
+  var interrupted: (TapInterruption) -> Void = { _ in }
   private var port: CFMachPort?
   private var source: CFRunLoopSource?
 
@@ -34,7 +47,7 @@ final class EventTap {
           let consumed = MainActor.assumeIsolated {
             let tap = Unmanaged<EventTap>.fromOpaque(context).takeUnretainedValue()
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-              tap.interrupted()
+              tap.interrupted(type == .tapDisabledByTimeout ? .timeout : .user)
               return false
             }
             return tap.filter(type, event)
@@ -50,7 +63,17 @@ final class EventTap {
     self.source = runSource
     port = tap
     CGEvent.tapEnable(tap: tap, enable: true)
+    guard CGEvent.tapIsEnabled(tap: tap) else {
+      remove()
+      return false
+    }
     return true
+  }
+
+  func resumeAfterTimeout() -> Bool {
+    guard let port, CFMachPortIsValid(port), AXIsProcessTrusted() else { return false }
+    CGEvent.tapEnable(tap: port, enable: true)
+    return CGEvent.tapIsEnabled(tap: port)
   }
 
   isolated deinit { remove() }

@@ -77,7 +77,8 @@ final class LinkModel: ObservableObject {
   private var acknowledge = Set<UUID>()
   private var advertised = [UUID: Message]()
   private let relay = InputRelay()
-  @Published private(set) var inputBlocked = false
+  @Published private(set) var inputFailure: InputRelay.Failure?
+  var inputBlocked: Bool { inputFailure != nil }
   @Published private(set) var secureInputActive = false
   @Published private(set) var secureInputPeers = Set<UUID>()
   private var cleaningScreen = false
@@ -151,12 +152,12 @@ final class LinkModel: ObservableObject {
     relay.media = { [weak self] in self?.media($0, $1, $2) ?? false }
     relay.canMirror = { [weak self] in self?.canMirror() ?? false }
     relay.mirror = { [weak self] in self?.mirror() }
-    relay.interrupted = { [weak self] in
+    relay.interrupted = { [weak self] failure in
       guard let self else { return }
-      inputBlocked = true
+      inputFailure = failure
       mediaKeys = false
       relay.stop()
-      notice = "Input paused. Check Accessibility and Input Monitoring, then retry."
+      updateKeyboard(secureInputActive, name: localSecureApp)
     }
   }
 
@@ -246,7 +247,7 @@ final class LinkModel: ObservableObject {
       notice = "Enable Panel in Privacy & Security → Accessibility, then retry."
       return
     }
-    inputBlocked = false
+    inputFailure = nil
     mediaKeys = enabled
     notice = ""
     configureInput()
@@ -456,7 +457,7 @@ final class LinkModel: ObservableObject {
       return
     }
     inputRoutes.store(changes + [latest], reverse: proposed)
-    inputBlocked = false
+    inputFailure = nil
     notice = ""
     reload()
   }
@@ -472,7 +473,7 @@ final class LinkModel: ObservableObject {
       notice = "That edge is in use. Pick a free edge or pause another Mac."
       return
     }
-    inputBlocked = false
+    inputFailure = nil
     notice = ""
     inputRoutes.store(changes + [latest], reverse: reverseInput)
     if var metadata = store.peers.first(where: { $0.id == latest.id }),
@@ -498,13 +499,13 @@ final class LinkModel: ObservableObject {
   }
 
   func retryInput() {
-    inputBlocked = false
+    inputFailure = nil
     notice = ""
     configureInput()
   }
 
   func retry(_ peer: TrustedPeer) {
-    inputBlocked = false
+    inputFailure = nil
     notice = ""
     connections.reconnect(peer.id)
   }

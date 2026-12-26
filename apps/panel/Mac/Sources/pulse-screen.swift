@@ -53,7 +53,7 @@ final class PulseScreen: ObservableObject {
       else { return false }
       return Self.blocks(system.data1 >> 16)
     }
-    media.interrupted = { [weak self] in self?.stop(.media) }
+    media.interrupted = { [weak self] _ in self?.stop(.media) }
     let keys: CGEventMask =
       1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue
       | 1 << CGEventType.flagsChanged.rawValue

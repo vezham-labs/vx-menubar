@@ -47,8 +47,12 @@ struct LinkView: View {
         Text(link.notice).font(.callout).foregroundStyle(.orange)
           .fixedSize(horizontal: false, vertical: true).panelCard()
       }
-      if link.inputBlocked && !link.pausedAll {
-        Button("Retry input", action: link.retryInput).buttonStyle(.glass)
+      if let failure = link.inputFailure, !link.pausedAll {
+        VStack(alignment: .leading, spacing: 8) {
+          Text(failure.message).font(.callout).foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
+          Button("Retry input", action: link.retryInput).buttonStyle(.glass)
+        }.panelCard()
       }
     }.frame(width: 292)
   }
@@ -253,7 +257,7 @@ private struct InputSharing: View {
       } else if !link.accessible {
         Text("Allow Panel in Accessibility to share the keyboard and pointer.").supporting()
         PrivacyButton()
-      } else if let lock = link.secureInputLock(for: peer) {
+      } else if !link.inputBlocked, let lock = link.secureInputLock(for: peer) {
         SecureInputDetails(
           lock: lock, peer: peer.name, localApp: link.localSecureApp,
           remoteApp: link.remoteSecureApps[peer.id])
@@ -360,6 +364,9 @@ extension LinkModel {
     guard online.contains(peer.id) else { return "Waiting" }
     if controllingID == peer.id { return "Controlling" }
     if receivingID == peer.id { return "Receiving input" }
+    if inputBlocked && (peer.sendsInput(reverseInput) || peer.acceptsInput(reverseInput)) {
+      return "Input paused"
+    }
     if secureInputLock(for: peer) != nil { return "Secure Input" }
     return "Connected"
   }
@@ -368,6 +375,7 @@ extension LinkModel {
     if pausedAll { return "Paused" }
     if controllingID != nil { return "Controlling" }
     if receivingID != nil { return "Receiving" }
+    if inputBlocked { return "Input paused" }
     if menuStatus.state.lock != nil { return "Secure Input" }
     switch state {
     case .inviting: return "Pairing"

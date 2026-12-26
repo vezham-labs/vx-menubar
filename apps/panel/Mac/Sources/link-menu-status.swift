@@ -20,7 +20,7 @@ struct LinkMenuStatus: Equatable {
     phase: LinkModel.State, paused: Bool, peers: [TrustedPeer], online: Set<UUID>,
     controlling: UUID?, receiving: UUID?, localSecure: Bool = false,
     securePeers: Set<UUID> = [], reverse: Set<UUID> = [],
-    localApp: String? = nil, remoteApps: [UUID: String] = [:]
+    localApp: String? = nil, remoteApps: [UUID: String] = [:], inputBlocked: Bool = false
   ) -> Self {
     if paused { return .simple(.paused, "Link paused") }
     // A configured receiver can be offline. Only live peers can be sharing input.
@@ -40,6 +40,10 @@ struct LinkMenuStatus: Equatable {
       // While the pointer is away, only the active route can pause its keyboard.
       let routes = (active.map { [$0] } ?? live).filter {
         $0.sendsInput(reverse) || $0.acceptsInput(reverse)
+      }
+      if inputBlocked && !routes.isEmpty {
+        let hint = "Input paused. Open Link to retry."
+        return Self(state: .paused, detail: detail + "\n" + hint, toolTip: hint)
       }
       let remote = routes.filter { securePeers.contains($0.id) }
       let local = localSecure && !routes.isEmpty
@@ -84,7 +88,7 @@ extension LinkModel {
       phase: state, paused: pausedAll, peers: peers, online: online,
       controlling: controllingID, receiving: receivingID,
       localSecure: secureInputActive, securePeers: secureInputPeers, reverse: reverseInput,
-      localApp: localSecureApp, remoteApps: remoteSecureApps)
+      localApp: localSecureApp, remoteApps: remoteSecureApps, inputBlocked: inputBlocked)
   }
 }
 
