@@ -232,6 +232,31 @@ The blank test window received movement and both press and release of `x` and `S
 
 We restored Continuous Scroll, closed the generated document and revoked Panel’s temporary Accessibility grant on VEZHAM-1021. Its menu showed **Connected** and **Input paused**. The saved pairing remains available.
 
+##### Duplicate lifts and wireless retest on 26 December 2026
+
+A captured sequence contained an empty lift, the final movement and another empty lift. The second lift could reach AppKit before a buffered Preview pan or clear the state needed to complete a short spread swipe. `b5435590` ignores a repeated empty lift for the same contact. A new contact keeps its own boundaries. The original release time still applies, including rejection at exactly 200 ms.
+
+After a lift has reached AppKit, `7a8f1915` delivers late movement as standalone pixel deltas. It preserves movement in repeated momentum starts and drops redundant empty markers. The test window received one lift and a single momentum stream when replaying the earlier malformed trace at 32 ms, 8 ms and in a burst over encrypted loopback. The three clean controls kept their original boundaries, 95 points of movement and 28 points of momentum.
+
+Both Macs ran the notarized Developer ID build `b5435590` with CDHash `5c6e9f3ce11f0a3c2c37f1f40803d454b9dc2f02`. The 4.6 MB archive arrived over Link with identical SHA-256 on both Macs. The second Air launched from its user Applications folder. The saved pair reconnected after relaunch.
+
+Each wireless pass used generated input in the VEZHAM-1021 Screen Sharing session and the installed receiver on the Air. Four horizontal and four vertical turns alternated pages 22 and 24 in Two Pages. The split input used 60 and 35 points with a requested 235 ms pause. The single input used 95 points. A small Metal marker kept the cropped display stream updating independently of Preview's content. The checker used ScreenCaptureKit display timestamps, both page probes and the original counter crops. No samples were interpolated.
+
+| Pass           | Turns landed | Images | Idle | Gaps over 60 Hz budget | Changes spanning a gap |
+| -------------- | -----------: | -----: | ---: | ---------------------: | ---------------------: |
+| Split          |          8/8 |    909 |    5 |                     92 |                      2 |
+| Single         |          8/8 |    795 |    3 |                     80 |                      2 |
+| Split, repeat  |          8/8 |    987 |    0 |                     17 |                      0 |
+| Single, repeat |          8/8 |    866 |    0 |                     12 |                      0 |
+
+No sampled image showed an incorrect, early or stale counter, mismatched pages or a white flash. The user reported interacting during the first runs. The repeat had continuous coverage across all 16 counter changes. The full timelines still failed the strict 60 Hz check, with intervals up to 33.33 ms. The difference cannot be attributed to user interaction alone.
+
+In a separate local replay with duplicate lifts, the Air passed all eight turns at 60 Hz with 685 images and no gaps. The Dell had 817 images and 55 gaps at the same threshold, none spanning a counter change. At its native 144 Hz the Dell had 771 gaps including all eight changes. A second Dell test with a Metal display link had two changes spanning a gap at 60 Hz.
+
+Pointer entry, opposite-edge return and X and Shift-X press and release came from the installed receiver. A blank test window also confirmed button-down and release. During drag, the driver could receive motion locally. The scroll trace had one momentum start and end, but the observed deltas differed between the generated sequence, receiver events and AppKit. Wireless drag, momentum fidelity, physical finger recognition and comparative Universal Control latency remain unverified.
+
+Continuous Scroll was restored and the generated PDF and VEZHAM-1021 test sharing window closed. Panel remained connected. The user opted to keep Panel's Accessibility grant on the second Air.
+
 ##### Universal Control comparison on 26 December 2026
 
 The receiving Air had all three Universal Control settings on. Initially the other Air appeared only in the mirroring section. After temporarily enabling its main Universal Control switch, it appeared under **Link keyboard and mouse to** and in Arrange to the right of the Dell. Panel’s temporary sender permission had already been revoked.
