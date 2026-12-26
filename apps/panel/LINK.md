@@ -179,6 +179,23 @@ Each pass failed the strict 60 Hz check. Recording durations varied, so counts o
 
 A separate AppKit test on the sender saw all four generated 95-point scrolls with one begin and end each. Repeating a nine-change gesture through the round trip produced mixed event sources on the Air. Exclude those trials from gesture fidelity claims. Physical contact recognition remains untested. The pairing stayed saved after the temporary sender permission was revoked.
 
+##### Batched lift and transfer checks on 26 December 2026
+
+A scroll change and its lift can arrive before Preview finishes resolving the page layout. The receiver now checks for an eligible prepared frame at that point. The 145 ms capture budget and 200 ms cutoff after lift still apply.
+
+We compiled the receiver from `727257b9` into a local harness on the Air. Preview opened a generated 28-page PDF in Two Pages and restored Continuous Scroll afterward. With both transition options enabled, we alternated 22 → 24 and 24 → 22 on both axes. Each pass started with four generated, seven-change swipes at 10 ms intervals and ended with four swipes batched through lift. We checked page colors, white areas and title crops in the same composite samples.
+
+| Sampling marker | Correct destinations | Images | Idle updates | Intervals over budget | Longest update interval |
+| --------------- | -------------------: | -----: | -----------: | --------------------: | ----------------------: |
+| Display link    |                  8/8 |    399 |           42 |                   349 |                66.67 ms |
+| Core Animation  |                  8/8 |    421 |            2 |                   371 |                   50 ms |
+
+No sampled image had a wrong, early or stale label, mixed pages or a white page. Both captures **failed** strict 60 Hz coverage. The Air reported Low Power Mode enabled. We left it unchanged and did not establish causation. These were local receiver tests using generated packets. They do not cover physical input or the installed wireless path.
+
+For a separate wireless test, both installed copies of Panel showed the existing pair as connected. The sender on the second Air also showed input paused. The first Air sent a 131,093-byte generated text file to the second through the device picker. We checked the name and 128 KB size before accepting. The first Air showed **Delivered** and the second showed **Ready on this Mac** after the receiver validated the transfer digest. We discarded the received test item in Panel and returned the sender to **This Mac**. This did not test saving to disk or sending in the reverse direction.
+
+An 80-packet ICMP check between the Airs had no loss, with a 5.306 ms minimum, 45.070 ms average and 255.247 ms maximum round trip. These are network timings only. The separate encrypted loopback regression interleaves drag, key, reversal, momentum and return events with a multi-chunk file and verifies their order and the received bytes.
+
 ##### First refresh on 26 December 2026
 
 The first wireless pass below showed 18, briefly returned to 16, then settled on 18. In `23f07f61`, Panel flushes the AppKit cover transaction before Preview gets the page request. A newly displayed cover can use up to one estimated refresh interval from the remaining capture budget. A cover staged earlier uses only the remainder of that interval. After the wait, the receiver rechecks the generation, active app, cancellation and release deadline. A request at 200 ms is still rejected.

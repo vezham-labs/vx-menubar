@@ -345,7 +345,9 @@ if refreshRate != nil {
   let interval = longestInterval.formatted(.number.precision(.fractionLength(2)))
   print("\(idleCount) idle refreshes. Longest update interval \(interval) ms. Gaps: \(gaps).")
 }
-print("\(frames.rows.count - idleCount) samples in \(turns.count) turns. Longest image interval \(gap) ms.")
+print(
+  "\(frames.rows.count - idleCount) samples in \(turns.count) turns. Longest image interval \(gap) ms."
+)
 var failed = false
 for display in groups.keys.sorted() {
   let captures = groups[display, default: []].map(\.value)
