@@ -164,6 +164,21 @@ Pass 1 recorded the same eight turns twice in parallel. The Preview-only recordi
 
 This covers installed event delivery with generated input. Physical finger recognition, continuous tracking and other keyboard layouts remain outside this check. We kept the 200 ms cutoff, restored Continuous Scroll, closed the fixture, removed both test pairings and confirmed Panel was absent from the sender’s Accessibility list after revocation.
 
+##### Refresh coverage on the installed wireless path
+
+On 26 December 2026 the same two installed apps repeated eight turns per pass on the Air’s 60 Hz display. The first two turns were horizontal and the other six were vertical. Each generated contact had one 95-point change. The test used Screen Sharing to supply input to the sender. Both Preview options stayed on, and the release cutoff remained 200 ms.
+
+| Pass | Recording change                                                       | Images | Idle updates | Intervals over budget | Longest update interval | Final counter captured |
+| ---- | ---------------------------------------------------------------------- | -----: | -----------: | --------------------: | ----------------------: | ---------------------: |
+| J    | Keep explicit ScreenCaptureKit idle timestamps                         |    436 |           49 |                   415 |                116.7 ms |                    8/8 |
+| K    | Drive the sampling marker with a display link                          |    344 |           38 |                   324 |                  100 ms |                    8/8 |
+| L    | Generate events in the recorder and move app polling outside each turn |    225 |           17 |                   187 |                   50 ms |                    7/8 |
+| M    | Reduce the fixture to 880 × 635 points and observe longer              |    439 |           44 |                   370 |                   50 ms |                    8/8 |
+
+Each pass failed the strict 60 Hz check. Recording durations varied, so counts of gaps alone cannot compare the runs. In pass L the first recording ended before the counter settled. The separate accessibility check saw the intended destination. In pass J, turn 5 showed 25 on the 24–25 spread in five visible images spanning 150 ms before the counter reached 24. None of the 1,444 captured images showed a white page. Missing refreshes leave the visual result inconclusive.
+
+A separate AppKit test on the sender saw all four generated 95-point scrolls with one begin and end each. Repeating a nine-change gesture through the round trip produced mixed event sources on the Air. Exclude those trials from gesture fidelity claims. Physical contact recognition remains untested. The pairing stayed saved after the temporary sender permission was revoked.
+
 ##### First refresh on 26 December 2026
 
 The first wireless pass below showed 18, briefly returned to 16, then settled on 18. In `23f07f61`, Panel flushes the AppKit cover transaction before Preview gets the page request. A newly displayed cover can use up to one estimated refresh interval from the remaining capture budget. A cover staged earlier uses only the remainder of that interval. After the wait, the receiver rechecks the generation, active app, cancellation and release deadline. A request at 200 ms is still rejected.
