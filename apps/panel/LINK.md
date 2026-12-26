@@ -148,6 +148,22 @@ These are end-to-end horizontal swipe checks. Screen Sharing sometimes split a s
 
 We removed the temporary pairing on both Macs and revoked the temporary Accessibility grant for Panel on the sender. The receiver retained its existing Mac mini pairing.
 
+##### Installed keyboard, vertical scrolling and frame checks on 26 December 2026
+
+We repeated the temporary wireless pairing with the same installed build. Screen Sharing delivered generated events to the sending Air. We checked the source process ID of each test event in a dedicated AppKit window on the receiving Air. The installed Panel process delivered a press and release for both `x` and `Shift-X`. Each vertical scroll arrived as a precise begin, change and end, with zero horizontal movement and a single change of −95 or +95 points.
+
+For the frame check, enter through the sender’s right edge, focus the fitted Two Pages test document on the receiver and alternate between 22–23 and 24–25. Keep both Preview options on and use one phased change per gesture. Pass 1 used two down/up pairs followed by two horizontal forward/back pairs. Pass 2 used one horizontal pair followed by three down/up pairs. Stay linked throughout each pass and return through the opposite edge afterwards.
+
+| Pass | ScreenCaptureKit recording      | Completed turns | Samples | Wrong counter | Stale counter | White page |
+| ---- | ------------------------------- | --------------: | ------: | ------------: | ------------: | ---------: |
+| 1    | Preview alone                   |             8/8 |     536 |            15 |             7 |          0 |
+| 1    | Preview with Panel’s transition |             8/8 |     530 |             0 |             0 |          0 |
+| 2    | Preview with Panel’s transition |             8/8 |     429 |             0 |             0 |          0 |
+
+Pass 1 recorded the same eight turns twice in parallel. The Preview-only recording excluded Panel’s transition window. Pass 2 used one stream to reduce capture overhead. The frame checker matched saved title crops against 18 reference labels and checked the color patches on both pages. All 959 visible samples agreed with the displayed spread. The gap across each visible page change ranged from 50 to 66.7 ms in pass 1 and 33.3 to 50 ms in pass 2. The longest gap anywhere in either pass was 100 ms. Shorter artifacts can escape detection.
+
+This covers installed event delivery with generated input. Physical finger recognition, continuous tracking and other keyboard layouts remain outside this check. We kept the 200 ms cutoff, restored Continuous Scroll, closed the fixture, removed both test pairings and confirmed Panel was absent from the sender’s Accessibility list after revocation.
+
 ##### First refresh on 26 December 2026
 
 The first wireless pass below showed 18, briefly returned to 16, then settled on 18. In `23f07f61`, Panel flushes the AppKit cover transaction before Preview gets the page request. A newly displayed cover can use up to one estimated refresh interval from the remaining capture budget. A cover staged earlier uses only the remainder of that interval. After the wait, the receiver rechecks the generation, active app, cancellation and release deadline. A request at 200 ms is still rejected.
