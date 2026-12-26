@@ -71,3 +71,9 @@ For the remaining physical checks, verify the installed CDHash first. Confirm th
 The MacBook Air and a second MacBook Air on macOS 27.2 and the Mac mini on macOS 26.7.4 all ran the same notarized Developer ID build (CDHash `bf9e14aff4daf25bd64ac20f85a4cee3fb0beb5c`). This build includes the recovery fix from `dea1994e`. The mini and second Air updated in place from `d7476d25`.
 
 With the mini connected over the local network and **Connect after restart** on, we turned off the controlling Air’s Wi-Fi radio for about 17 seconds. Panel showed **Disconnected** and **Waiting for the local network…** by the six-second sample. About 13 seconds after Wi-Fi came back, the same Panel process showed **Connected** and the warning was gone. No Headless Access prompt or Screen Sharing launch was recorded. Both remote hosts were reachable again in Rex. These are observed times for one run.
+
+### Headless restart on `e2a8b1cd`
+
+The Mac mini was on macOS 26.7.4 with FileVault enabled and no physical display. The controller was a MacBook Air on macOS 27.2. We disconnected the two Rex clients and closed the existing mini Screen Sharing window before a normal, idle-guarded restart.
+
+Panel detected the verified FileVault prompt at 14:07:59 local time. The user approved on the Air at 14:08:06. Panel verified the IPv4 route and opened native Screen Sharing at 14:08:28, 21.8 seconds after approval. The user confirmed reaching the desktop with only the manual lock-screen login. Standard mode required no sharing-type selection or separate connection password. This first request was approved before expiry.
