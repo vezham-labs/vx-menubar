@@ -77,3 +77,11 @@ With the mini connected over the local network and **Connect after restart** on,
 The Mac mini was on macOS 26.7.4 with FileVault enabled and no physical display. The controller was a MacBook Air on macOS 27.2. We disconnected the two Rex clients and closed the existing mini Screen Sharing window before a normal, idle-guarded restart.
 
 Panel detected the verified FileVault prompt at 14:07:59 local time. The user approved on the Air at 14:08:06. Panel verified the IPv4 route and opened native Screen Sharing at 14:08:28, 21.8 seconds after approval. The user confirmed reaching the desktop with only the manual lock-screen login. Standard mode required no sharing-type selection or separate connection password. This first request was approved before expiry.
+
+### Expired approval and one-time recovery on `e2a8b1cd`
+
+We repeated the headless restart with both Rex clients disconnected. Panel detected FileVault at 14:13:06 local time. The SSH session ended at 14:14:30, 90 seconds after it began. The Air showed the expiry message and offered **Retry** and **Sign In Once**. Panel recorded no approval or saved password handoff.
+
+The mini did not repeat the FileVault message on Retry. Its host key matched over IPv4 and IPv6. The original build waited through the desktop timeout before offering manual recovery again. The user entered the remote password in **Sign In Once**. Panel opened native Screen Sharing over IPv4 at 14:21:11. The user confirmed reaching the desktop with only the manual lock-screen login afterward. Both Rex clients reconnected, and the mini reported FileVault on and two established SSH connections.
+
+In `53b19702`, Retry offers **Sign In Once** after the first unsuccessful desktop check if there is no fresh FileVault prompt. The desktop wait continues for up to two minutes unless the user chooses manual recovery. Selecting manual recovery stops the wait. Automatic unlock still requires a verified FileVault prompt and fresh local approval. Tests cover immediate and delayed desktop readiness, fresh challenges and changed host identity. Lint and all 525 Panel, 35 LinkKit and 23 DisplayKit tests passed. The earlier availability of the button was tested in code. The physical restart used the preceding build.
