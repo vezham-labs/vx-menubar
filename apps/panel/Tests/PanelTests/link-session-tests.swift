@@ -518,6 +518,152 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   #expect(sender.ready && sender.receivedItem == nil)
 }
 
+@MainActor
+private func shareAfterFirstChunk(
+  clock: @escaping () -> ContinuousClock.Instant = { .now }
+) throws -> LinkShare {
+  let receiver = LinkShare(
+    peer: "Air", allowed: { true }, send: { _ in }, attention: { _ in }, clock: clock)
+  var sender = Transfer()
+  let request = sender.start(kind: .file, name: "Example.txt", data: Data([1]))
+  let offer = try #require(request)
+  receiver.receive(offer)
+  receiver.accept()
+  let packet = sender.receive(.accept(offer.id))
+  let chunk = try #require(packet)
+  receiver.receive(chunk)
+  return receiver
+}
+
+@Test @MainActor func ignoredShareMessagesCannotRenewReceivedData() throws {
+  var now = ContinuousClock.now
+  let share = try shareAfterFirstChunk { now }
+  let offer = try #require(share.offer)
+  now += .seconds(119)
+  share.receive(.cancel(offer.id))
+  share.receive(.ack(offer.id, offer.size))
+  share.receive(.offer(offer))
+  #expect(share.receivedItem?.data == Data([1]))
+  now += .seconds(1)
+  share.expire()
+  #expect(share.ready && share.receivedItem == nil)
+}
+
+@Test @MainActor func smallShareChunksRenewInactivityBeforeVisibleProgress() throws {
+  var now = ContinuousClock.now
+  let share = LinkShare(
+    peer: "Air", allowed: { true }, send: { _ in }, attention: { _ in }, clock: { now })
+  var sender = Transfer()
+  let request = sender.start(
+    kind: .file, name: "Example.bin", data: Data(repeating: 1, count: 1 << 20))
+  let offer = try #require(request)
+  share.receive(offer)
+  share.accept()
+  let packet = sender.receive(.accept(offer.id))
+  now += .seconds(119)
+  share.receive(try #require(packet))
+  #expect(share.progress == 0)
+  now += .seconds(1)
+  share.expire()
+  #expect(share.phase == .receiving)
+  now += .seconds(119)
+  share.expire()
+  #expect(share.ready && share.receivedItem == nil)
+}
+
+@MainActor @Test(arguments: [false, true])
+func shareSaveRetryRetainsDataAfterCollisionOrCancellation(cancelled: Bool) async throws {
+  var now = ContinuousClock.now
+  let share = try shareAfterFirstChunk { now }
+  var resume: CheckedContinuation<Void, Never>?
+  share.useItem { _ in
+    await withCheckedContinuation { resume = $0 }
+    if cancelled { throw CancellationError() }
+    throw SharedItem.Failure.exists
+  }
+  try await waitForLink { resume != nil }
+  now += .seconds(150)
+  share.expire()
+  #expect(share.working && share.phase == .received)
+  resume?.resume()
+  try await waitForLink { !share.working }
+  #expect(share.message == (cancelled ? "" : SharedItem.Failure.exists.localizedDescription))
+  now += .seconds(119)
+  share.expire()
+  try #require(share.receivedItem?.data == Data([1]))
+  if cancelled {
+    now += .seconds(1)
+    share.expire()
+    #expect(share.ready && share.receivedItem == nil)
+  } else {
+    share.useItem { item in #expect(item.data == Data([1])) }
+    try await waitForLink { !share.working }
+    #expect(share.ready && share.receivedItem == nil && share.message == "File saved.")
+  }
+}
+
+@Test @MainActor func disconnectCancelsShareWriteBeforePublication() async throws {
+  let share = try shareAfterFirstChunk()
+  var resume: CheckedContinuation<Void, Never>?
+  var published = false
+  var finished = false
+  share.useItem { _ in
+    defer { finished = true }
+    await withCheckedContinuation { resume = $0 }
+    try Task.checkCancellation()
+    published = true
+  }
+  try await waitForLink { resume != nil }
+  share.disconnect()
+  resume?.resume()
+  try await waitForLink { finished }
+  #expect(!published)
+  #expect(share.ready && share.receivedItem == nil && share.message.isEmpty)
+}
+
+@Test @MainActor func interruptedSharePickerRejectsLateConfirmation() async throws {
+  let share = LinkShare(peer: "Air", allowed: { true }, send: { _ in }, attention: { _ in })
+  var response: CheckedContinuation<URL?, Never>?
+  var cancellations = 0
+  var loaded = false
+  var finished = false
+  share.prepare {
+    defer { finished = true }
+    _ = try await LinkShare.selectedURL {
+      await withCheckedContinuation { response = $0 }
+    } cancel: {
+      cancellations += 1
+    }
+    loaded = true
+    return SharedItem(kind: .file, name: "Late.txt", data: Data())
+  }
+  try await waitForLink { response != nil }
+  share.disconnect()
+  response?.resume(returning: URL(fileURLWithPath: "/tmp/Late.txt"))
+  try await waitForLink { finished && cancellations > 0 }
+  #expect(cancellations == 1 && !loaded)
+  #expect(share.ready && share.prepared == nil && share.message.isEmpty)
+}
+
+@Test @MainActor func cancelledShareLoadLeavesNewReviewIntact() async throws {
+  let share = LinkShare(peer: "Air", allowed: { true }, send: { _ in }, attention: { _ in })
+  var resume: CheckedContinuation<Void, Never>?
+  var cancelled: Bool?
+  share.prepare {
+    await withCheckedContinuation { resume = $0 }
+    cancelled = Task.isCancelled
+    return SharedItem(kind: .file, name: "Old.txt", data: Data())
+  }
+  try await waitForLink { resume != nil }
+  share.cancel()
+  share.prepare { SharedItem(kind: .file, name: "New.txt", data: Data()) }
+  try await waitForLink { share.prepared != nil }
+  resume?.resume()
+  try await waitForLink { cancelled != nil }
+  #expect(cancelled == true)
+  #expect(share.prepared?.name == "New.txt")
+}
+
 @Test @MainActor func freshOfferClearsExpiredTransferMessage() throws {
   func offer(_ name: String) throws -> TransferMessage {
     var sender = Transfer()

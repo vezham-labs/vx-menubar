@@ -10,9 +10,10 @@ final class LinkShare: ObservableObject {
   private let attention: (Bool) -> Void
   private let allowed: () -> Bool
   private var connected = true
-  private var lastChange = ContinuousClock.now
+  private let clock: () -> ContinuousClock.Instant
+  private var lastChange: ContinuousClock.Instant
   private var transfer = Transfer()
-  private var activeOperation: UUID?
+  private var activeOperation: Task<Void, Never>?
   @Published private(set) var prepared: SharedItem?
   @Published private(set) var phase: Transfer.Phase = .idle
   @Published private(set) var progress = 0.0
@@ -27,15 +28,20 @@ final class LinkShare: ObservableObject {
 
   init(
     peer: String, allowed: @escaping () -> Bool, send: @escaping (TransferMessage) -> Void,
-    attention: @escaping (Bool) -> Void
+    attention: @escaping (Bool) -> Void, clock: @escaping () -> ContinuousClock.Instant = { .now }
   ) {
     self.peer = peer
     self.allowed = allowed
     self.send = send
     self.attention = attention
+    self.clock = clock
+    lastChange = clock()
   }
 
   private func clear() {
+    // vx-bot/NOTE: Cancel the work itself so a suspended save or copy checks
+    // cancellation before publishing the file or replacing the pasteboard.
+    activeOperation?.cancel()
     activeOperation = nil
     working = false
     prepared = nil
@@ -57,10 +63,31 @@ final class LinkShare: ObservableObject {
     if connected, let response { send(response) }
   }
 
-  func expire(now: ContinuousClock.Instant = .now) {
-    guard !ready, !working, lastChange.duration(to: now) >= .seconds(120) else { return }
+  func expire(now: ContinuousClock.Instant? = nil) {
+    guard !ready, !working, lastChange.duration(to: now ?? clock()) >= .seconds(120) else { return }
     cancel()
     message = "Transfer expired."
+  }
+
+  private func perform(_ work: @escaping @MainActor () async throws -> Void) {
+    message = ""
+    working = true
+    activeOperation = Task {
+      defer {
+        if !Task.isCancelled {
+          activeOperation = nil
+          working = false
+        }
+      }
+      do {
+        guard !Task.isCancelled, connected, allowed() else { return }
+        try await work()
+      } catch is CancellationError {
+      } catch {
+        guard !Task.isCancelled else { return }
+        message = error.localizedDescription
+      }
+    }
   }
 
   @discardableResult
@@ -68,40 +95,44 @@ final class LinkShare: ObservableObject {
     reviewAfterPicking: Bool = false, _ load: @escaping @MainActor () async throws -> SharedItem
   ) -> Bool {
     guard connected, ready, allowed() else { return false }
-    let operation = UUID()
-    activeOperation = operation
-    message = ""
-    working = true
-    Task {
-      defer {
-        if activeOperation == operation {
-          working = false
-          activeOperation = nil
-        }
-      }
-      do {
-        guard activeOperation == operation, connected, allowed() else { return }
-        let item = try await load()
-        guard activeOperation == operation, connected, allowed() else { return }
-        prepared = item
-        lastChange = .now
-        attention(true)
-        if reviewAfterPicking { showReview() }
-      } catch is CancellationError {
-      } catch {
-        guard activeOperation == operation else { return }
-        message = error.localizedDescription
-      }
+    perform { [self] in
+      let item = try await load()
+      guard !Task.isCancelled, connected, allowed() else { return }
+      prepared = item
+      lastChange = clock()
+      attention(true)
+      if reviewAfterPicking { showReview() }
     }
     return true
   }
 
   // vx-bot/NOTE: The menu is a nonactivating panel. Without activation,
   // AppKit can open the standalone picker behind the previous app.
-  private static func present(_ dialog: NSSavePanel) async -> NSApplication.ModalResponse {
+  private static func present(_ dialog: NSSavePanel) async throws -> URL {
     NSApp.activate(ignoringOtherApps: true)
     dialog.level = .floating
-    return await dialog.begin()
+    return try await selectedURL {
+      guard await dialog.begin() == .OK else { return nil }
+      return dialog.url
+    } cancel: { [weak dialog] in
+      dialog?.cancel(nil)
+    }
+  }
+
+  // vx-bot/NOTE: A disconnected picker can return a selection before AppKit
+  // processes its cancellation. Never pass that URL to a reader or writer.
+  static func selectedURL(
+    _ present: @MainActor () async -> URL?, cancel: @escaping @MainActor @Sendable () -> Void
+  ) async throws -> URL {
+    let url = try await withTaskCancellationHandler {
+      try Task.checkCancellation()
+      return await present()
+    } onCancel: {
+      Task { @MainActor in cancel() }
+    }
+    try Task.checkCancellation()
+    guard let url else { throw CancellationError() }
+    return url
   }
 
   func chooseFile() {
@@ -111,9 +142,8 @@ final class LinkShare: ObservableObject {
       dialog.canChooseDirectories = false
       dialog.resolvesAliases = false
       dialog.prompt = "Choose"
-      guard await Self.present(dialog) == .OK, let url = dialog.url else {
-        throw CancellationError()
-      }
+      let url = try await Self.present(dialog)
+      try Task.checkCancellation()
       return try await SharedItem.load(file: url)
     }
   }
@@ -145,13 +175,15 @@ final class LinkShare: ObservableObject {
       }
       if phase == .sent || phase == .failed || phase == .cancelled { clear() }
     }
+    // vx-bot/NOTE: Even a sub-percent chunk is activity. An ignored response is not.
+    let previous = transfer.progress
     let response = transfer.receive(message)
-    if transfer.offer?.id == message.id { synchronize() }
+    if phase != transfer.phase || previous != transfer.progress { synchronize() }
     if let response { send(response) }
   }
 
   private func synchronize() {
-    lastChange = .now
+    lastChange = clock()
     if phase != transfer.phase {
       phase = transfer.phase
       if phase == .pending { message = "" }
@@ -163,38 +195,33 @@ final class LinkShare: ObservableObject {
   }
 
   func useItem() {
+    useItem { [self] item in
+      if item.kind == .file {
+        let dialog = NSSavePanel()
+        dialog.nameFieldStringValue = item.name
+        dialog.isExtensionHidden = false
+        let url = try await Self.present(dialog)
+        guard !Task.isCancelled, connected, allowed() else { throw CancellationError() }
+        try await item.save(to: url)
+      } else {
+        try await item.copy()
+      }
+    }
+  }
+
+  func useItem(_ write: @escaping @MainActor (SharedItem) async throws -> Void) {
     guard !working, connected, allowed(), let item = receivedItem else { return }
-    let operation = UUID()
-    activeOperation = operation
-    working = true
-    message = ""
-    Task {
+    perform { [self] in
       defer {
-        if activeOperation == operation {
-          working = false
-          activeOperation = nil
-        }
+        // vx-bot/NOTE: A save sheet may outlast the transfer timeout. Leave a
+        // full retry window after cancellation or a destination collision.
+        if !Task.isCancelled, phase == .received { lastChange = clock() }
       }
-      do {
-        guard activeOperation == operation, connected, allowed() else { return }
-        if item.kind == .file {
-          let dialog = NSSavePanel()
-          dialog.nameFieldStringValue = item.name
-          dialog.isExtensionHidden = false
-          guard await Self.present(dialog) == .OK, let url = dialog.url,
-            activeOperation == operation, connected, allowed()
-          else { return }
-          try await item.save(to: url)
-        } else {
-          try await item.copy()
-        }
-        guard activeOperation == operation else { return }
-        clear()
-        message = item.kind == .file ? "File saved." : "Copied to this Mac."
-      } catch {
-        guard activeOperation == operation else { return }
-        message = error.localizedDescription
-      }
+      try await write(item)
+      guard !Task.isCancelled else { return }
+      activeOperation = nil
+      clear()
+      message = item.kind == .file ? "File saved." : "Copied to this Mac."
     }
   }
 }
