@@ -563,6 +563,40 @@ import Testing
     }
   }
 
+  @Test(arguments: [false, true])
+  func aBatchedLiftCanStageDuringLayoutWithoutCommittingEarly(_ vertical: Bool) async {
+    enum Scenario: CaseIterable {
+      case accepted, cancelled, short, late, disabled, expired
+    }
+    for scenario in Scenario.allCases {
+      let fixture = Fixture()
+      fixture.ready = true
+      fixture.delayLayout = true
+      let pages = fixture.pages
+      pages.refreshPreview(canReceive: true)
+      await pages.checking?.value
+      fixture.post(.began)
+      while fixture.layoutGate == nil { await Task.yield() }
+      let delta = scenario == .short ? -59 : -95
+      fixture.post(.changed, vertical ? 0 : delta, y: vertical ? delta : 0)
+      fixture.post(scenario == .cancelled ? .cancelled : .ended)
+      if scenario == .late { fixture.time += .milliseconds(145) }
+      if scenario == .disabled { fixture.ready = false }
+      for _ in 0..<20 where !fixture.transition.staged { await Task.yield() }
+      let staged = scenario == .accepted || scenario == .expired
+      #expect(fixture.transition.staged == staged)
+      #expect(fixture.selected.isEmpty)
+      if scenario == .expired { fixture.time += .milliseconds(200) }
+      let work = pages.pending
+      fixture.layoutGate?.resume()
+      await work?.value
+      #expect(
+        fixture.selected == ([.accepted, .late, .disabled].contains(scenario) ? [.next] : []))
+      if scenario == .expired { #expect(!fixture.transition.staged) }
+      #expect(fixture.transition.readyAttempts == (staged ? 1 : 0))
+    }
+  }
+
   @Test func batchedLiftPresentsOnceWithoutASecondWindowProbe() async {
     let fixture = Fixture()
     fixture.ready = true

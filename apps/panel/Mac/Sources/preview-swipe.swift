@@ -137,6 +137,7 @@ final class PreviewPageTurn {
     }
   }
 
+  private static let captureBudget = Duration.milliseconds(145)
   private let transition: any PreviewTransitioning
   private let now: () -> ContinuousClock.Instant
   private let active: () -> pid_t?
@@ -331,13 +332,13 @@ final class PreviewPageTurn {
     // A busy Preview can answer the layout request after the fingers lift.
     // Only stage an already prepared window while that request is pending.
     // Keep WindowServer work out of the packet callback.
-    if contact.route == nil, !contact.warming, contact.approaching, nextCheck != nil,
+    if contact.route == nil, !contact.warming, canStage(contact), nextCheck != nil,
       queue.first === contact
     {
       contact.warming = true
       Task { [weak self, weak contact] in
         guard let self, let contact, self.queue.first === contact, contact.route == nil,
-          contact.approaching, self.nextCheck != nil, self.transition.isEnabled,
+          self.canStage(contact), self.nextCheck != nil, self.transition.isEnabled,
           self.keepReady(), self.targetsPreview(contact)
         else { return }
         contact.triedPreload = self.transition.stageReady(pid: contact.pid, at: contact.point)
@@ -352,6 +353,15 @@ final class PreviewPageTurn {
     }
     guard pending == nil else { return }
     pending = Task { [weak self] in await self?.drain() }
+  }
+
+  private func canStage(_ item: Contact) -> Bool {
+    guard let end = item.finished else { return item.approaching }
+    // A network read can deliver the lift before the staging task runs.
+    // The swipe accumulator has reset by then. Only an accepted direction
+    // can use the existing frame while the layout check is still pending.
+    return !item.background && !item.triedPreload && item.direction != nil
+      && item.requested == nil && now() - end < Self.captureBudget
   }
 
   private func targetsPreview(_ item: Contact) -> Bool {
@@ -441,7 +451,7 @@ final class PreviewPageTurn {
           if let target {
             let age = item.finished.map { now() - $0 } ?? .zero
             token = await transition.present(
-              target, wait: min(.milliseconds(130), .milliseconds(145) - age))
+              target, wait: min(.milliseconds(130), Self.captureBudget - age))
           } else {
             token = nil
           }
