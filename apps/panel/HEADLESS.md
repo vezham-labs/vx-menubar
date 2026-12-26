@@ -65,3 +65,9 @@ The regression test for `d7476d25` reproduced two UI errors. Panel could miss th
 In `dea1994e`, the same check passes for all four combinations of event order on loss and recovery. All 505 Panel, 35 LinkKit and 23 DisplayKit tests passed, along with lint. Apple notarization, ticket validation, Gatekeeper and the distribution check passed for the arm64 ZIP with SHA-256 `a3e769cebb763797580eee17e01715e226f1cebeab4390b2c4559374577285ac`. The main executable’s CDHash is `b894840f061c9a4a3549dea9d0d5ae704761ea56`.
 
 For the remaining physical checks, verify the installed CDHash first. Confirm the waiting message clears after a real Wi-Fi outage without a login prompt. During an idle headless restart, let the first approval expire without responding. Verify that no password is sent and that Retry produces a fresh approval. After approval, check Standard Screen Sharing and sign in manually at the lock screen. Record the time to the lock screen separately from the time spent waiting for approval.
+
+### Physical Wi-Fi recovery on `e2a8b1cd`
+
+The MacBook Air and a second MacBook Air on macOS 27.2 and the Mac mini on macOS 26.7.4 all ran the same notarized Developer ID build (CDHash `bf9e14aff4daf25bd64ac20f85a4cee3fb0beb5c`). This build includes the recovery fix from `dea1994e`. The mini and second Air updated in place from `d7476d25`.
+
+With the mini connected over the local network and **Connect after restart** on, we turned off the controlling Air’s Wi-Fi radio for about 17 seconds. Panel showed **Disconnected** and **Waiting for the local network…** by the six-second sample. About 13 seconds after Wi-Fi came back, the same Panel process showed **Connected** and the warning was gone. No Headless Access prompt or Screen Sharing launch was recorded. Both remote hosts were reachable again in Rex. These are observed times for one run.
