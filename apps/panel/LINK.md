@@ -730,6 +730,17 @@ With the original input routes restored, we used **Send File** in the same two i
 
 Accepting the second offer delivered 77,824 bytes across ten chunks, including a 4 KiB final chunk. Panel showed **Ready on this Mac** on the receiver and **Delivered** on the sender. The protocol checks the digest before the final acknowledgement. We discarded the verified copy in memory. Neither test used the clipboard or saved the file on the receiver. The tests cover the two menu flows over the saved connection. They do not exercise dragging into Finder or writing to disk.
 
+##### Pointer retest with both Airs idle on 28 December 2026
+
+The installed apps repeated two runs of 220 generated moves from the Air to VEZHAM-1021. The sender stayed parked at all 440 checks. Neither side reported outside movement, the keyboard stayed idle and the receiving window kept focus. Both runs reached x = 547 in order and returned control. Of the receiver’s 186 and 95 motion events including entry and return, the observer received 185 and 95.
+
+| Requested spacing | Matched positions | Clock probes |  Median |     p95 |      Max | Offset uncertainty |
+| ----------------- | ----------------: | -----------: | ------: | ------: | -------: | -----------------: |
+| 16 ms             |               181 |          164 | 14.0 ms | 45.3 ms | 111.6 ms |            ±2.7 ms |
+| 8 ms              |                91 |          130 | 13.6 ms | 56.7 ms | 102.5 ms |            ±2.4 ms |
+
+Eleven matched positions took over 50 ms even at the lower clock bound. For ten of them the UDP probe starting closest to the input overlapped its delivery interval and took 49.4–131.9 ms round trip. Three positions shared a probe. The spikes recur without user movement. These measurements include scheduling and socket delays and cannot isolate Wi-Fi or establish physical input-to-display latency. The test restored both direction switches and the original routes.
+
 ##### Universal Control comparison on 26 December 2026
 
 The receiving Air had all three Universal Control settings on. Initially the other Air appeared only in the mirroring section. After temporarily enabling its main Universal Control switch, it appeared under **Link keyboard and mouse to** and in Arrange to the right of the Dell. Panel’s temporary sender permission had already been revoked.
@@ -882,6 +893,21 @@ The two simultaneous recorders agreed on the title crop and both page measuremen
 
 This measured generated network input through the receiver and real Preview rendering on the built-in display. It excludes physical touch, the installed sender’s event tap and Universal Control. The test restored Continuous Scroll and the original window bounds, closed the fixture and left both saved connections intact.
 
+##### Preview retest with both Airs idle on 28 December 2026
+
+VEZHAM-1021 generated wireless LinkKit input for the Air’s receiver harness. The Air ran Preview on the built-in display with Low Power Mode on. The input idle times on both Macs advanced across all four runs and Preview kept focus. Three runs targeted the Air’s LAN address. The fourth confirmed direct Wi-Fi. The original 200 ms cutoff applied throughout.
+
+| Run          | Correct destinations | Images | 60 Hz gaps | Spread changes with a gap | Counter issues |
+| ------------ | -------------------: | -----: | ---------: | ------------------------: | -------------: |
+| LAN 1        |                  8/8 |    183 |        168 |                         6 |              0 |
+| LAN 2        |                  8/8 |    195 |        177 |                         6 |              1 |
+| LAN 3        |                  8/8 |    191 |        178 |                         8 |              0 |
+| Direct Wi-Fi |                  8/8 |    191 |        177 |                         5 |              0 |
+
+All 32 turns landed. Neither page patch went white in the 760 complete images. **One image showed a stale counter.** In LAN 2, trial 2, the title crop at 433.32 ms (image 11, counting from zero) matched 24 exactly while both pages showed 22–23. The next complete image 50 ms later read 22. This interval bounds the next observation and does not measure the duration of the flicker.
+
+All four recordings failed continuous 60 Hz coverage. Twenty-five spread changes spanned a missing refresh. The other seven included explicit idle updates. These gaps persisted without user interaction. The earlier recordings used several different configurations, so the counts cannot quantify the effect of user activity. The test restored Preview’s window and scroll mode. Physical trackpad behavior remains unmeasured.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.
@@ -936,7 +962,7 @@ On 20 December 2026 we tried three more ways to reach the intended page in the g
 
 We also tested selecting thumbnails through `AXSelectedChildren`. Selecting one thumbnail flashed white on two of eight forward turns. Selecting both and then restoring just the intended thumbnail kept both pages visible across 2,473 samples on the Air and Dell. The counter went straight to the target on all 32 forward turns. On every backward turn it briefly showed the lower number, such as 24 on the way from 27 to 25, regardless of the order of the two thumbnails in the request. Of 32 backward captures, 31 included both endpoints. The other began with the wrong number, so it fails the starting-frame check. This approach also temporarily selects two pages. If focus changes before the correction, an edit could affect both. Panel does not use it.
 
-For the generated color test, append `Left red mean,Right red mean` to the CSV header. Record the average red channel (0–255) in each page's interior sample. Pages 2–3 start below 128 on both sides, pages 4–5 are at or above 128, and the pattern repeats. Use `swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sync` for turns of exactly two pages within this pattern. The check fails if the old number remains after both colors change, the new number appears before them, the pages disagree, or the destination is missing. In the generated PDF the right page is brighter by 5–22 red levels after display conversion. The checker enforces this range within each light or dark pair to detect duplicated or swapped pages. Use this option only with that fixture and verify the color range on each display. Counter errors and white frames are counted separately from stale or early labels. Lag is the first sampled time of the new number minus the first sampled time of the new pair of colors. Idle intervals between captured frames can affect this estimate.
+For the generated color test, append `Left red mean,Right red mean` to the CSV header. Record the average red channel (0–255) in each page's interior sample. Pages 2–3 start below 128 on both sides, pages 4–5 are at or above 128, and the pattern repeats. Use `swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sync` for turns of exactly two pages within this pattern. The check fails if the old number remains after both colors change, the new number appears before them, the pages disagree, or the destination is missing. In the generated PDF the right page is brighter by 5–22 red levels after display conversion. The checker enforces this range within each light or dark pair to detect duplicated or swapped pages. Use this option only with that fixture and verify the color range on each display. The counter summary counts each affected image once, including stale and early labels even when the number sequence is valid. For each affected turn it prints the time, zero-based image index and label of the first issue. The spread diagnostics and white frame counts remain separate. Lag is the first sampled time of the new number minus the first sampled time of the new pair of colors. Idle intervals between captured frames can affect this estimate.
 
 ##### Unlocked Air recording on 24 December 2026
 

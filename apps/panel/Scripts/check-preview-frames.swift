@@ -69,7 +69,7 @@ struct Turn {
   var wrongSides = 0
 
   // The generated PDF alternates dark and light spreads, starting with a dark 2–3.
-  mutating func checkSpread(left: Double, right: Double, page: Int, time: Double) {
+  mutating func checkSpread(left: Double, right: Double, page: Int, time: Double) -> Bool {
     let light = (target / 2).isMultiple(of: 2)
     let leftReady = (left >= 128) == light
     let rightReady = (right >= 128) == light
@@ -93,9 +93,6 @@ struct Turn {
     if page == target && labelTime == nil { labelTime = time }
     // vx-bot/NOTE: A stale or early title can also be a sequence error.
     // Count each readable spread once, independently of the error categories.
-    if correctOrder, leftReady == rightReady, page != (leftReady ? target : start) {
-      mismatches += 1
-    }
     if leftReady != rightReady {
       mixed += 1
     } else if !correctOrder {
@@ -105,15 +102,26 @@ struct Turn {
     } else if !leftReady && page == target {
       ahead += 1
     }
+    return correctOrder && leftReady == rightReady && page != (leftReady ? target : start)
   }
 
-  mutating func observe(page: Int, white: Bool, time: Double) {
+  mutating func observe(_ image: Measurements, time: Double) {
+    let page = image.page
+    let white = max(image.leftWhite, image.rightWhite) >= 80
+    var mismatch = false
+    if !white, let left = image.leftRed, let right = image.rightRed {
+      mismatch = checkSpread(left: left, right: right, page: page, time: time)
+      if mismatch { mismatches += 1 }
+    }
     // Idle updates have timing but no readable label. Carry a missing
     // interval up to the next image even when the recorder resumes idle.
     if let last, last != page, gapSinceImage { gapAtCounterChange = true }
     gapSinceImage = false
     idleSinceImage = false
-    if page != target && (page != start || reached) { counterErrors += 1 }
+    // vx-bot/NOTE: A stale label can follow a valid sequence. Count each image
+    // once even if the same label is also a reversal or an unexpected number.
+    let sequenceError = page != target && (page != start || reached)
+    if mismatch || sequenceError { counterErrors += 1 }
     if white { whiteFrames += 1 }
     if page == target { reached = true }
     frameCount += 1
@@ -397,20 +405,24 @@ for (index, row) in frames.rows.enumerated() {
       let leftRed, let rightRed,
       (0...255).contains(leftRed), (0...255).contains(rightRed)
     else { invalid("Expected adjacent two-page spreads and RGB measurements at row \(index + 2)") }
-    if max(left, right) < 80 {
-      turn.checkSpread(left: leftRed, right: rightRed, page: label, time: ms)
-    }
   }
+  let current = Measurements(
+    page: label, leftWhite: left, rightWhite: right, leftRed: leftRed, rightRed: rightRed,
+    titlePixels: measured?.pixels)
   if refreshRate != nil {
-    let current = Measurements(
-      page: label, leftWhite: left, rightWhite: right, leftRed: leftRed, rightRed: rightRed,
-      titlePixels: measured?.pixels)
     if followsGap, let previous = turn.lastMeasurements {
       diagnostics.compare(previous, current)
     }
     turn.lastMeasurements = current
   }
-  turn.observe(page: label, white: max(left, right) >= 80, time: ms)
+  let firstIssuePending = turn.counterErrors == 0
+  turn.observe(current, time: ms)
+  if firstIssuePending && turn.counterErrors > 0 {
+    let time = ms.formatted(.number.precision(.fractionLength(2)))
+    print(
+      "\(key[0]) trial \(key[3]) — first counter issue at \(time) ms, "
+        + "image \(turn.frameCount - 1) (zero-based), label \(label).")
+  }
   turns[key] = turn
 }
 
@@ -475,9 +487,9 @@ for display in groups.keys.sorted() {
   let blank = captures.filter { $0.whiteFrames > 0 }.count
   let unsettled = captures.filter { $0.last != $0.target }.count
   print(
-    "\(display) — \(captures.count) turns, \(wrong) with flicker, "
+    "\(display) — \(captures.count) turns, \(wrong) with counter issues, "
       + "\(blank) with white pages, \(unsettled) with a wrong final label.")
-  print("Incorrect counter frames \(wrongFrames), white frames \(blankFrames).")
+  print("Images with counter issues \(wrongFrames), white frames \(blankFrames).")
   if refreshRate != nil {
     let affected = captures.filter { $0.gapAtCounterChange }.count
     print("Turns with a gap between images showing different counters — \(affected).")
