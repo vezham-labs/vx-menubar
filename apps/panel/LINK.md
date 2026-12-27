@@ -111,7 +111,7 @@ With both options on, Panel checks the active Preview window from Link’s exist
 
 With both options enabled, Link can stage the current spread in a nonactivating, click-through AppKit panel once the swipe reaches 36 points along the locked axis. This uses the existing retreat distance. It leaves the turn threshold at 80 points and the short flick threshold at 60 points within 140 ms. A previously verified window can supply its current image while Link checks the new layout. Staging alone never starts a stream. The receiver drops the hold if the fresh check calls for panning. With a confirmed spread, window lookup and the first frame share a 67 ms wait during the approach. An unused hold is scheduled for dismissal after 250 ms. A cancelled dismissal timer checks again when it reaches the main actor, so it cannot uncover a turn that reused the same window.
 
-On a fitted spread, movement after lift can finish a deliberate approach. If the last movement is split across reads, Link adds the pieces in the original direction until they reach 80 points. Reversing, changing axes, starting momentum, cancelling, switching focus or starting another contact ends that opportunity. The first lift starts the 200 ms deadline. A repeated lift cannot restart it.
+On a fitted spread, movement after lift can finish a deliberate approach. Link counts movement on lift once, including when that event contains the entire swipe. If the last movement is split across reads, Link adds the pieces in the original direction until they reach 80 points. Reversing, changing axes, starting momentum, cancelling, switching focus or starting another contact ends that opportunity. The first lift starts the 200 ms deadline. A repeated lift cannot restart it.
 
 An eligible frame already staged before lift may remain available for the rest of the 145 ms capture budget. Its original dismissal timer and watchdog still run. After lift, Link reserves 50 ms of that budget for AppKit to show a new frame. If the frame misses that earlier deadline, Link can still use an existing hold or request the native page action directly before 200 ms.
 
@@ -221,6 +221,40 @@ The split recording included the verified Panel transition window, the test wind
 For the 95-point run, no transition appeared during three warmups or in the periodic checks. Only Preview and the marker were recorded. An unobserved overlay could have hidden some of the recorded changes. All four forward turns had white samples on the right. Three returns had a stale counter with both pages visible.
 
 The counts are disjoint. A white image has at least 80% white pixels in a sampled page patch. The counter comparison excludes these images. The verifier matched all 911 title crops to reference labels. Every counter change had a gap at 60 Hz. Neither run establishes uninterrupted rendering or physical gesture behavior. The 200 ms cutoff remains unchanged. Both runs restored Continuous Scroll, closed only the generated document and returned the pointer.
+
+##### Motion at lift on 27 December 2026
+
+In a separate check of the installed `8a28caec` Air receiver, VEZHAM-1021 sent generated early-contact and scroll events through wireless Link. Screen Sharing supplied those events. The contact lead is the time between dispatches on the test Mac, including checks of the viewer. It does not measure time between fingers touching a trackpad and moving. Secure Input prevented standby capture. The observer included the verified Panel transition window, Preview’s generated PDF and a timing mark.
+
+| Contact lead | Motion in points before / on / after lift | Turns landed | Transition observed | Complete images | Counter mismatches |
+| ------------ | ----------------------------------------- | -----------: | ------------------: | --------------: | -----------------: |
+| 918–981 ms   | 55 / 0 / 25                               |          8/8 |                   8 |             324 |                  0 |
+| 906–1,007 ms | 95 / 0 / 0                                |          8/8 |                   8 |             333 |                  0 |
+| 65–136 ms    | 55 / 0 / 25                               |          5/6 |                   3 |             254 |                  5 |
+| 75–176 ms    | 95 / 0 / 0                                |          8/8 |                   4 |             330 |                 15 |
+| 93–149 ms    | 55 / 0 / 25                               |          8/8 |                   7 |             319 |                  7 |
+| 983 ms       | 39 / 16 / 25                              |          0/1 |                   0 |              42 |                  0 |
+
+Both misses stopped their runs. The full fixture check rejected those runs. The table counts only the turns attempted, including the missed destinations. The first miss was a return from 24 to 22 with momentum. Its repeat succeeded. The other was a forward turn from 22. No sampled page patch went white. All 1,223 images from the 30 turns with an observed transition matched. The observer polled periodically and can miss a brief transition. All six recordings had refresh gaps, including 35 of the 37 observed counter changes.
+
+In an empty AppKit window, all 12 generated wireless sequences from the installed apps preserved the distance on both axes and in both directions. Four sequences per case carried 0, 16 or 95 points on lift. After lift, the window received remaining movement as standalone deltas. The first nonzero event took 15.1–148.4 ms from dispatch, with a median of 32.6 ms. This includes Screen Sharing and AppKit. The check cannot isolate network latency or identify what reached Preview during the earlier miss.
+
+The receiver used to resolve the axis before considering motion on lift and only saved an unfinished approach on an empty lift. Tests reproduced a missed vertical turn with 95 points on lift, and a missed turn on either axis with 39 points before lift, 16 on lift and 25 after. In `5118bfdc`, the swipe accumulator counts the lift motion once before resolving the axis and saving the approach. A zoomed pan still forwards the original event. The first lift still sets the 200 ms cutoff. This fix does not explain the separate miss with an empty lift.
+
+##### Local replay of the motion-at-lift fix
+
+A separate receiver compiled from the Swift sources of `5118bfdc` replayed both lift cases in Preview. The Dell was attached to the Air. Each trial began with a generated early-contact signal and a 945 ms wait before movement. The last four turns in each pass included momentum. The measured interval ends at the first Accessibility page request. Preview can finish rendering later.
+
+| Display | Before / on / after lift | Turns landed | First request after lift | Images | Counter changes with gaps |
+| ------- | ------------------------ | -----------: | -----------------------: | -----: | ------------------------: |
+| Air     | 39 / 16 / 25             |          8/8 |                69–118 ms |    721 |                         5 |
+| Dell    | 39 / 16 / 25             |          8/8 |                 63–98 ms |    776 |                         8 |
+| Air     | 0 / 95 / 0               |          8/8 |                39–135 ms |    725 |                         6 |
+| Dell    | 0 / 95 / 0               |          8/8 |                 51–90 ms |    827 |                         8 |
+
+The transition appeared on all 32 turns. All 3,049 sampled images matched the visible spread. Neither page patch went white. All four recordings missed refreshes at the displays’ native rates. The 27 gaps at counter changes prevent ruling out shorter flashes. These are generated local inputs. Testing the patched installed receiver over wireless Link and physical trackpad gestures remains open.
+
+In a separate Air test with no early contact or standby frame, discovery of the window took 149–261 ms across eight turns. Reusing the window description still left the first image too late. Skipping the cold image wait also left four turns with counter flicker. Neither experiment changed the app’s capture policy.
 
 ##### Zoomed panning control
 
