@@ -125,6 +125,56 @@ private func singlePixelPNG() throws -> Data {
   }
 }
 
+@MainActor private func writePromise(_ promise: NSFilePromiseProvider, to url: URL) async throws {
+  guard let writer = promise.delegate else { throw SharedItem.Failure.file }
+  try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+    writer.filePromiseProvider(promise, writePromiseTo: url) { error in
+      if let error {
+        continuation.resume(throwing: error)
+      } else {
+        continuation.resume()
+      }
+    }
+  }
+}
+
+@MainActor @Test func finderPromiseRetainsItsWriterAndRechecksTheReceipt() async throws {
+  let manager = FileManager.default
+  let folder = manager.temporaryDirectory.resolvingSymlinksInPath().appending(
+    component: UUID().uuidString)
+  try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+  defer { try? manager.removeItem(at: folder) }
+  let share = LinkShare(peer: "Air", allowed: { true }, send: { _ in }, attention: { _ in })
+  var sender = Transfer()
+  let bytes = Data("Panel".utf8)
+  let request = sender.start(kind: .file, name: "Panel test.txt", data: bytes)
+  let offer = try #require(request)
+  share.receive(offer)
+  share.accept()
+  share.receive(.chunk(offer.id, 0, bytes))
+  let item = try #require(share.receivedItem)
+  let receipt = share.canPublish
+  let pending = autoreleasepool { SharedDrag.filePromise(item, canPublish: receipt) }
+  let promise = try #require(pending)
+  let writer = try #require(promise.delegate)
+  let type = UTType.data.identifier
+  #expect(promise.fileType == type)
+  let name = writer.filePromiseProvider(promise, fileNameForType: type)
+  #expect(name == item.name)
+  let saved = folder.appending(component: name)
+  try await writePromise(promise, to: saved)
+  #expect(try Data(contentsOf: saved) == item.data)
+  #expect(try saved.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties != nil)
+
+  share.cancel()
+  #expect(SharedDrag.filePromise(item, canPublish: receipt) == nil)
+  let late = folder.appending(component: "Late.txt")
+  await #expect(throws: CancellationError.self) {
+    try await writePromise(promise, to: late)
+  }
+  #expect(!manager.fileExists(atPath: late.path))
+}
+
 @MainActor @Test func losingPermissionAfterStagingPreventsFilePublication() async throws {
   let manager = FileManager.default
   let folder = manager.temporaryDirectory.resolvingSymlinksInPath().appending(

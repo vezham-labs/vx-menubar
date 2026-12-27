@@ -61,6 +61,20 @@ struct SharedDrag: View {
     return provider
   }
 
+  static func filePromise(
+    _ item: SharedItem, canPublish: @escaping @MainActor @Sendable () -> Bool
+  ) -> NSFilePromiseProvider? {
+    guard item.kind == .file, item.kind.allows(name: item.name, size: item.data.count),
+      canPublish()
+    else { return nil }
+    let delegate = FileWriter(item, canPublish: canPublish)
+    let provider = NSFilePromiseProvider(fileType: UTType.data.identifier, delegate: delegate)
+    // vx-bot/NOTE: Finder can request the file after the menu closes.
+    // The delegate is weak, so retain it for the life of this promise.
+    provider.userInfo = delegate
+    return provider
+  }
+
   private func handle(_ caption: String) -> some View {
     Label(caption, systemImage: "hand.draw").font(.callout).foregroundStyle(.secondary)
       .padding(.vertical, 4).contentShape(Rectangle())
@@ -82,14 +96,10 @@ private struct PromisedFileDrag: NSViewRepresentable {
     override func mouseDown(with event: NSEvent) { dragging = false }
 
     override func mouseDragged(with event: NSEvent) {
-      guard !dragging, let drag, drag.canPublish(),
+      guard !dragging, let drag,
+        let provider = SharedDrag.filePromise(drag.item, canPublish: drag.canPublish),
         let icon = NSImage(systemSymbolName: "doc", accessibilityDescription: drag.item.name)
       else { return }
-      let delegate = FileWriter(drag.item, canPublish: drag.canPublish)
-      let provider = NSFilePromiseProvider(fileType: UTType.data.identifier, delegate: delegate)
-      // vx-bot/NOTE: The promise delegate is weak. Finder may request the data
-      // after Panel has dismissed its menu, so retain it with the individual promise.
-      provider.userInfo = delegate
       let dragItem = NSDraggingItem(pasteboardWriter: provider)
       let location = convert(event.locationInWindow, from: nil)
       dragItem.setDraggingFrame(
