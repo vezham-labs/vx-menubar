@@ -60,6 +60,8 @@ struct Turn {
   var lastOriginTime: Double?
   var spreadChangeInterval: Double?
   var gapAtSpreadChange = false
+  var idleSinceImage = false
+  var idleAtSpreadChange = false
   var labelTime: Double?
   var stale = 0
   var ahead = 0
@@ -82,6 +84,7 @@ struct Turn {
         if let lastOriginTime, lastOriginTime == elapsed {
           spreadChangeInterval = time - lastOriginTime
           gapAtSpreadChange = gapSinceImage
+          idleAtSpreadChange = idleSinceImage
         }
       } else {
         lastOriginTime = time
@@ -109,6 +112,7 @@ struct Turn {
     // interval up to the next image even when the recorder resumes idle.
     if let last, last != page, gapSinceImage { gapAtCounterChange = true }
     gapSinceImage = false
+    idleSinceImage = false
     if page != target && (page != start || reached) { counterErrors += 1 }
     if white { whiteFrames += 1 }
     if page == target { reached = true }
@@ -366,6 +370,7 @@ for (index, row) in frames.rows.enumerated() {
         invalid("Idle refresh must follow an image and contain no pixels at row \(index + 2)")
       }
       idleCount += 1
+      turn.idleSinceImage = true
       turn.lastMeasurements = nil
       turns[key] = turn
       continue
@@ -479,11 +484,18 @@ for display in groups.keys.sorted() {
     if checkSync {
       let intervals = captures.compactMap(\.spreadChangeInterval)
       let missing = captures.filter { $0.gapAtSpreadChange }.count
+      // vx-bot/NOTE: An idle update reports no change but supplies no pixels.
+      // A missing refresh takes precedence over an idle update in the same interval.
+      let idleOnly = captures.filter { $0.idleAtSpreadChange && !$0.gapAtSpreadChange }.count
+      let consecutive = intervals.count - missing - idleOnly
       let longest = intervals.max()?.formatted(.number.precision(.fractionLength(2)))
       print(
         "First spread changes measured \(intervals.count)/\(captures.count), "
           + "\(missing) with a refresh gap. Longest image interval at change "
           + (longest.map { "\($0) ms." } ?? "unavailable."))
+      print(
+        "First spread changes with images on adjacent refreshes — \(consecutive). "
+          + "With intervening idle updates and no refresh gap — \(idleOnly).")
     }
   }
   if wrong + blank + unsettled > 0 { failed = true }

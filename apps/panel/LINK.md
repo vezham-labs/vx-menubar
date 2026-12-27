@@ -876,6 +876,8 @@ VEZHAM-1021 sent generated scroll packets to the Air through temporary LinkKit c
 
 All 1,817 images matched the visible spread and counter. Neither sampled page patch flashed white. **Every run failed continuous 60 Hz coverage.** Eleven of the 56 spread changes spanned a gap. These samples cannot exclude a short flash. We excluded two starts that ended before the first turn after loss of focus or a missing marker.
 
+At the first spread change, none of the 56 turns had complete images on adjacent 60 Hz refreshes. In 45 turns, ScreenCaptureKit explicitly reported an idle refresh between the two images. In the other 11, at least one refresh was missing. An idle refresh reports no change but supplies no new pixels. The checker counts a transition with both idle and missing updates once under missing refreshes.
+
 The two simultaneous recorders agreed on the title crop and both page measurements at all 258 shared image timestamps. Combining genuine display timestamps still left 66 gaps. We counted only the second stream in the table. We did not interpolate, substitute repeats or treat an idle callback as an image. Changing the receiver request from 30 to 60 Hz left 39 gaps in both timed-marker trials, so we kept the existing receiver setting.
 
 This measured generated network input through the receiver and real Preview rendering on the built-in display. It excludes physical touch, the installed sender’s event tap and Universal Control. The test restored Continuous Scroll and the original window bounds, closed the fixture and left both saved connections intact.
