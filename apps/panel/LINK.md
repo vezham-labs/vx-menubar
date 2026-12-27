@@ -1050,6 +1050,49 @@ All 13 errors corresponded to a merged pair of updates. All 32 sequences retaine
 
 Of 255 Preview-only images on the revised runs, 12 showed an intermediate counter. All 12 had a correct visible image at the identical display timestamp. All 253 visible images matched the page spread and neither sampled page patch went white. Every trial had gaps at 60 Hz. This check used temporary receivers and generated input. Shorter flashes, physical trackpad behavior and installed-app performance remain unverified.
 
+##### Isolating recording gaps on 28 December 2026
+
+VEZHAM-1021 sent generated swipes to the Air over temporary authenticated LinkKit connections. The Air ran the receiver code from `40aace07` with both Preview options on. Each run alternated 22 → 24 → 22 horizontally and vertically twice. The first 32 turns all preserved 95 points of contact, lift, 20 points of momentum and the terminal event. Fourteen page requests preceded lift. The other 18 took 1.8–43.6 ms from receiver lift to request.
+
+In the marker comparison each pair of runs used the same recorder and sampled the counter and both page interiors. The run order was animation, timer, timer, animation. In the standby comparison we paused the installed copy’s standby option so only the test receiver prepared frames. We started its stream before the recorder and kept the timer marker. The diagnostic recorder always requested native cadence.
+
+| Comparison       | Correct turns | Visible images | Idle updates | Intervals over budget | Spread changes with gaps |
+| ---------------- | ------------: | -------------: | -----------: | --------------------: | -----------------------: |
+| Animated marker  |         16/16 |            371 |          146 |                   340 |                    13/16 |
+| Timer every 4 ms |         16/16 |            308 |          188 |                   284 |                    16/16 |
+| Standby at 30 Hz |         16/16 |            419 |           81 |                   350 |                    15/16 |
+| Standby at 60 Hz |         16/16 |            413 |           82 |                   362 |                    16/16 |
+
+The standby rows use a complete repeat at 60, 30, 30 and 60 Hz. The original 30 and 60 Hz passes each landed 8/8 turns. On the third pass the first turn expired and the run stopped before trial six at the window or focus check. The external display reported 144 Hz before this series and 120 Hz afterward. We did not change display settings or establish the cause. The built-in display stayed at 60 Hz.
+
+All 1,511 combined images in the table had matching counters and spreads without a white page patch. All 76 intermediate counters from the Preview-only streams had a correct combined image at exactly the same display timestamp. Every recording failed strict 60 Hz coverage. Shorter glitches remain possible. We kept the 30 Hz standby request and restored the installed copy’s preference, Preview mode and original window bounds.
+
+With a stationary spread and no gestures, the Air reported 120 display-link targets in two seconds. ScreenCaptureKit delivered 55 complete images and 10 idle updates. Disabling all pixel reads still produced 52 gaps, the same count as the original run. Varying resolution, window size, queue depth or marker placement did not establish continuous coverage. A display-link target supplies timing only.
+
+##### Expired swipes and slow layout checks on 28 December 2026
+
+In the interrupted run above, a layout check started 710 ms after lift. It took another 112 ms to resolve before the receiver rejected the stale turn. Expired contacts could also fill the three available slots and send a fresh swipe down the raw scrolling path.
+
+Link now skips layout checks for expired swipes. At capacity it reclaims expired waiters while keeping the in-flight operation and other valid contacts in order. A swipe that reaches the front after lift can use a verified standby frame while Preview resolves its layout. The page action still checks its target and expires at 200 ms.
+
+A local clock replay varied the number of older contacts from one to three, their age across 200, 201 and 710 ms, and lookup time across 0, 25 and 112 ms. The fresh swipe produced the intended turn in 12/27 cases before the queue fix and 27/27 afterward.
+
+A second local replay covered both axes and directions with zero to three expired contacts ahead of the gesture and layout costs from 0 to 200 ms. All 1,200 cases matched the expected result. There were 192 page turns and 192 pans with all five packets in order. Cancellations, short movements, loss of focus during lookup and lookups ending at the cutoff produced no turn or pan.
+
+For the wireless check VEZHAM-1021 sent four generated swipes per trial over LinkKit. The Air delivered the group in one batch to a temporary receiver controlling Preview. We simulated the age of the first three swipes and, for some runs, imposed a minimum lookup time. The last swipe was fresh. The harness counted raw scrolling without posting it. It restored the expected starting spread between trials when needed.
+
+| Receiver                | Older lifts | Minimum lookup | Fresh page actions | Counter mismatches in visible images |
+| ----------------------- | ----------: | -------------: | -----------------: | -----------------------------------: |
+| `40aace07`              |      710 ms |           None |                0/8 |                  No turns to compare |
+| Queue fix               |      710 ms |           None |                8/8 |                                4/189 |
+| Queue fix               |      200 ms |           None |                8/8 |                                0/192 |
+| Queue fix               |      710 ms |         102 ms |                8/8 |                10/202 across 7 turns |
+| Queue and standby fixes |      710 ms |         102 ms |                8/8 |                                0/227 |
+| Queue and standby fixes |      200 ms |         102 ms |                8/8 |                                0/213 |
+| Queue and standby fixes |      710 ms |           None |                8/8 |                                0/184 |
+
+The original receiver forwarded all eight fresh swipes as raw scrolling. With both fixes all 24 requests reached the page action 26.6–125.7 ms after receiver lift. All 624 captured images matched the spread without a white page patch. Each of the 25 mismatches in the underlying Preview stream had a correct combined image at that timestamp. There were gaps during 22 of the 24 spread changes. These results cannot exclude shorter flashes or establish physical trackpad performance.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.

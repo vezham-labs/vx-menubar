@@ -1146,6 +1146,43 @@ import Testing
   }
 
   @Test(arguments: [false, true])
+  func waitingLiftCanStageWhenItReachesTheFront(_ expired: Bool) async {
+    let fixture = Fixture()
+    fixture.ready = true
+    fixture.delayLayout = true
+    let pages = fixture.pages
+    pages.refreshPreview(canReceive: true)
+    await pages.checking?.value
+
+    // Hold the head in its lookup while another complete swipe arrives.
+    fixture.post(.began)
+    while fixture.layoutGate == nil, pages.pending != nil { await Task.yield() }
+    fixture.post(.ended)
+    if expired { fixture.time += .milliseconds(200) }
+    fixture.post(.began)
+    fixture.post(.changed, -95)
+    fixture.post(.ended)
+    #expect(fixture.transition.readyAttempts == 0)
+    let head = fixture.layoutGate
+    fixture.layoutGate = nil
+    head?.resume()
+    while fixture.layoutGate == nil, pages.pending != nil { await Task.yield() }
+    for _ in 0..<20 where !fixture.transition.staged { await Task.yield() }
+    #expect(fixture.transition.staged)
+    #expect(fixture.transition.readyAttempts == 1)
+    #expect(fixture.selected.isEmpty)
+
+    // The layout completes too late to start a new capture after lift.
+    fixture.time += .milliseconds(102)
+    let work = pages.pending
+    fixture.layoutGate?.resume()
+    await work?.value
+    #expect(fixture.transition.frameWaits == [.zero])
+    #expect(fixture.selected == [.next])
+    #expect(fixture.forwardCount == 0)
+  }
+
+  @Test(arguments: [false, true])
   func aBatchedLiftCanStageDuringLayoutWithoutCommittingEarly(_ vertical: Bool) async {
     enum Scenario: CaseIterable {
       case accepted, cancelled, short, late, reserved, disabled, expired

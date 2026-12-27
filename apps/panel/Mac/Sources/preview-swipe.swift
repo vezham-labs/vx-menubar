@@ -558,6 +558,13 @@ final class PreviewPageTurn {
     return item.lift.allowsTurn(at: now())
   }
 
+  private func advanceQueue() {
+    queue.removeFirst()
+    // A batched swipe can reach lift while another contact owns the queue.
+    // Give the current contact the same chance to stage during its lookup.
+    if let next = queue.first, next === contact { stageDuringLayout(next) }
+  }
+
   // One Link read can contain several swipes. Resolve them in order, but
   // sample only the latest finger position after each asynchronous AX write.
   private func drain() async {
@@ -583,7 +590,7 @@ final class PreviewPageTurn {
         if item.triedPreload { transition.discardPreload() }
         item.buffer.removeAll()
         item.unfinishedSwipe = nil
-        queue.removeFirst()
+        advanceQueue()
         continue
       }
       if item.triedPreload, !item.hasSpreadWindow {
@@ -688,7 +695,7 @@ final class PreviewPageTurn {
       }
       guard !Task.isCancelled else { return }
       if item.triedPreload, item !== contact || tailExpiry == nil { transition.discardPreload() }
-      queue.removeFirst()
+      advanceQueue()
     }
   }
 
