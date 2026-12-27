@@ -266,6 +266,10 @@ On 27 December 2026 a fresh DisplayKit probe queried the same Dell independently
 
 Later that day, Panel started at the 50% crossover on the same Dell. At 49%, the monitor reported brightness 0/100 and the red, green and blue gamma tables each peaked at 0.983. Back at 50%, hardware stayed at zero and all three peaks returned to 1.0. At 51%, the hardware reported 2/100 with all peaks at 1.0. Two earlier reads at 51% were inconclusive. The test restored 50% and confirmed the initial gamma, hardware brightness, contrast, volume and mute readings. These are discrete slider and device samples. They do not establish continuous visual smoothness.
 
+On 28 December 2026 two fresh DisplayKit connections independently read brightness 100/100, contrast 78/100, volume 100/100 and mute 1/2 from the Dell SE2726D. Neither connection used assumed levels or changed the monitor. The built-in display also returned an Apple brightness reading.
+
+Compared with MonitorControl at `7cfe645`, Panel supports per-display sliders and an all-displays target for keys. It omits the shared brightness slider and automatic mirroring of ambient-light changes from an Apple display. Those are separate from the hardware and software dimming range on one monitor.
+
 Before distributing a build, check DDC reads and writes on the actual monitor and cable, hot-plug, wake, mute, and restoration of software dimming. Run the [Link release checks](LINK.md) on two physical Macs. Review private API usage, permissions, signing and notarization before any public distribution.
 
 ## Credits
