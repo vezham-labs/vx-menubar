@@ -110,6 +110,20 @@ import Testing
     }
   }
 
+  @Test func viewportRequiresTheScrollAreaAndBothGeometryValues() throws {
+    var origin = CGPoint(x: -340, y: 90)
+    var size = CGSize(width: 800, height: 500)
+    let point = try #require(AXValueCreate(.cgPoint, &origin))
+    let dimensions = try #require(AXValueCreate(.cgSize, &size))
+    let viewport = PreviewPage.viewport(from: [kAXScrollAreaRole, point, dimensions] as CFArray)
+    #expect(viewport == CGRect(origin: origin, size: size))
+    #expect(PreviewPage.viewport(from: nil) == nil)
+    #expect(PreviewPage.viewport(from: [kAXScrollAreaRole, point] as CFArray) == nil)
+    #expect(PreviewPage.viewport(from: ["AXGroup", point, dimensions] as CFArray) == nil)
+    #expect(PreviewPage.viewport(from: [kAXScrollAreaRole, dimensions, point] as CFArray) == nil)
+    #expect(PreviewPage.viewport(from: [kAXScrollAreaRole, point, NSNull()] as CFArray) == nil)
+  }
+
   @Test func spreadTargetsTheFarPageWithoutSkippingASpread() {
     let targets = PreviewPage.spreadTargets(visible: 25..<27, count: 267)
     #expect(targets.previous == 23)

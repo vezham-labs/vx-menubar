@@ -162,15 +162,24 @@ actor PreviewPage {
   private func layout(at point: CGPoint)
     -> (document: AXUIElement, scroll: AXUIElement, bounds: CGRect, viewport: CGRect)?
   {
-    guard let document = document(at: point), let scroll = element(document, kAXParentAttribute)
+    guard let (document, live) = document(at: point) else { return nil }
+    AXUIElementSetMessagingTimeout(live.scroll, 0.06)
+    let keys = [kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute]
+    var fields: CFArray?
+    guard
+      AXUIElementCopyMultipleAttributeValues(live.scroll, keys as CFArray, [], &fields)
+        == .success, let viewport = Self.viewport(from: fields),
+      Self.fits(document: live.bounds, viewport: viewport, at: point),
+      noBar(live.scroll, kAXHorizontalScrollBarAttribute)
     else { return nil }
-    AXUIElementSetMessagingTimeout(scroll, 0.06)
-    guard noBar(scroll, kAXHorizontalScrollBarAttribute),
-      value(scroll, kAXRoleAttribute) as? String == kAXScrollAreaRole,
-      let bounds = frame(document), let viewport = frame(scroll),
-      Self.fits(document: bounds, viewport: viewport, at: point)
+    return (document, live.scroll, live.bounds, viewport)
+  }
+
+  nonisolated static func viewport(from fields: CFArray?) -> CGRect? {
+    guard let values = fields as? [CFTypeRef], values.count == 3,
+      values[0] as? String == kAXScrollAreaRole
     else { return nil }
-    return (document, scroll, bounds, viewport)
+    return frame(from: [values[1], values[2]] as CFArray)
   }
 
   private func navigation(at point: CGPoint) -> PreviewNavigation {
@@ -566,12 +575,8 @@ actor PreviewPage {
     let document = spread.document
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.06)
-    let keys = [kAXWindowAttribute, kAXParentAttribute, kAXPositionAttribute, kAXSizeAttribute]
-    var attributes: CFArray?
     guard let window = element(app, kAXFocusedWindowAttribute),
-      AXUIElementCopyMultipleAttributeValues(document, keys as CFArray, [], &attributes)
-        == .success,
-      let live = SpreadDocument(attributes, window: window)
+      let live = readDocument(document, in: window)
     else { return false }
     AXUIElementSetMessagingTimeout(live.scroll, 0.06)
     guard frame(live.scroll) == spread.viewport,
@@ -722,25 +727,39 @@ actor PreviewPage {
     return (v as! AXUIElement)
   }
 
+  // Read the same live geometry during hit testing and again before Show.
+  // Never reuse a layout from the previous contact or a background probe.
+  private func readDocument(_ item: AXUIElement, in window: AXUIElement) -> SpreadDocument? {
+    let keys = [kAXWindowAttribute, kAXParentAttribute, kAXPositionAttribute, kAXSizeAttribute]
+    var attributes: CFArray?
+    guard AXUIElementCopyMultipleAttributeValues(item, keys as CFArray, [], &attributes) == .success
+    else { return nil }
+    return SpreadDocument(attributes, window: window)
+  }
+
   // vx-bot/NOTE: The thumbnail sidebar can own keyboard focus while the
   // pointer is over the page. Resolve the hit without clicking or changing focus.
-  private func document(at point: CGPoint) -> AXUIElement? {
+  private func document(at point: CGPoint) -> (AXUIElement, SpreadDocument)? {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.06)
     guard let window = element(app, kAXFocusedWindowAttribute) else { return nil }
     var hit: AXUIElement?
     guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success
     else { return nil }
+    let keys = [kAXSubroleAttribute, kAXParentAttribute] as CFArray
     for _ in 0..<10 {
-      guard let current = hit, !Task.isCancelled else { return nil }
+      guard let current = hit, !Task.isCancelled, !CFEqual(current, window) else { return nil }
       AXUIElementSetMessagingTimeout(current, 0.06)
-      if value(current, kAXSubroleAttribute) as? String == "AXSharedDocumentContainer",
-        let owner = element(current, kAXWindowAttribute), CFEqual(window, owner)
-      {
-        return current
+      var attributes: CFArray?
+      guard AXUIElementCopyMultipleAttributeValues(current, keys, [], &attributes) == .success,
+        let values = attributes as? [CFTypeRef], values.count == 2
+      else { return nil }
+      if values[0] as? String == "AXSharedDocumentContainer" {
+        guard let live = readDocument(current, in: window) else { return nil }
+        return (current, live)
       }
-      if CFEqual(current, window) { break }
-      hit = element(current, kAXParentAttribute)
+      guard CFGetTypeID(values[1]) == AXUIElementGetTypeID() else { return nil }
+      hit = (values[1] as! AXUIElement)
     }
     return nil
   }

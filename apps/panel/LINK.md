@@ -430,6 +430,28 @@ The first short contact exposed a counter mismatch in every recording. In the la
 
 The display-linked recorder used a `CAMetalDisplayLink` requesting 60 Hz and a one-frame latency. The median interval between marker presentations stayed at 33.3 ms. No sampled page turned white and every measured turn ended with the expected counter. All 32 counter changes spanned gaps in the 60 Hz timeline. The tests replayed input locally. They do not verify a new installed build, the physical trackpad or end-to-end wireless latency.
 
+##### Installed Air to mini input and local Preview replay on 27 December 2026
+
+We tested the installed notarized build `90658b61` on both Macs over the local Wi-Fi network. The Air generated Quartz events and entered through the full right edge. A temporary AppKit window on the mini counted only events delivered to that window by the running Panel process. The pointer returned to the Air after each run. Screen Sharing did not supply the events. Secure Input on the Air paused keyboard sharing.
+
+| Input                          | Sent events | Received events | Result                                                                  |
+| ------------------------------ | ----------: | --------------: | ----------------------------------------------------------------------- |
+| Four scrolls with 45 ms pauses |          28 |              28 | Each preserved 40 points of contact and 20 of momentum                  |
+| Four scrolls targeting 60 Hz   |          68 |              61 | Each preserved 60 points of contact and 20 of momentum                  |
+| Pinch                          |          10 |              10 | Both signs of 0.125, reversal, cancellation and completion matched      |
+| Rotation                       |          10 |              10 | Both signs of 12 degrees, reversal, cancellation and completion matched |
+
+All eight scrolls kept the expected axis, sign and phase order. Some faster updates arrived combined. The longest interval between received events within a faster swipe was 43.1 ms. That interval measures event spacing on the mini. Physical trackpad response and display latency remain unverified.
+
+In a **separate local test**, the Air replayed the same recorded Link packets in Preview using a generated PDF. The recording now starts before the first contact signal, including the interval before motion begins. A first pass with the new invalidation check missed the third turn. Its layout result arrived 227 ms after lift. We grouped the hit-test and layout reads, while retaining the focused-window, page and viewport checks before Show. In 72 alternating measurements per version, median layout time changed from 2.44 to 2.23 ms and p95 from 12.13 to 12.42 ms. The largest observation changed from 18.38 to 14.47 ms. These isolated reads do not establish an improvement under all loads. Zooming in selected panning on both pages. Restoring the fitted width selected the spread again.
+
+| Revised receiver      | Turns landed | Request after lift | Counter mismatches / images | Sampled white pages | Gaps at 60 Hz |
+| --------------------- | -----------: | -----------------: | --------------------------: | ------------------: | ------------: |
+| Air                   |          8/8 |          62–134 ms |                     7 / 500 |                   0 |           432 |
+| Dell connected to Air |          8/8 |          43–112 ms |                     3 / 636 |                   0 |           480 |
+
+Only the first turn on each display showed a mismatch. Secure Input prevented background frame preparation and no hold was observed on either first turn. The 200 ms cutoff stayed in place. The replay used a generated timing marker, display timestamps and the same 60 Hz coverage target for both screens. Both recordings failed coverage, with gaps around six of eight counter changes on each display. Idle callbacks contributed timing only. We restored Continuous Scroll and closed the generated PDF and the mini’s disposable test windows.
+
 ##### Reconnection and startup frame recovery on 27 December 2026
 
 The installed Air and VEZHAM-1021 kept the same established Wi-Fi socket across 60 one-second samples after the interruption. Traffic increased in both directions. The Air recorded no new TCP retransmissions and 82 duplicate received bytes. The median of the smoothed round-trip estimates was 47.9 ms, with a range of 24.7–63.5 ms. These socket samples include idle time. Secure Input remained active, so the check did not include typing or sending files.
