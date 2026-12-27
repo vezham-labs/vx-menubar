@@ -136,6 +136,42 @@ extension PanelWindowTests {
     }
   }
 
+  @Test(arguments: [false, true])
+  func volumeOnlyMuteIgnoresRejectedLevels(muteCommandEnabled: Bool) async throws {
+    _ = NSApplication.shared
+    let suite = "app.vezham.panel.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let monitor = MonitorSimulation()
+    monitor.expectedControl = .volume
+    let screen = try monitor.makeScreen(defaults: defaults)
+    defer { screen.stop() }
+
+    var settings = screen.ddc
+    settings[.mute].enabled = muteCommandEnabled
+    screen.applyCalibration(settings)
+    screen.configure([
+      .brightness: Level(current: 80, maximum: 100), .volume: Level(current: 43, maximum: 100),
+    ])
+    try #require(screen.values[.mute] == 0)
+    screen.change(.mute, 1)
+    try await monitor.waitForWrites(screen)
+    #expect(monitor.steps == [.hardware(0)])
+
+    monitor.reject = true
+    screen.change(.volume, 1)
+    try await monitor.waitForWrites(screen)
+    #expect(screen.problem != nil)
+    #expect(screen.values[.volume] == 0 && screen.values[.mute] == 1)
+
+    monitor.reject = false
+    screen.change(.mute, 0)
+    try await monitor.waitForWrites(screen)
+    #expect(monitor.steps == [.hardware(0), .hardware(100), .hardware(43)])
+    #expect(screen.problem == nil)
+    #expect(screen.values[.volume] == 0.43 && screen.values[.mute] == 0)
+  }
+
   @Test
   func volumeFloorPreservesCalibrationAndContrast() async throws {
     _ = NSApplication.shared
@@ -155,6 +191,7 @@ extension PanelWindowTests {
     screen.configure([
       .brightness: brightness, .volume: limited, .contrast: Level(current: 8, maximum: 16),
     ])
+    #expect(screen.values[.mute] == nil)
     screen.change(.volume, 1.0 / 64)
     try await monitor.waitForWrites(screen)
     monitor.expectedControl = .contrast
@@ -167,6 +204,7 @@ extension PanelWindowTests {
       Level(current: 8, reportedMaximum: 16, control: .volume, profile: reversed))
     monitor.expectedControl = .volume
     screen.configure([.brightness: brightness, .volume: inverted])
+    #expect(screen.values[.mute] == nil)
     screen.change(.volume, 1)
     try await monitor.waitForWrites(screen)
     screen.change(.volume, 0)

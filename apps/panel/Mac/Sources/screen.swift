@@ -77,6 +77,8 @@ final class Screen: ObservableObject, Identifiable {
   }
   var smoothBrightness = true
   private var sound: MonitorSound?
+  // vx-bot/NOTE: A rejected slider request must never become the next unmute level.
+  private var confirmedAudibleVolume: Double?
   @Published private(set) var ddc: DDCSettings
   @Published private var applyingCalibration = false
   private var levels: [Control: Level] = [:]
@@ -468,18 +470,19 @@ final class Screen: ObservableObject, Identifiable {
   }
 
   private func refreshSound() {
-    if let volume = levels[.volume],
-      levels[.mute] != nil || volume.scaled(0) == 0 && ddc[.mute].enabled
-    {
+    // vx-bot/NOTE: Disabling the mute command still permits silence via speaker volume.
+    if let volume = levels[.volume], levels[.mute] != nil || volume.scaled(0) == 0 {
       let state = MonitorSound(
         volume: volume.fraction,
         muted: levels[.mute].map { $0.current == 1 },
-        lastAudible: sound?.lastAudible ?? saved.audibleVolume ?? 0.0625)
+        lastAudible: confirmedAudibleVolume ?? saved.audibleVolume ?? 0.0625)
       sound = state
+      confirmedAudibleVolume = state.lastAudible
       values[.volume] = state.muted ? 0 : state.volume
       values[.mute] = state.muted ? 1 : 0
     } else {
       sound = nil
+      confirmedAudibleVolume = nil
       values[.volume] = levels[.volume]?.fraction
       values[.mute] = levels[.mute].map { $0.current == 1 ? 1 : 0 }
     }
@@ -509,6 +512,7 @@ final class Screen: ObservableObject, Identifiable {
           }
         }
         if requested == sound {
+          confirmedAudibleVolume = requested.lastAudible
           var updated = saved
           updated.audibleVolume = requested.lastAudible
           updated.muted = requested.muted
