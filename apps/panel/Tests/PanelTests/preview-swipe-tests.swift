@@ -1356,6 +1356,78 @@ import Testing
     }
   }
 
+  @Test(arguments: [199, 200, 710])
+  func queuedSwipesSkipExpiredLayoutChecks(_ age: Int) async {
+    var time = start
+    var queries = [Int]()
+    var turns = [Int]()
+    let pages = PreviewPageTurn(
+      now: { time }, active: { 12 }, previewAt: { _ in 12 }, keepReady: { false },
+      navigation: { _, point in
+        queries.append(Int(point.x))
+        time += .milliseconds(112)
+        return .fittedPage
+      })
+    func swipe(_ id: Int) {
+      for packet in [
+        ScrollPacket(x: -95, y: 0, phase: 1), ScrollPacket(x: 0, y: 0, phase: 4),
+        ScrollPacket(x: -13, y: 0, momentum: 1), ScrollPacket(x: 0, y: 0, momentum: 3),
+      ] {
+        pages.observe(
+          packet, at: CGPoint(x: id, y: 62),
+          forward: { _ in Issue.record("Fitted page received a raw scroll") },
+          turn: { _ in turns.append(id) })
+      }
+    }
+
+    swipe(1)
+    time += .milliseconds(age)
+    swipe(2)
+    await pages.pending?.value
+
+    // At 199 ms the first lookup is allowed to start but ends too late.
+    // From 200 ms on, it must leave the second swipe its full budget.
+    #expect(queries == (age < 200 ? [1, 2] : [2]))
+    #expect(turns == (age < 200 ? [] : [2]))
+  }
+
+  @Test(arguments: [199, 200])
+  func fullQueueKeepsItsInFlightLookupAndReclaimsOnlyExpiredWaiters(_ age: Int) async {
+    var time = start
+    var queries = [Int]()
+    var turns = [Int]()
+    var forwarded = [Int]()
+    var gate: CheckedContinuation<Void, Never>?
+    let pages = PreviewPageTurn(
+      now: { time }, active: { 12 }, previewAt: { _ in 12 }, keepReady: { false },
+      navigation: { _, point in
+        queries.append(Int(point.x))
+        if point.x == 1 { await withCheckedContinuation { gate = $0 } }
+        return .fittedPage
+      })
+    func swipe(_ id: Int) {
+      for packet in [ScrollPacket(x: -95, y: 0, phase: 1), ScrollPacket(x: 0, y: 0, phase: 4)] {
+        pages.observe(
+          packet, at: CGPoint(x: id, y: 62), forward: { _ in forwarded.append(id) },
+          turn: { _ in turns.append(id) })
+      }
+    }
+
+    swipe(1)
+    while gate == nil { await Task.yield() }
+    swipe(2)
+    time += .milliseconds(100)
+    swipe(3)
+    time = start + .milliseconds(age)
+    swipe(4)
+    gate?.resume()
+    await pages.pending?.value
+
+    #expect(queries == (age < 200 ? [1, 2, 3] : [1, 3, 4]))
+    #expect(turns == (age < 200 ? [1, 2, 3] : [3, 4]))
+    #expect(forwarded == (age < 200 ? [4, 4] : []))
+  }
+
   @Test func slowLayoutCheckDropsAnExpiredTurn() async {
     var time = start
     let pages = PreviewPageTurn(

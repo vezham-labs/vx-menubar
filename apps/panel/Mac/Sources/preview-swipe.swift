@@ -351,6 +351,11 @@ final class PreviewPageTurn {
         old.lift.record(at: time)
       }
       contact = nil
+      // The head may own an in-flight layout or page write. Only reclaim
+      // expired waiting contacts before falling back to raw scrolling.
+      if queue.count >= 3, let head = queue.first {
+        queue.removeAll { $0 !== head && !$0.lift.allowsTurn(at: time) }
+      }
       // A nonactivating window can receive the entire scroll while Preview
       // keeps focus. Do not hold that stream behind Preview's layout probe.
       guard queue.count < 3, let pid = previewAt(point) else {
@@ -558,7 +563,10 @@ final class PreviewPageTurn {
   private func drain() async {
     defer { if !Task.isCancelled { pending = nil } }
     while !Task.isCancelled, let item = queue.first {
-      if item.route == nil {
+      // An expired contact must not spend the next swipe’s budget on a
+      // layout lookup. Check again after the lookup in case it ran long.
+      let withinDeadline = item.lift.allowsTurn(at: now())
+      if withinDeadline, item.route == nil {
         let route = await navigation(item.pid, item.point)
         guard !Task.isCancelled else { return }
         // Only the targeted page action is safe in an inactive window.
@@ -571,7 +579,7 @@ final class PreviewPageTurn {
           }
         }
       }
-      guard valid(item) else {
+      guard withinDeadline, valid(item) else {
         if item.triedPreload { transition.discardPreload() }
         item.buffer.removeAll()
         item.unfinishedSwipe = nil
