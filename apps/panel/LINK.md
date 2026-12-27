@@ -700,6 +700,30 @@ The local harness used the updated receiver with a generated Two Pages PDF. Each
 
 The first attempt to merge two Dell streams stopped when their samples disagreed at one timestamp. We excluded that incomplete run and restored Continuous Scroll. In the independent repeat the 495 images at matching times agreed, but idle update coverage differed. The first Dell run at its native 144 Hz had 629 gaps, including all eight counter changes. None of these runs proves uninterrupted coverage. Each completed run restored Continuous Scroll and closed the test PDF.
 
+##### Installed input from the Air to VEZHAM-1021 on 28 December 2026
+
+The Air ran `dac190ea` (CDHash prefix `94712777`). The second Air used its existing installation (CDHash prefix `5c6e9f3c`). A disposable AppKit window on the second Air counted events delivered to that window from its running Panel process. Generated Quartz input started in a separate window on the Air. The temporary sender used the full left edge. The mini retained the full right edge. Screen Sharing stayed out of focus during input.
+
+| Requested spacing | Keyboard and modifier events | Scroll events at receiver |  Drag | Sender parked |
+| ----------------- | ---------------------------: | ------------------------: | ----: | ------------: |
+| 45 ms             |                        12/12 |                     28/28 | 80 pt |         11/11 |
+| 8 ms              |                        12/12 |                     27/28 | 80 pt |         11/11 |
+
+Both runs moved 720 points left, reversed 90 points and delivered mouse down, two drag updates and mouse up. X, Shift-X, Escape and Command-Left arrived with the expected press, release and modifier transitions. In each direction, contact moved 35 points and momentum moved another 10. All four contact and momentum sequences ended with zero movement and the expected phases. At 8 ms the rightward 27 and 8 point changes arrived as one 35 point change. The entire path can coalesce events, so compare signed travel and phases separately from event counts.
+
+A second fixture recorded the values of all 12 gesture events. Rotation and magnification each began, changed by +0.125 and −0.125 and ended. Four discrete swipes had the expected unit deltas on both axes in both directions. No shortcut produced these gestures. These tests verify generated events through the installed controller and receiver. They cannot establish physical finger recognition, system gesture animation or a Universal Control comparison.
+
+**Delivery time.** The Air sent 220 four-point leftward moves per run. We timed from immediately before constructing and posting each movement on the Air to its position reaching the receiving app’s local event monitor. The clocks used system uptime in nanoseconds. The remote fixture reported positions separately over UDP. We matched unique positions through the first arrival at x = 547 and excluded return travel. Both runs reached that point in order, and the sender stayed parked for all 440 checks. Returning through the receiver’s right edge restored local control.
+
+| Requested spacing | Positions matched | Clock probes |  Median |     p95 |      Max | Clock offset uncertainty |
+| ----------------- | ----------------: | -----------: | ------: | ------: | -------: | -----------------------: |
+| 16 ms             |               184 |          190 | 12.4 ms | 32.2 ms | 108.3 ms |                  ±2.6 ms |
+| 8 ms              |                97 |          163 | 12.1 ms | 41.9 ms | 123.7 ms |                  ±2.3 ms |
+
+For each probe, the receiver timestamp fell between the Air’s request and response times after applying the clock offset. We used the midpoint of the intersection of these offset ranges, assuming a constant offset during each short run. The uncertainty column rounds the half-width up. Three matched positions at 16 ms spacing and two at 8 ms exceeded 50 ms even at the lower bound. Two of 190 reported motion events in the first run lacked a UDP observation. In the second run all 101 were observed. These totals include entry and return. Unobserved intermediate positions cannot be assigned latency. The measurements exclude physical touch and presentation. Spikes remain.
+
+When Screen Sharing itself drove the opposite direction, the receiver also observed compensating movements. The virtual pointer could reach the edge without pushing beyond it. Pausing and resuming just that pair released the handoff. After the reverse tests we restored the original sender and receiver switches, the inactive lower-right assignment, the mini’s full right edge and the local device picker. Both saved connections returned.
+
 ##### Universal Control comparison on 26 December 2026
 
 The receiving Air had all three Universal Control settings on. Initially the other Air appeared only in the mirroring section. After temporarily enabling its main Universal Control switch, it appeared under **Link keyboard and mouse to** and in Arrange to the right of the Dell. Panel’s temporary sender permission had already been revoked.
