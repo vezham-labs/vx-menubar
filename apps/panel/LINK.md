@@ -281,6 +281,30 @@ The stress runs added synchronous focus and geometry checks to every delivered e
 
 Each run restored Continuous Scroll and closed the fixture. The test restored the viewer size, disconnected the test viewer and verified the saved routes. Secure Input on the Air continued to pause keyboard sharing.
 
+##### Reusing a verified frame during a slow layout check
+
+On 27 December 2026, the saved VEZHAM-1021 sender delivered generated scrolls over wireless Link to the Air running Panel `8a28caec`. The same temporary observer as above passed Panel’s scrolls from a blank test pad to an isolated receiver compiled from the indicated Swift sources with timing markers. Screen Sharing supplied the gestures. No physical finger timing was measured.
+
+In `ba0b8c77`, the early-contact probe checks the fitted spread at the pointer and passes its selected page to the existing capture setup. A recognized lift can use an already verified foreground image while the new layout check runs. When no standby poll is active, this work yields to queued input first. An undecided approach still requires standby eligibility. Staging cannot start a stream. A pan, focus loss or cancellation discards the hold. The page action still checks the live spread.
+
+The stress trace exposed a timing gap. The receiver accepted a turn 129 ms after lift, then spent another 99 ms checking the destination before requesting the page. The input and Accessibility handlers now share the first lift timestamp. The latter rechecks it immediately before the first page write, even if the lift arrived while checking the destination. The counter update and any rollback can finish an accepted turn. A separate test delayed the write check to 231 ms. The receiver issued no page action and all 40 recorded images stayed on page 22. That deliberate expiry is excluded from the navigation totals.
+
+Each recording alternated forward and backward between spreads 22–23 and 24–25 on both axes. The last four planned turns included momentum. Split swipes used 39 points before lift and 41 on lift. Other swipes used 95 points on lift. The delayed runs held the result of the native layout query until at least 115 ms after lift. The extra checks ran synchronous focus and geometry checks in the test observer on every delivered event. They can block the receiver's main thread and are absent from the shipping input path.
+
+| Receiver and test          | Correct destinations | Images | Counter mismatches | First page request after lift | Counter changes with gaps |
+| -------------------------- | -------------------: | -----: | -----------------: | ----------------------------: | ------------------------: |
+| `d3980753`, delayed layout |                  8/8 |    331 |                 17 |                    122–176 ms |                       8/8 |
+| `ba0b8c77`, delayed layout |                  8/8 |    325 |                  0 |                    120–145 ms |                       8/8 |
+| `ba0b8c77`, split swipe    |                  8/8 |    322 |                  1 |                     40–113 ms |                       8/8 |
+| `d3980753`, extra checks   |                  8/8 |    328 |                  2 |                     42–176 ms |                       8/8 |
+| `ba0b8c77`, extra checks   |                  8/8 |    323 |                  2 |                     69–177 ms |                       8/8 |
+
+Times start when the test receiver processes lift and end at the first page request, excluding transport, observer checks before delivery and subsequent drawing. The deadline test and the intermediate variants are separate from the paired comparisons. Across the earlier variants, extra checks caused missed turns at 266, 264 and 210 ms. The first two runs stopped at their first miss. An additional handoff arrived too late to start its recording and was released before retry.
+
+The final receiver reached all 24 destinations across the three runs. Three of 970 sampled images showed a different counter from the visible spread. On split swipe 8, the first still arrived 534 ms after lift. One image showed 24 over spread 22–23. On turn 5 with extra checks, the layout arrived 175 ms after lift. Two images showed 22 and then 25 over spread 24–25. Neither turn had a visible hold. No sampled page patch went white.
+
+All 24 counter changes crossed gaps in the 60 Hz recording. Requesting unrestricted updates in a separate native recording also left gaps. The samples cannot rule out shorter flashes. The installed Air app remained at `8a28caec`. The test left the saved pairing and routes in place, restored the viewer size and closed the test session.
+
 ##### Zoomed panning control
 
 The receiving Air zoomed the test PDF from a page width of 424.5 to 779.2 points. Four generated pans requested −95 and +95 points vertically, then −95 and +95 horizontally. A temporary read-only observer saw Panel deliver all four begin, movement and end sequences at the test window. Fresh measurements of the same page after each pan gave 0, +95, 0 and +95 points. Direct replay of the same three-event bursts in Preview on the Air, without the sender or wireless transport, produced the identical sequence. Both runs kept the same page number, restored the original page width and returned to Continuous Scroll.
