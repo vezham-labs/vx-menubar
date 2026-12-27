@@ -26,11 +26,16 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
       let tick = info[.displayTime] as? UInt64,
       let status = info[.status] as? Int
     else { return }
+    guard status != SCFrameStatus.idle.rawValue else { return }
+    receive(status == SCFrameStatus.complete.rawValue ? buffer.imageBuffer : nil, at: tick)
+  }
+
+  func receive(_ pixel: CVPixelBuffer?, at tick: UInt64) {
     lock.withLock {
-      guard accepting, tick >= since, status != SCFrameStatus.idle.rawValue else { return }
+      guard accepting, tick >= since else { return }
       still = nil
       stillPage = nil
-      latest = status == SCFrameStatus.complete.rawValue ? buffer.imageBuffer : nil
+      latest = pixel
     }
   }
 
@@ -96,14 +101,26 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
     }
   }
 
-  func image() -> CGImage? {
-    let (current, replacement) = lock.withLock { (latest, still) }
-    guard let pixel = current else { return replacement }
-    var img: CGImage?
-    guard VTCreateCGImageFromCVPixelBuffer(pixel, options: nil, imageOut: &img) == noErr else {
+  private static func convert(_ pixel: CVPixelBuffer) -> CGImage? {
+    var image: CGImage?
+    guard VTCreateCGImageFromCVPixelBuffer(pixel, options: nil, imageOut: &image) == noErr else {
       return nil
     }
-    return lock.withLock { accepting && latest === pixel ? img : nil }
+    return image
+  }
+
+  func image(converting convert: (CVPixelBuffer) -> CGImage? = PreviewFrames.convert) -> CGImage? {
+    let (current, replacement, boundary) = lock.withLock { (latest, still, since) }
+    guard let pixel = current else { return replacement }
+    let image = convert(pixel)
+    // vx-bot/NOTE: A complete frame can replace the surface during conversion.
+    // Try that newer surface once outside the lock. Never wait for a frame
+    // or carry this request across a selection change, discard or stop.
+    let next = lock.withLock { accepting && since == boundary ? latest : nil }
+    guard let next else { return nil }
+    if next === pixel { return image }
+    let retry = convert(next)
+    return lock.withLock { accepting && since == boundary && latest === next ? retry : nil }
   }
 }
 

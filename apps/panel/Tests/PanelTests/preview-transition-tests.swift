@@ -98,6 +98,60 @@ import Testing
     #expect(fixture.transition.finished == [7])
   }
 
+  @Test func frameConversionRetriesOnlyTheNextLiveSurface() throws {
+    func pixel() throws -> CVPixelBuffer {
+      var buffer: CVPixelBuffer?
+      let status = CVPixelBufferCreate(
+        nil, 2, 2, kCVPixelFormatType_32BGRA, nil, &buffer)
+      try #require(status == kCVReturnSuccess)
+      return try #require(buffer)
+    }
+    let first = try pixel()
+    let next = try pixel()
+    let context = try #require(
+      CGContext(
+        data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let old = try #require(context.makeImage())
+    let fresh = try #require(context.makeImage())
+    enum Scenario: CaseIterable {
+      case current, replaced, twice, changedSelection, discarded, stopped, stoppedDuringRetry
+    }
+    for scenario in Scenario.allCases {
+      let frames = PreviewFrames()
+      frames.checkSelection(22)
+      frames.receive(first, at: mach_absolute_time())
+      var calls = 0
+      let result = frames.image { input in
+        calls += 1
+        if calls == 1 {
+          #expect(input === first)
+          switch scenario {
+          case .current: return old
+          case .changedSelection: frames.checkSelection(24)
+          case .discarded: frames.discard(stop: false)
+          case .stopped: frames.discard(stop: true)
+          default: break
+          }
+          frames.receive(next, at: mach_absolute_time())
+          return old
+        }
+        #expect(input === next)
+        if scenario == .twice { frames.receive(first, at: mach_absolute_time()) }
+        if scenario == .stoppedDuringRetry { frames.discard(stop: true) }
+        return fresh
+      }
+      let retried = [.replaced, .twice, .stoppedDuringRetry].contains(scenario)
+      #expect(calls == (retried ? 2 : 1))
+      switch scenario {
+      case .current: #expect(result === old)
+      case .replaced: #expect(result === fresh)
+      default: #expect(result == nil)
+      }
+    }
+  }
+
   @Test func idleStartupCanRecoverOnceWithoutASelectionChange() throws {
     let frames = PreviewFrames()
     #expect(!frames.claimRecovery())

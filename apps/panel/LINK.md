@@ -908,6 +908,22 @@ All 32 turns landed. Neither page patch went white in the 760 complete images. *
 
 All four recordings failed continuous 60 Hz coverage. Twenty-five spread changes spanned a missing refresh. The other seven included explicit idle updates. These gaps persisted without user interaction. The earlier recordings used several different configurations, so the counts cannot quantify the effect of user activity. The test restored Preview’s window and scroll mode. Physical trackpad behavior remains unmeasured.
 
+##### Preview frame replacement on 28 December 2026
+
+ScreenCaptureKit can deliver another complete surface while VideoToolbox converts the current one. Previously, the conversion rejected the superseded surface. The standby check could then report that no image was available even when the new surface was ready. The receiver now tries the current surface once more if it changed during conversion. It stops on another replacement, a selection change, a discard or shutdown. No sleep, extra capture or change to the 200 ms lift deadline is involved.
+
+Two runs per version used three synthetic 2260 × 1516 surfaces at a requested 30 Hz. The previous code returned no image with a replacement waiting on 8 of 5,957 reads. An immediate second read succeeded all eight times. With the retry there were no such misses in 5,710 reads. This isolates a race. It cannot identify the cause of the earlier stale counter.
+
+A temporary receiver on the Air recorded when it displayed the transition, requested the page, finished the request and dismissed the transition. The local tests sent generated input directly. The wireless tests sent generated packets from VEZHAM-1021 through LinkKit to the same receiver path. Each set had three runs of eight alternating turns. Preview showed only the generated document. ScreenCaptureKit supplied digit crops and two interior page measurements.
+
+| Path               | Landed | Requests with cover | Images | Counter issues | White images | 60 Hz gaps | Changes with gap |
+| ------------------ | -----: | ------------------: | -----: | -------------: | -----------: | ---------: | ---------------: |
+| Local, original    |  24/24 |               24/24 |    591 |              0 |            0 |        568 |               24 |
+| Wireless, original |  24/24 |               24/24 |    609 |              0 |            0 |        552 |               23 |
+| Wireless, retry    |  24/24 |               24/24 |    567 |              0 |            0 |        499 |               23 |
+
+The previous single visibility check ran after dismissal on 14 local turns. Timing the actual display and dismissal showed that those requests did have a cover. The timestamps establish the AppKit call order. They do not prove when a physical display showed the window. All recordings failed the continuous 60 Hz check. The earlier counter flash remains unconfirmed on the revised path. Neither this replay nor the synthetic test measures a physical trackpad or the installed sender’s event tap.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.
