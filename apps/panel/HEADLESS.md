@@ -53,6 +53,23 @@ The Air lost the mini’s Bonjour services at 22:11:26. A brief Wi-Fi return can
 
 A second router cycle left the Air offline from 22:21:42 to 22:24:14. The mini held its restart at the idle check. Build activity was logged close to that check. Its Wi-Fi lease renewed at 22:24:28. The boot and Panel launch times again stayed unchanged. The mini was screen-locked. Both Screen Sharing routes answered while Link waited, and Rex remained accessible. A locked desktop and a Mac waiting for its first FileVault unlock are separate cases.
 
+### FileVault recovery during a router outage on `ae1289b9`, 27 December 2026
+
+Link reconnected after the mini was unlocked. The Air showed both saved Macs and the mini’s active brightness, sound and transfer controls without a manual retry. Both Macs stayed powered. After two idle checks, the Air requested a normal restart of the mini. The router was then switched off and back on. Panel on the Air ran throughout the outage. The observations below use local time.
+
+| Time              | Observation on the Air                                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 22:33:54–57       | The mini accepted the restart request and withdrew Remote Login and Screen Sharing.                               |
+| 22:34:29–22:36:59 | The Air reported Wi-Fi down for 150 seconds.                                                                      |
+| 22:37:02          | The mini advertised Remote Login and network addresses, three seconds after the Air rejoined Wi-Fi.               |
+| 22:37:06–11       | Panel detected a verified FileVault challenge and the user approved it locally.                                   |
+| 22:37:22          | The mini advertised Screen Sharing before desktop login.                                                          |
+| 22:37:29          | Panel verified IPv6 and automatically opened Apple’s Screen Sharing app, 30 seconds after the Air rejoined Wi-Fi. |
+
+The mini recorded its new boot at 22:34:11 and an active Wi-Fi lease at 22:37:38. That lease time came after the verified FileVault prompt and the working IPv6 session. The console login was at 22:40 and Panel launched at 22:40:39. FileVault and automatic startup after power loss remained enabled. The user confirmed the desktop was accessible after signing in and reconnected Rex separately. Link reconnected with both peers. Both IPv4 and IPv6 returned Screen Sharing greetings. Panel did not require **Retry** or the separate **Open Screen Sharing** action.
+
+This run verifies recovery before desktop login after a real router outage during startup. The router was switched off after the restart request. The Air recorded Wi-Fi loss 18 seconds after the mini’s recorded boot time. The mini’s filtered network logs had a gap between shutdown at 22:33:56 and 22:37:13, then recorded a successful Wi-Fi join at 22:37:21. An earlier brief association cannot be ruled out. The test used a normal restart with the mini continuously powered. A start from full power loss with Wi-Fi already absent remains untested.
+
 ## Acceptance checks
 
 1. Pair two Macs. Compare both fingerprints. Change an offer, disconnect, or let it expire. Saving must require confirmation of a current identity. Check that a changed pin stops the connection.
