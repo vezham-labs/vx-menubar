@@ -222,10 +222,12 @@ import Testing
     var preloads = [Target]()
     var staged = false
     var readyAttempts = 0
-    func stageReady(pid: pid_t, at point: CGPoint) -> Bool {
+    var awaitingImage = false
+    func stageReady(pid: pid_t, at point: CGPoint) -> PreviewTransition.Stage {
       readyAttempts += 1
+      if awaitingImage { return .pending }
       staged = prepared.last?.pid == pid && prepared.last?.frame.contains(point) == true
-      return staged
+      return staged ? .staged : .unavailable
     }
     func preload(_ target: Target) async {
       preloads.append(target)
@@ -941,6 +943,60 @@ import Testing
       let accepted = [.turn, .disabled, .noImage].contains(scenario)
       #expect(fixture.selected == (accepted ? [.next] : []))
       #expect(fixture.transition.prepared == prepared && fixture.probes == 0)
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func delayedFrameCanCoverALiftOnlyWhileTheOriginalProbeIsEligible(vertical: Bool) async {
+    enum Scenario: CaseIterable {
+      case accepted, pan, expired, reserved, lostFocus, disabled, cancelled, finishedProbe
+    }
+    for scenario in Scenario.allCases {
+      let fixture = Fixture()
+      fixture.ready = true
+      fixture.delayLayout = true
+      let pages = fixture.pages
+      let transition = fixture.transition
+      transition.prepare(fixture.target)
+      transition.awaitingImage = true
+      fixture.post(.began)
+      while fixture.layoutGate == nil { await Task.yield() }
+      fixture.post(.ended, vertical ? 0 : -95, y: vertical ? -95 : 0)
+      let work = pages.pending
+      for _ in 0..<100 where transition.readyAttempts == 0 { await Task.yield() }
+      #expect(transition.readyAttempts == 1 && !transition.staged)
+      fixture.time += .milliseconds(scenario == .reserved ? 95 : 25)
+      if scenario == .lostFocus { fixture.pid = nil }
+      if scenario == .disabled { fixture.ready = false }
+      if scenario == .cancelled { pages.cancel() }
+      if scenario == .finishedProbe {
+        fixture.layoutGate?.resume()
+        await work?.value
+      }
+      transition.awaitingImage = false
+      for _ in 0..<30 where !transition.staged {
+        try? await Task.sleep(for: .milliseconds(5))
+      }
+      let eligible = [.accepted, .pan, .expired].contains(scenario)
+      #expect(transition.staged == eligible)
+      #expect(transition.readyAttempts == (eligible ? 2 : 1))
+      #expect(transition.prepared == [fixture.target] && fixture.probes == 0)
+      if scenario == .finishedProbe {
+        #expect(fixture.selected == [.next])
+        continue
+      }
+      #expect(fixture.selected.isEmpty)
+      fixture.pan = scenario == .pan
+      fixture.time += .milliseconds(scenario == .expired ? 175 : 90)
+      var reused = false
+      transition.duringCapture = { reused = transition.staged }
+      fixture.layoutGate?.resume()
+      await work?.value
+      #expect(reused == (scenario == .accepted))
+      #expect(!transition.staged)
+      #expect(fixture.forwardCount == (scenario == .pan ? 2 : 0))
+      let accepted = [.accepted, .reserved, .disabled].contains(scenario)
+      #expect(fixture.selected == (accepted ? [.next] : []))
     }
   }
 

@@ -502,15 +502,27 @@ final class PreviewPageTurn {
       // Give queued input and a completed layout precedence over a
       // speculative display when the gesture is already over.
       if self?.nextCheck == nil { await Task.yield() }
-      guard let self, let item, self.queue.first === item, item.route == nil else { return }
-      guard self.canStage(item) else {
-        item.warming = false
-        return
+      guard let item else { return }
+      defer { item.warming = false }
+      // A coalesced lift can be the last packet. Give an in-flight image
+      // another chance while AX resolves the layout. The page action never
+      // waits for this task and takes over as soon as it knows the route.
+      for attempt in 0...5 {
+        guard let self, self.queue.first === item, self.contact === item, item.route == nil,
+          self.canStage(item), self.transition.isEnabled, self.keepReady(),
+          self.targetsPreview(item)
+        else { return }
+        switch self.transition.stageReady(pid: item.pid, at: item.point) {
+        case .staged:
+          item.triedPreload = true
+          return
+        case .unavailable:
+          return
+        case .pending:
+          guard attempt < 5, item.finished != nil else { return }
+          do { try await Task.sleep(for: .milliseconds(15)) } catch { return }
+        }
       }
-      guard self.transition.isEnabled, self.keepReady(),
-        self.targetsPreview(item)
-      else { return }
-      item.triedPreload = self.transition.stageReady(pid: item.pid, at: item.point)
     }
   }
 

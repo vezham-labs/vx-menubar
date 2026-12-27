@@ -90,7 +90,7 @@ protocol PreviewTransitioning: AnyObject {
   var isEnabled: Bool { get }
   func locate(pid: pid_t, at point: CGPoint)
   func prepare(_ target: PreviewTransition.Target)
-  func stageReady(pid: pid_t, at point: CGPoint) -> Bool
+  func stageReady(pid: pid_t, at point: CGPoint) -> PreviewTransition.Stage
   func preload(_ target: PreviewTransition.Target) async
   func discardPreload()
   func present(_ target: PreviewTransition.Target, wait: Duration, afterLift: Bool) async -> Int?
@@ -496,15 +496,25 @@ final class PreviewTransition: PreviewTransitioning {
 
   // No new stream or window discovery during the layout probe. Only the active,
   // previously verified window under this pointer can supply an image.
-  func stageReady(pid: pid_t, at point: CGPoint) -> Bool {
-    guard Self.enabled, showing == nil, let feed, feed.pid == pid,
-      feed.frame.contains(point), let image = feed.frames.image()
-    else { return false }
+  enum Stage { case unavailable, pending, staged }
+
+  func stageReady(pid: pid_t, at point: CGPoint) -> Stage {
+    guard Self.enabled, showing == nil else { return .unavailable }
+    guard let feed else {
+      guard let preparing, preparing.pid == pid, preparing.frame.contains(point) else {
+        return .unavailable
+      }
+      return .pending
+    }
+    guard feed.pid == pid, feed.frame.contains(point) else { return .unavailable }
+    guard let image = feed.frames.image() else {
+      return feed.frames.needsFrame ? .pending : .unavailable
+    }
     let target = Target(pid: pid, frame: feed.frame, point: point)
-    guard let serial = display(image, for: target, feed: feed) else { return false }
+    guard let serial = display(image, for: target, feed: feed) else { return .unavailable }
     preloaded = true
     scheduleDismissal(serial)
-    return true
+    return .staged
   }
 
   // Let an eligible stream that is already starting use the next two
