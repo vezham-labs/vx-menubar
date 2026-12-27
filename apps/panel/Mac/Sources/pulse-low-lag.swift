@@ -111,7 +111,7 @@ final class PulseLowLag: ObservableObject {
       return
     }
     phase = retry ? .restoring : .requesting
-    deadline = clock() + .seconds(retry ? 90 : 900)
+    deadline = clock() + .seconds(PulseAdminHeartbeat.limit(restoreOnly: retry))
     monitor = Task { [weak self] in
       while !Task.isCancelled {
         try? await Task.sleep(for: .milliseconds(500))
@@ -124,8 +124,12 @@ final class PulseLowLag: ObservableObject {
   func check() {
     guard let session else { return }
     let recovering = phase == .stopping || phase == .restoring
+    var result = session.result
+    if result == nil && recovering {
+      if clock() >= deadline || (phase == .restoring && !session.renew()) { result = .retry }
+    }
     // A missed helper reply must leave Restore available if AWDL is still down.
-    if let result = session.result ?? (recovering && clock() >= deadline ? .retry : nil) {
+    if let result {
       session.release()
       networkWatch = nil
       self.session = nil
@@ -150,12 +154,17 @@ final class PulseLowLag: ObservableObject {
       stop()
       return
     }
-    if !up && phase == .requesting {
-      phase = .active
-    } else if up && phase == .active {
-      // vx-bot/NOTE: Never fight macOS if it reactivates peer-to-peer Wi-Fi.
+    // vx-bot/NOTE: Never fight macOS if it reactivates peer-to-peer Wi-Fi.
+    if up && phase == .active {
       stop()
+      return
     }
+    guard session.renew() else {
+      message = "Safety monitoring stopped. Checking peer-to-peer Wi-Fi."
+      stop()
+      return
+    }
+    if !up && phase == .requesting { phase = .active }
   }
 
   func stop() {

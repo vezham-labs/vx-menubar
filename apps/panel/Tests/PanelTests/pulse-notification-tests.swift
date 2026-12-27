@@ -8,6 +8,7 @@ struct PulseNotificationTests {
   @MainActor private final class Session: PulseAdminSession {
     var result: PulseAdminResult?
     var released = false
+    func renew() -> Bool { !released }
     func release() { released = true }
   }
 

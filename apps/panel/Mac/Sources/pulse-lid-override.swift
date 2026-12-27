@@ -15,8 +15,8 @@ final class PulseLidOverride: ObservableObject {
   private let state: () -> PulseDeskState
   private let disabled: () -> Bool?
   private let clock: () -> ContinuousClock.Instant
-  private let open: (Bool) throws -> any PulseLidSession
-  private var session: (any PulseLidSession)?
+  private let open: (Bool) throws -> any PulseAdminSession
+  private var session: (any PulseAdminSession)?
   private var monitor: PulseDeskMonitor?
   private var timer: Task<Void, Never>?
   private var expiration = ContinuousClock.now
@@ -27,7 +27,7 @@ final class PulseLidOverride: ObservableObject {
     state: @escaping @MainActor () -> PulseDeskState = PulseDeskState.current,
     disabled: @escaping () -> Bool? = PulseLidOverride.readSleepFlag,
     clock: @escaping () -> ContinuousClock.Instant = { .now },
-    open: @escaping (Bool) throws -> any PulseLidSession = {
+    open: @escaping (Bool) throws -> any PulseAdminSession = {
       try PulseWatchdog(.closedLid, restoreOnly: $0)
     }
   ) {
@@ -96,8 +96,9 @@ final class PulseLidOverride: ObservableObject {
       return
     }
     phase = restoreOnly ? .restoring : .requesting
-    expiration = clock() + .seconds(restoreOnly ? 90 : 900)
-    deadline = restoreOnly ? nil : Date().addingTimeInterval(900)
+    let limit = PulseAdminHeartbeat.limit(restoreOnly: restoreOnly)
+    expiration = clock() + .seconds(limit)
+    deadline = restoreOnly ? nil : Date().addingTimeInterval(Double(limit))
     monitor = PulseDeskMonitor { [weak self] in self?.check() }
     timer = Task { [weak self] in
       while !Task.isCancelled {
@@ -115,7 +116,7 @@ final class PulseLidOverride: ObservableObject {
     }
     // A stalled authorization dialog or helper must not hide recovery indefinitely.
     if phase == .stopping || phase == .restoring {
-      if clock() >= expiration { finish(.retry) }
+      if clock() >= expiration || (phase == .restoring && !session.renew()) { finish(.retry) }
       return
     }
     if clock() >= expiration {

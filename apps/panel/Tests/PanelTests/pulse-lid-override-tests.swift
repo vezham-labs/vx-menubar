@@ -5,7 +5,7 @@ import Testing
 
 @MainActor
 struct PulseLidOverrideTests {
-  @MainActor private final class Session: PulseLidSession {
+  @MainActor private final class Session: PulseAdminSession {
     var healthy = true
     var beats = 0
     func renew() -> Bool {
@@ -205,6 +205,27 @@ struct PulseLidOverrideTests {
       model.check()
       #expect(model.phase == .off)
     }
+  }
+
+  @Test func expiredRestoreApprovalKeepsSleepRecoveryAvailable() {
+    let fixture = Fixture()
+    let model = fixture.model()
+    defer { model.shutdown() }
+    model.confirm(restoreOnly: false)
+    fixture.flag = true
+    model.stop()
+    fixture.session.result = .retry
+    model.check()
+    model.confirm(restoreOnly: true)
+    model.check()
+    #expect(model.phase == .restoring && fixture.session.beats == 1)
+    fixture.session.healthy = false
+    model.check()
+    #expect(model.phase == .recovery && fixture.session.released)
+    #expect(fixture.model().phase == .recovery && fixture.requests == [false, true])
+    fixture.flag = false
+    model.confirm(restoreOnly: true)
+    #expect(model.phase == .off && fixture.requests == [false, true])
   }
 
   @Test func cancellationDuringAuthorizationReleasesTheLease() {

@@ -1,10 +1,12 @@
 import Darwin
 import Foundation
 
-// The unprivileged gate must expire even when the entire app is suspended.
-// Its PID is the lease checked by the sleep helper. No user input is evaluated.
-enum PulseLidHeartbeat {
-  static func configure(_ gate: Process, writer: FileHandle) throws {
+// vx-bot/NOTE: Both helpers check the gate's PID. Count approval time even
+// when Panel stalls before it can check the deadline or close the pipe.
+enum PulseAdminHeartbeat {
+  static func limit(restoreOnly: Bool) -> Int { restoreOnly ? 90 : 900 }
+
+  static func configure(_ gate: Process, writer: FileHandle, restoreOnly: Bool) throws {
     let fd = writer.fileDescriptor
     // The gate can exit between a health check and its write. A late heartbeat
     // must fail without signalling Panel or blocking the main actor.
@@ -17,7 +19,7 @@ enum PulseLidHeartbeat {
       """
       SECONDS=0
       while true; do
-        remaining=$((900 - SECONDS))
+        remaining=$((\(limit(restoreOnly: restoreOnly)) - SECONDS))
         [ "$remaining" -gt 0 ] || break
         [ "$remaining" -le 10 ] || remaining=10
         IFS= read -r -t "$remaining" beat && [ "$beat" = ok ] || break

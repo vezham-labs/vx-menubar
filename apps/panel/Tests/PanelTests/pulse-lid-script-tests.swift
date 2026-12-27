@@ -115,26 +115,54 @@ struct PulseLidScriptTests {
     #expect(try run(scenario) == ["declined"])
   }
 
+  // vx-bot/NOTE: Advance only the unprivileged gate's clock after its first
+  // heartbeat, keeping the writer open throughout simulated late approval.
+  @Test(arguments: [false, true])
+  func approvalTimeCountsAgainstTheIndependentDeadline(restoreOnly: Bool) async throws {
+    let pipe = Pipe()
+    let writer = pipe.fileHandleForWriting
+    defer { try? writer.close() }
+    let gate = Process()
+    try PulseAdminHeartbeat.configure(gate, writer: writer, restoreOnly: restoreOnly)
+    let limit = restoreOnly ? 90 : 900
+    #expect(PulseAdminHeartbeat.limit(restoreOnly: restoreOnly) == limit)
+    var arguments = try #require(gate.arguments)
+    try #require(arguments.count == 2 && arguments[1].hasSuffix("\ndone"))
+    arguments[1] = arguments[1].replacingOccurrences(
+      of: "\ndone", with: "\n  SECONDS=\(limit)\ndone")
+    gate.arguments = arguments
+    gate.standardInput = pipe
+    gate.standardOutput = FileHandle.nullDevice
+    gate.standardError = FileHandle.nullDevice
+    try gate.run()
+    try #require(PulseAdminHeartbeat.send(writer))
+    for _ in 0..<50 where gate.isRunning {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    try #require(!gate.isRunning)
+    #expect(!PulseAdminHeartbeat.send(writer))
+  }
+
   // This launches just the unprivileged gate. No approval or sleep change.
   @Test func expiredHeartbeatCannotBeRevivedByALateWriter() async throws {
     let pipe = Pipe()
     let writer = pipe.fileHandleForWriting
     let gate = Process()
-    try PulseLidHeartbeat.configure(gate, writer: writer)
+    try PulseAdminHeartbeat.configure(gate, writer: writer, restoreOnly: false)
     gate.standardInput = pipe
     gate.standardOutput = FileHandle.nullDevice
     gate.standardError = FileHandle.nullDevice
     try gate.run()
     defer { try? writer.close() }
     try await Task.sleep(for: .seconds(4))
-    try #require(PulseLidHeartbeat.send(writer))
+    try #require(PulseAdminHeartbeat.send(writer))
     try await Task.sleep(for: .seconds(7))
     #expect(gate.isRunning)
     for _ in 0..<35 where gate.isRunning {
       try await Task.sleep(for: .milliseconds(200))
     }
     try #require(!gate.isRunning)
-    #expect(!PulseLidHeartbeat.send(writer))
+    #expect(!PulseAdminHeartbeat.send(writer))
   }
 
   // vx-bot/NOTE: Only the fixture shell signals itself. The first signal interrupts

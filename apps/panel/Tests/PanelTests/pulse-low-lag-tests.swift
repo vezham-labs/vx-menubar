@@ -7,6 +7,14 @@ import Testing
   private final class FakeSession: PulseAdminSession {
     var result: PulseAdminResult?
     var released = false
+    var healthy = true
+    var beats = 0
+
+    func renew() -> Bool {
+      beats += 1
+      return healthy && !released
+    }
+
     func release() { released = true }
   }
 
@@ -226,6 +234,44 @@ import Testing
       #expect(system.requests == [false])
       lag.shutdown()
     }
+  }
+
+  @Test(arguments: [false, true])
+  func aLostHeartbeatStopsApprovalOrActiveLowLag(active: Bool) {
+    let system = System()
+    let lag = system.controller()
+    defer { lag.shutdown() }
+    lag.confirm(.pause, linked: false)
+    lag.check()
+    #expect(lag.phase == .requesting && system.session.beats == 1)
+    if active { system.awdl = false }
+    lag.check()
+    #expect(lag.phase == (active ? .active : .requesting) && system.session.beats == 2)
+    system.session.healthy = false
+    lag.check()
+    #expect(lag.phase == .stopping && system.session.released)
+    lag.check()
+    #expect(lag.phase == .stopping && system.session.beats == 3)
+    system.now += .seconds(10)
+    lag.check()
+    #expect(lag.phase == (active ? .retry : .off))
+    #expect(system.requests == [false])
+  }
+
+  @Test func expiredRestoreApprovalKeepsLowLagRecoveryAvailable() {
+    let system = System()
+    let lag = system.activate()
+    defer { lag.shutdown() }
+    lag.stop()
+    system.session.result = .retry
+    lag.check()
+    lag.confirm(.restore, linked: false)
+    lag.check()
+    #expect(lag.phase == .restoring && system.session.beats == 1)
+    system.session.healthy = false
+    lag.check()
+    #expect(lag.phase == .retry && system.session.released)
+    #expect(system.requests == [false, true])
   }
 
   @Test func restoreIsVerifiedAndRequiresExplicitRetryAfterFailure() {
