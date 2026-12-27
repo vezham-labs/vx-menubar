@@ -1029,6 +1029,27 @@ The median improved in both comparisons. The wireless maximum increased, so thes
 
 Including four additional immediate wireless returns, the revised receiver completed 24 of 24 page actions. All 12 pairs reached 24 and returned to 22. In seven pairs one hold covered the entire reversal. Of 332 Preview-only images, 23 showed an intermediate counter. All 23 had a correct combined image at the same display timestamp, matching across trial boundaries when the two capture callbacks fell on different sides of a return. No combined image among 343 showed a wrong counter or white page. Every pair had a recording gap at 60 Hz, so shorter artifacts remain possible. The tests used generated input over temporary authenticated LinkKit connections and an instrumented receiver. Physical finger motion and installed-app latency remain unverified.
 
+##### Wireless direction changes on 28 December 2026
+
+Preview chooses the swipe axis when travel first reaches eight points on either axis. LinkKit could combine two curved movements before Preview saw that decision. For example, (11, 1) followed by (1, 95) became (12, 96). Separate delivery locked horizontal movement and left the page alone. The combined movement locked vertical and turned a page.
+
+LinkKit and Preview now use the same travel calculation. LinkKit keeps the early update separate if a later movement would change the initial axis. It retains subthreshold travel across reads, waits for no additional input and continues combining compatible updates after the decision. The wire format and 200 ms release cutoff are unchanged.
+
+We used generated movements in both directions. In 110 targeted local replays through the fitted-page handler, the previous receiver made 26 extra turns and missed 16 relative to separate delivery. The revision matched all 110 decisions. These cases intentionally stress the boundary and do not estimate the frequency in everyday use.
+
+A separate deterministic check replayed 1,024 generated streams with four read patterns each. All 4,096 preserved the initial axis, signed motion, absolute travel, keyboard and pointer markers, and momentum totals. Batching reduced 51,696 messages to 44,366 and combined updates in 3,344 runs.
+
+VEZHAM-1021 then sent the same four challenging paths in both directions to the Air over temporary authenticated LinkKit connections. We ran original, revised, revised, original with a generated Two Pages PDF. Each run expected four gestures to stay on page 22 and four to turn 22 → 24 → 22 on the horizontal and vertical axes. We restored the expected starting page before a trial when necessary.
+
+| Receiver   | Correct decisions | Extra turns | Missed turns |
+| ---------- | ----------------: | ----------: | -----------: |
+| `4b764873` |              3/16 |           6 |            7 |
+| Revised    |             16/16 |           0 |            0 |
+
+All 13 errors corresponded to a merged pair of updates. All 32 sequences retained the lift and all three momentum phases. Neither revised run needed a page reset. The eight intended page requests reached Preview 26.5–71.7 ms after the receiver processed lift.
+
+Of 255 Preview-only images on the revised runs, 12 showed an intermediate counter. All 12 had a correct visible image at the identical display timestamp. All 253 visible images matched the page spread and neither sampled page patch went white. Every trial had gaps at 60 Hz. This check used temporary receivers and generated input. Shorter flashes, physical trackpad behavior and installed-app performance remain unverified.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.

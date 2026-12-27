@@ -27,6 +27,41 @@ private func encoded(_ messages: [Message]) throws -> Data {
   #expect(received == [begin, scroll(-96, 384), end, scroll(-2, 4, phase: 0, momentum: 2), stop])
 }
 
+@Test func bendsDoNotHideTheFirstDecisionAcrossFragmentedReads() throws {
+  let began = scroll(0, 7, phase: 1)
+  let first = scroll(8, 0)
+  let bend = scroll(90, 0)
+  let end = scroll(0, 0, phase: 4)
+  let stream = [began, first, bend, end]
+  let bytes = try encoded(stream)
+  // Retain the seven points on begin even when a read ends partway
+  // through either change. The first change locks the vertical axis.
+  for cut in 0...bytes.count {
+    var reader = FrameBuffer()
+    let head = try reader.receive(bytes.prefix(cut), coalescingScroll: true)
+    let tail = try reader.receive(bytes.dropFirst(cut), coalescingScroll: true)
+    #expect(head + tail == stream)
+  }
+}
+
+@Test func lockedScrollStillCombinesLaterMotionWithoutChangingMomentum() throws {
+  let begin = scroll(0, 0, phase: 1)
+  let lock = scroll(-8, -1)
+  let bend = scroll(-1, -9)
+  let end = scroll(0, 0, phase: 4)
+  let coast = scroll(-1, -2, phase: 0, momentum: 2)
+  var reader = FrameBuffer()
+  let input = [begin, lock, bend, bend, end, coast, coast]
+  let output = try reader.receive(encoded(input), coalescingScroll: true)
+  #expect(output == [begin, lock, scroll(-2, -18), end, scroll(-2, -4, phase: 0, momentum: 2)])
+
+  // Once the lock has reached the receiver, later reads cannot overwrite it.
+  let prefix = try encoded([begin, lock])
+  #expect(try reader.receive(prefix, coalescingScroll: true) == [begin, lock])
+  let tail = try encoded([lock, bend, end])
+  #expect(try reader.receive(tail, coalescingScroll: true) == [scroll(-9, -10), end])
+}
+
 @Test func scrollBurstNeverWaitsForAnotherRead() throws {
   let update = scroll(0, 3)
   let packet = try encoded([update])

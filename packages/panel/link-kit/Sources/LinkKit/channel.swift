@@ -57,9 +57,28 @@ public struct ScrollPacket: Codable, Equatable, Sendable {
   }
 }
 
+// Count travel before choosing an axis. A reversal changes displacement
+// but must not erase the movement that established the gesture.
+public struct ScrollTravel: Sendable {
+  public private(set) var horizontal = 0
+  public private(set) var vertical = 0
+
+  public init() {}
+
+  public var hasMotion: Bool { max(horizontal, vertical) >= 8 }
+  public var isVertical: Bool { vertical > 0 && vertical * 3 >= horizontal * 2 }
+
+  public mutating func record(_ packet: ScrollPacket) {
+    guard (-4096...4096).contains(packet.x), (-4096...4096).contains(packet.y) else { return }
+    horizontal += abs(packet.x)
+    vertical += abs(packet.y)
+  }
+}
+
 public struct FrameBuffer {
   static let limit = 16 * 1024
   private var partial = Data()
+  private var initialTravel: ScrollTravel?
   private let decoder = JSONDecoder()
 
   private static let encoder: JSONEncoder = {
@@ -76,6 +95,27 @@ public struct FrameBuffer {
     guard bytes.count <= limit else { throw Failure.invalid }
     bytes.append(10)
     return bytes
+  }
+
+  // Initial movement can straddle reads. Keep the update that locks
+  // the axis separate if merging a later bend would change that decision.
+  private mutating func preservesAxis(_ packet: ScrollPacket) -> Bool {
+    guard packet.phase != 0, packet.momentum == 0 else { return true }
+    if packet.phase == Int64(CGScrollPhase.began.rawValue) {
+      initialTravel = ScrollTravel()
+    } else if packet.phase != Int64(CGScrollPhase.changed.rawValue) {
+      initialTravel = nil
+    }
+    guard var travel = initialTravel else { return true }
+    let locked = travel.hasMotion
+    let vertical = travel.isVertical
+    travel.record(packet)
+    if locked && vertical != travel.isVertical {
+      initialTravel = nil
+      return false
+    }
+    initialTravel = travel
+    return true
   }
 
   public mutating func receive(_ input: Data, coalescingScroll: Bool = false) throws -> [Message] {
@@ -106,7 +146,7 @@ public struct FrameBuffer {
         }
         // vx-bot/NOTE: Merge only contiguous motion already in this read. Never
         // wait for a later packet or fold across a phase or direction change.
-        if coalescingScroll, case .scroll(let next) = message,
+        if coalescingScroll, case .scroll(let next) = message, preservesAxis(next),
           case .scroll(let previous) = result.last, let sum = previous.combined(with: next)
         {
           result[result.count - 1] = .scroll(sum)
@@ -120,6 +160,8 @@ public struct FrameBuffer {
     let remaining = input[start...]
     guard partial.count + remaining.count <= Self.limit else { throw Failure.invalid }
     if !remaining.isEmpty { partial.append(remaining) }
+    // Nothing in a later read can merge with an already delivered lock.
+    if initialTravel?.hasMotion == true { initialTravel = nil }
     return result
   }
 }

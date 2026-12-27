@@ -10,13 +10,10 @@ struct PreviewSwipe {
   private var last: ContinuousClock.Instant?
   private var x = 0
   private var y = 0
-  private var horizontal = 0
-  private var vertical = 0
+  private(set) var travel = ScrollTravel()
 
-  var hasMotion: Bool { max(horizontal, vertical) >= 8 }
-  var isVertical: Bool { vertical > 0 && vertical * 3 >= horizontal * 2 }
   var progress: Double {
-    guard abs(x) >= 3, !isVertical else { return 0 }
+    guard abs(x) >= 3, !travel.isVertical else { return 0 }
     return min(1, max(-1, -Double(x) / 360))
   }
 
@@ -24,7 +21,7 @@ struct PreviewSwipe {
   // to change direction without toggling between spreads at the threshold.
   func position(verticalPaging: Bool, current: Direction?) -> Direction? {
     let delta = verticalPaging ? y : x
-    let across = verticalPaging ? horizontal : vertical
+    let across = verticalPaging ? travel.horizontal : travel.vertical
     let direction: Direction = delta < 0 ? .next : .previous
     let threshold = current == direction ? 36 : 80
     guard abs(delta) >= threshold, abs(delta) * 2 > across * 3 else { return nil }
@@ -45,7 +42,7 @@ struct PreviewSwipe {
   {
     let distance = verticalPaging ? y : x
     let extra = verticalPaging ? packet.y : packet.x
-    guard abs(distance) == (verticalPaging ? vertical : horizontal),
+    guard abs(distance) == (verticalPaging ? travel.vertical : travel.horizontal),
       extra != 0, extra.signum() == distance.signum(),
       approachingTurn(verticalPaging: verticalPaging),
       position(verticalPaging: verticalPaging, current: nil) == nil
@@ -74,8 +71,7 @@ struct PreviewSwipe {
     last = now
     x += packet.x
     y += packet.y
-    horizontal += abs(packet.x)
-    vertical += abs(packet.y)
+    travel.record(packet)
     guard packet.phase == Int64(CGScrollPhase.ended.rawValue) else { return nil }
     defer { self = Self() }
     // A held spread stays where the user left it, even after a long pause.
@@ -84,11 +80,11 @@ struct PreviewSwipe {
     }
     // Apply the same distance, direction and reversal checks on the locked axis.
     let delta = verticalPaging ? y : x
-    let along = verticalPaging ? vertical : horizontal
-    let across = verticalPaging ? horizontal : vertical
-    let travel = abs(delta)
-    let flick = travel >= 60 && now - (start ?? now) <= .milliseconds(140)
-    guard travel >= 80 || flick, travel * 2 > across * 3, travel * 3 >= along * 2 else {
+    let along = verticalPaging ? travel.vertical : travel.horizontal
+    let across = verticalPaging ? travel.horizontal : travel.vertical
+    let distance = abs(delta)
+    let flick = distance >= 60 && now - (start ?? now) <= .milliseconds(140)
+    guard distance >= 80 || flick, distance * 2 > across * 3, distance * 3 >= along * 2 else {
       return nil
     }
     return delta < 0 ? .next : .previous
@@ -171,7 +167,9 @@ final class PreviewPageTurn {
     }
 
     func lockAxisIfNeeded() {
-      if axis == nil, swipe.hasMotion { axis = swipe.isVertical ? .vertical : .horizontal }
+      if axis == nil, swipe.travel.hasMotion {
+        axis = swipe.travel.isVertical ? .vertical : .horizontal
+      }
     }
 
     func passThrough() {

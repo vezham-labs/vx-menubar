@@ -536,6 +536,48 @@ import Testing
     }
   }
 
+  @Test(arguments: [-1, 1])
+  func wirelessBendsKeepTheSameSpreadDecisionAcrossReads(_ sign: Int) async throws {
+    func change(_ x: Int, _ y: Int, _ phase: Int64 = 2) -> Message {
+      .scroll(ScrollPacket(x: x * sign, y: y * sign, phase: phase))
+    }
+    let begin = change(0, 0, 1)
+    let end = change(0, 0, 4)
+    let turn: [PreviewSwipe.Direction?] = [sign < 0 ? .next : .previous]
+    let cases: [([Message], [PreviewSwipe.Direction?])] = [
+      ([begin, change(11, 1), change(1, 95), end], []),
+      ([change(0, 7, 1), change(8, 0), change(90, 0), end], []),
+      ([begin, change(8, 1), change(1, 9), change(100, 0), end], turn),
+      ([begin, change(1, 8), change(22, 1), change(0, 121), end], turn),
+    ]
+    for (contact, expected) in cases {
+      let messages =
+        contact + [
+          .scroll(ScrollPacket(x: 0, y: 13 * sign, momentum: 1)),
+          .scroll(ScrollPacket(x: 0, y: 7 * sign, momentum: 2)),
+          .scroll(ScrollPacket(x: 0, y: 0, momentum: 3)),
+        ]
+      for cut in 0...contact.count {
+        let spread = Spread()
+        var reader = FrameBuffer()
+        for batch in [messages.prefix(cut), messages.dropFirst(cut)] {
+          var bytes = Data()
+          for message in batch {
+            bytes.append(try JSONEncoder().encode(message))
+            bytes.append(10)
+          }
+          for case .scroll(let packet) in try reader.receive(bytes, coalescingScroll: true) {
+            spread.pages.observe(
+              packet, at: point, forward: { _ in Issue.record("Unexpected pan") },
+              turn: { _ in Issue.record("Unexpected discrete swipe") })
+          }
+          await spread.pages.pending?.value
+        }
+        #expect(spread.selections == expected)
+      }
+    }
+  }
+
   @Test(arguments: [true, false])
   func liftDuringSpreadWriteUsesTheSameThresholdAsAfterIt(vertical: Bool) async {
     for sign in [-1, 1] {
