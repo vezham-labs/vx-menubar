@@ -967,6 +967,30 @@ VEZHAM-1021 generated both horizontal and vertical scroll sequences with momentu
 
 The updated wireless recordings had gaps across 22 of 24 spread changes at 60 Hz. They cannot exclude flashes between samples. These tests used the receiver sources and generated input. They did not exercise physical fingers or the installed app’s input tap. Preview returned to Continuous Scroll at its original bounds. Both saved Panel connections remained active.
 
+##### Matching the cover against Preview on 28 December 2026
+
+VEZHAM-1021 sent eight runs of eight generated swipes over temporary wireless LinkKit connections. The Air ran the receiver sources from `cc7195a8` with both Preview options enabled in the test process. Horizontal and vertical turns with momentum alternated between 22–23 and 24–25. The Air’s built-in display reported 60 Hz. Low Power Mode stayed on.
+
+We recorded Preview alone and the visible result with Panel’s cover. For each stream we classified the counter against settled reference digits and measured both page interiors. We paired complete images only when their run, turn and ScreenCaptureKit display timestamps were identical. We saved the timestamps on the common host clock before resetting the elapsed time for each turn. No nearest-frame matching, idle substitution or interpolation was used.
+
+- Preview alone showed 76 counter mismatches across 50 turns. All 76 had a simultaneous image in the combined recording. Each showed the correct original counter and both original pages. All 76 timestamps fell between the cover’s display and dismissal calls.
+- Of 1,736 complete Preview images, 1,726 had a simultaneous combined image. None of the ten unmatched Preview images showed a counter error.
+- All 64 turns reached their target. No counter error or white page appeared in the 1,784 combined images. The receiver requested each turn with a cover. These runs exclude the deliberately uncovered case above.
+
+| Recorder marker                                | Turns | Combined images | Idle updates | Changes with a 60 Hz gap |
+| ---------------------------------------------- | ----: | --------------: | -----------: | -----------------------: |
+| Core Animation                                 |     8 |             235 |           52 |                        7 |
+| Metal with display sync                        |     8 |             235 |           32 |                        5 |
+| Metal with a 1/60 s minimum duration           |    16 |             453 |           77 |                       15 |
+| Metal without display sync, 60 requests/s cap  |    16 |             443 |           74 |                       16 |
+| Metal without display sync, 110 requests/s cap |    16 |             418 |          105 |                       16 |
+
+All eight recordings failed continuous 60 Hz coverage. Of the 64 spread changes, 59 crossed a missing update. The other five included idle updates. None had complete images on adjacent refreshes. The matched images verify the cover at the observed glitches only. A marker presentation provides no evidence about the PDF pixels between samples.
+
+In the three display-synchronized Metal runs, 339 of 736 missing nominal refreshes had a marker presentation within 1 ms of the expected tick. This diagnostic used Metal presentation times independently of the exact image matching above. It supplied no replacement frames. We excluded a separate marker-only probe that failed during shutdown, corrected its semaphore cleanup and repeated the probe. Changing the recorder marker and trying a desktop-independent window filter in a stationary comparison did not establish a reliable improvement. Panel’s capture configuration and the 200 ms lift deadline are unchanged.
+
+Preview returned to Continuous Scroll and its original bounds. Both saved connections stayed active. The runs used generated packets and a temporary receiver. Physical trackpad input, the installed input tap and Universal Control were outside these recordings.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.
