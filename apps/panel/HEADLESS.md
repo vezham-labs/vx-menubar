@@ -15,6 +15,21 @@ The controller watches the saved Mac for up to two minutes after a disconnect. E
 
 Before the first unlock, macOS on the receiving Mac handles Wi-Fi. [Apple lists previously joined WPA2 Personal networks for FileVault](https://support.apple.com/en-nz/guide/deployment/dep82064ec40/web). Check Auto-Join on the receiver and verify the saved hostname over both IPv4 and scoped IPv6. Record a restart with the access point already available separately from a simultaneous power outage. A DHCP lease issued after login alone cannot establish when the Mac first joined Wi-Fi.
 
+### Headless mini restart with the router running, 27 December 2026
+
+Both Macs ran the installed `90658b61` build. The controller observed Bonjour passively on Wi-Fi. The mini ran macOS 26.7.4 with FileVault on, its monitor disconnected and automatic startup unchanged. Auto-Join was already enabled on both saved home networks. The router stayed online with its original configuration.
+
+| Local time  | Observation                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 21:35:45    | After two idle checks, the Air requested a normal restart of the mini.                                                               |
+| 21:36:02    | The mini recorded its new boot time.                                                                                                 |
+| 21:36:14–15 | Remote Login reappeared, followed by IPv6 and IPv4 address announcements.                                                            |
+| 21:36:32    | The mini obtained its Wi-Fi lease and advertised Screen Sharing.                                                                     |
+| 21:37–21:38 | The IPv4 Screen Sharing check timed out. Scoped IPv6 returned the Screen Sharing greeting and opened a working window.               |
+| 21:38       | The user logged in. Panel launched at 21:38:36. Both Screen Sharing routes subsequently answered and Link reconnected automatically. |
+
+The Wi-Fi lease preceded desktop login by about two minutes. Rex displayed the earlier FileVault challenge. The controller did not record a Panel approval in this run. Treat the expected post-login Rex password sign-in as a separate step from Wi-Fi and Link recovery. The test did not cycle power to the router or exercise the later discovery fix in `5f8b2cd1`.
+
 ## Acceptance checks
 
 1. Pair two Macs. Compare both fingerprints. Change an offer, disconnect, or let it expire. Saving must require confirmation of a current identity. Check that a changed pin stops the connection.
