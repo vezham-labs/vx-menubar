@@ -12,12 +12,15 @@ struct PulseLidScriptTests {
     exec 3>&1
     disabled=0
     ticks=0
-    case "$SCENARIO" in occupied|recover) disabled=1 ;; esac
+    checks=0
+    case "$SCENARIO" in occupied|recover|expiredRestore|expiredRetry) disabled=1 ;; esac
 
     fixture_alive() {
       if [ "$1" = 202 ]; then
         case "$SCENARIO" in
           cancelled) return 1 ;;
+          expiredRestore) checks=$((checks+1)); [ "$checks" -lt 2 ] || return 1 ;;
+          expiredRetry) [ "$ticks" -eq 0 ] || return 1 ;;
           lease) if [ "$ticks" -gt 0 ]; then printf 'lease-ended\n' >&3; return 1; fi ;;
         esac
       fi
@@ -69,7 +72,7 @@ struct PulseLidScriptTests {
           printf 'reset\n' >&3
           case "$SCENARIO" in
             retry) return 1 ;;
-            noEffect) return 0 ;;
+            noEffect|expiredRetry) return 0 ;;
           esac
           if [ "$SCENARIO" = interrupted ]; then kill -TERM "$$"; fi
           disabled=0 ;;
@@ -187,6 +190,11 @@ struct PulseLidScriptTests {
   @Test(arguments: ["retry", "noEffect"])
   func verifiesEveryRestoreAndBoundsRetries(_ scenario: String) throws {
     #expect(try run(scenario) == ["enable", "unplugged", "reset", "reset", "reset", "retry"])
+  }
+
+  @Test func explicitRecoveryRechecksTheLeaseBeforeEveryWrite() throws {
+    #expect(try run("expiredRestore", restoreOnly: true) == ["retry"])
+    #expect(try run("expiredRetry", restoreOnly: true) == ["reset", "retry"])
   }
 
   @Test func explicitRecoveryIsIdempotentAndNeverEnablesTheOverride() throws {

@@ -133,7 +133,10 @@ final class PulseWatchdog: PulseAdminSession {
       restore() {
         trap '' HUP INT TERM
         for attempt in 1 2 3; do
-          if interface_is up || { /sbin/ifconfig awdl0 up && interface_is up; }; then
+          if interface_is up; then printf restored; return; fi
+          # Explicit recovery needs a live request. EXIT must clean up even after Panel quits.
+          if [ "${1-}" = explicit ] && ! alive; then printf retry; return; fi
+          if /sbin/ifconfig awdl0 up && interface_is up; then
             printf 'restored'
             return
           fi
@@ -144,7 +147,7 @@ final class PulseWatchdog: PulseAdminSession {
       alive || { printf declined; exit 0; }
 
       """
-    if restoreOnly { return preamble + "restore" }
+    if restoreOnly { return preamble + "restore explicit" }
     // vx-bot/NOTE: A successful write can leave AWDL up. Check again after
     // the first tick in case macOS reactivated it before Panel's first poll.
     return preamble + """

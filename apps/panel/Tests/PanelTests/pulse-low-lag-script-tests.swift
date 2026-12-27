@@ -11,14 +11,14 @@ struct PulseLowLagScriptTests {
     up=1
     ticks=0
     checks=0
-    case "$SCENARIO" in off|recover|noEffect) up=0 ;; esac
+    case "$SCENARIO" in off|recover|noEffect|expiredRestore|expiredRetry) up=0 ;; esac
     lease_alive() {
       case "$SCENARIO" in
         cancelled) return 1 ;;
-        revoked)
+        revoked|expiredRestore)
           if [ "$1" = 202 ]; then checks=$((checks+1)); fi
           [ "$checks" -lt 2 ] ;;
-        lease) [ "$ticks" -eq 0 ] ;;
+        lease|expiredRetry) [ "$ticks" -eq 0 ] ;;
         *) return 0 ;;
       esac
     }
@@ -47,7 +47,7 @@ struct PulseLowLagScriptTests {
         up)
           printf 'up at %s\n' "$ticks" >&3
           if [ "$SCENARIO" = interrupted ]; then kill -TERM "$$"; fi
-          if [ "$SCENARIO" != noEffect ]; then up=1; fi ;;
+          case "$SCENARIO" in noEffect|expiredRetry) ;; *) up=1 ;; esac ;;
         "")
           if [ "$up" = 0 ]; then
             case "$SCENARIO" in
@@ -115,6 +115,11 @@ struct PulseLowLagScriptTests {
     #expect(try run("lease") == ["down", "up at 1", "restored"])
     #expect(try run("timeout") == ["down", "up at 900", "restored"])
     #expect(try run("partial") == ["down", "up at 0", "restored"])
+  }
+
+  @Test func explicitRestoreRechecksTheLeaseBeforeEveryWrite() throws {
+    #expect(try run("expiredRestore", recovery: true) == ["retry"])
+    #expect(try run("expiredRetry", recovery: true) == ["up at 0", "retry"])
   }
 
   @Test func restoreNeverPausesAndVerifiesActualState() throws {

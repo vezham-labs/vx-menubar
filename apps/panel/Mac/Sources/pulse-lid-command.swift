@@ -23,6 +23,8 @@ enum PulseLidCommand {
         trap '' HUP INT TERM
         for attempt in 1 2 3; do
           if [ "$(state)" = 0 ]; then printf restored; return; fi
+          # Explicit recovery needs a live request. EXIT must clean up even after Panel quits.
+          if [ "${1-}" = explicit ] && ! alive; then printf retry; return; fi
           /usr/bin/pmset -a disablesleep 0 >/dev/null
           if [ "$(state)" = 0 ]; then printf restored; return; fi
           /bin/sleep 1
@@ -36,7 +38,7 @@ enum PulseLidCommand {
       return common + """
         case "$(state)" in
           0) printf restored ;;
-          1) restore ;;
+          1) restore explicit ;;
           *) printf retry ;;
         esac
         """
