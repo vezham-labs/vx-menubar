@@ -304,6 +304,7 @@ public final class Channel {
           self.handshake?.cancel()
           self.listener?.cancel()
           self.listener = nil
+          self.search.stop()
           self.ready = true
           self.last = .now
           self.receive(client)

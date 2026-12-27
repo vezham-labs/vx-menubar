@@ -56,10 +56,15 @@ final class DirectWiFiSearch {
   }
 
   private func finish(_ interface: NWInterface?) {
-    // vx-bot/NOTE: Continuing to browse while sending input can interfere with Wi-Fi.
-    let resolve = completion
-    stop()
-    resolve?(interface)
+    guard let resolve = completion else { return }
+    // vx-bot/NOTE: Cancelling discovery here can tear down the direct path
+    // before Network finishes connecting. Deliver the result only once and
+    // keep the browser until the authenticated connection is ready or stops.
+    completion = nil
+    deadline?.cancel()
+    deadline = nil
+    if interface == nil { stop() }
+    resolve(interface)
   }
 
   func stop() {
