@@ -521,7 +521,9 @@ final class Screen: ObservableObject, Identifiable {
 
   private func writeControl(_ key: Control, _ value: Double) async -> Bool {
     guard let level = levels[key] else { return false }
-    let target = key == .mute ? UInt16(value > 0 ? 1 : 2) : level.scaled(value)
+    var target = key == .mute ? UInt16(value > 0 ? 1 : 2) : level.scaled(value)
+    // vx-bot/NOTE: Fine volume steps can round to silence. Inverted profiles use zero for full volume.
+    if key == .volume, value > 0, target == 0, level.scaled(0) == 0 { target = 1 }
     let success = await hardware.set(id, control: key, value: target)
     guard !Task.isCancelled else { return false }
     if success {

@@ -90,6 +90,90 @@ extension PanelWindowTests {
     #expect(monitor.steps.count == 3)
   }
 
+  @Test(arguments: [false, true], [false, true])
+  func fineVolumeSurvivesReadbackAndMute(curved: Bool, nativeMute: Bool) async throws {
+    _ = NSApplication.shared
+    let suite = "app.vezham.panel.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let monitor = MonitorSimulation()
+    monitor.expectedControl = .volume
+    let screen = try monitor.makeScreen(defaults: defaults)
+    defer { screen.stop() }
+
+    var profile = DDCControlSettings()
+    if curved { profile.curve = 2 }
+    let volume = try #require(
+      Level(current: 0, reportedMaximum: curved ? 100 : 16, control: .volume, profile: profile))
+    var levels: [Control: Level] = [.brightness: Level(current: 80, maximum: 100), .volume: volume]
+    if nativeMute { levels[.mute] = Level(current: 2, maximum: 2) }
+    screen.configure(levels)
+    let fineStep = 1.0 / 64
+    #expect(volume.scaled(fineStep) == 0)
+    screen.change(.volume, fineStep)
+    try await monitor.waitForWrites(screen)
+    let sent = try #require(screen.reading(.volume))
+    #expect(sent.current == 1)
+    levels[.volume] = sent
+    screen.configure(levels)
+    let audible = try #require(screen.values[.volume])
+    #expect(abs(audible - (curved ? 0.1 : 1.0 / 16)) < 1e-9)
+    #expect(screen.values[.mute] == 0)
+
+    monitor.expectedControl = nativeMute ? .mute : .volume
+    screen.change(.mute, 1)
+    try await monitor.waitForWrites(screen)
+    screen.change(.mute, 0)
+    try await monitor.waitForWrites(screen)
+    #expect(screen.values[.volume] == audible)
+    screen.change(.volume, 0)
+    try await monitor.waitForWrites(screen)
+    #expect(screen.values[.mute] == 1)
+    if nativeMute {
+      #expect(monitor.steps == [.hardware(1), .hardware(1), .hardware(2), .hardware(1)])
+    } else {
+      #expect(monitor.steps == [.hardware(1), .hardware(0), .hardware(1), .hardware(0)])
+    }
+  }
+
+  @Test
+  func volumeFloorPreservesCalibrationAndContrast() async throws {
+    _ = NSApplication.shared
+    let suite = "app.vezham.panel.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let monitor = MonitorSimulation()
+    monitor.expectedControl = .volume
+    let screen = try monitor.makeScreen(defaults: defaults)
+    defer { screen.stop() }
+
+    let brightness = Level(current: 80, maximum: 100)
+    var custom = DDCControlSettings()
+    custom.minimum = 5
+    let limited = try #require(
+      Level(current: 12, reportedMaximum: 16, control: .volume, profile: custom))
+    screen.configure([
+      .brightness: brightness, .volume: limited, .contrast: Level(current: 8, maximum: 16),
+    ])
+    screen.change(.volume, 1.0 / 64)
+    try await monitor.waitForWrites(screen)
+    monitor.expectedControl = .contrast
+    screen.change(.contrast, 1.0 / 64)
+    try await monitor.waitForWrites(screen)
+
+    var reversed = DDCControlSettings()
+    reversed.inverted = true
+    let inverted = try #require(
+      Level(current: 8, reportedMaximum: 16, control: .volume, profile: reversed))
+    monitor.expectedControl = .volume
+    screen.configure([.brightness: brightness, .volume: inverted])
+    screen.change(.volume, 1)
+    try await monitor.waitForWrites(screen)
+    screen.change(.volume, 0)
+    try await monitor.waitForWrites(screen)
+    #expect(monitor.steps == [.hardware(5), .hardware(0), .hardware(0), .hardware(16)])
+  }
+
   @Test(arguments: [50, 75])
   func combinedBrightnessOrdersWritesAndRecovers(percent: Int) async throws {
     _ = NSApplication.shared
