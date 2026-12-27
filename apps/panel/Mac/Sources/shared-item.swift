@@ -136,7 +136,11 @@ struct SharedItem: Sendable {
     return SharedItem(kind: .image, name: "Image.png", data: png as Data)
   }
 
-  @MainActor func copy(to board: NSPasteboard = .general) async throws {
+  @MainActor func copy(
+    to board: NSPasteboard = .general, canPublish: @MainActor @Sendable () -> Bool
+  ) async throws {
+    try Task.checkCancellation()
+    guard canPublish() else { throw CancellationError() }
     guard kind.allows(name: name, size: data.count) else { throw Failure.unsupported }
     let revision = board.changeCount
     let item = NSPasteboardItem()
@@ -151,6 +155,8 @@ struct SharedItem: Sendable {
     }
     try Task.checkCancellation()
     guard board.changeCount == revision else { throw Failure.changed }
+    // vx-bot/NOTE: A PNG decode can outlast the original transfer or Secure Input state.
+    guard canPublish() else { throw CancellationError() }
     board.prepareForNewContents(with: .currentHostOnly)
     guard board.writeObjects([item]) else { throw Failure.unsupported }
   }
@@ -183,8 +189,9 @@ struct SharedItem: Sendable {
     return SharedItem(kind: .file, name: name, data: data)
   }
 
-  @concurrent func save(to url: URL) async throws {
+  @concurrent func save(to url: URL, canPublish: @MainActor @Sendable () -> Bool) async throws {
     try Task.checkCancellation()
+    guard await canPublish() else { throw CancellationError() }
     let filename = url.lastPathComponent
     guard kind == .file, kind.allows(name: name, size: data.count), url.isFileURL,
       (url.host ?? "").isEmpty, kind.allows(name: filename, size: data.count)
@@ -217,8 +224,13 @@ struct SharedItem: Sendable {
     let verify = URL(fileURLWithPath: staged.path)
     guard try verify.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties != nil
     else { throw Failure.save }
-    try Task.checkCancellation()
-    guard renameatx_np(AT_FDCWD, staged.path, parent, filename, UInt32(RENAME_EXCL)) == 0
-    else { throw errno == EEXIST ? Failure.exists : Failure.save }
+    // vx-bot/NOTE: Keep staging off the main actor. Check the live transfer and
+    // publish the staged file in one turn so a disconnect cannot slip between them.
+    try await MainActor.run { [path = staged.path] in
+      try Task.checkCancellation()
+      guard canPublish() else { throw CancellationError() }
+      guard renameatx_np(AT_FDCWD, path, parent, filename, UInt32(RENAME_EXCL)) == 0
+      else { throw errno == EEXIST ? Failure.exists : Failure.save }
+    }
   }
 }

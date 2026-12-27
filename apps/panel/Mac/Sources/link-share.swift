@@ -14,7 +14,26 @@ final class LinkShare: ObservableObject {
   private var lastChange: ContinuousClock.Instant
   private var transfer = Transfer()
   private var activeOperation: Task<Void, Never>?
-  @Published private(set) var prepared: SharedItem?
+  private var receipt: UUID?
+  @Published private var review: Review?
+  var prepared: SharedItem? { review?.item }
+
+  private struct Review: Sendable {
+    let item: SharedItem
+    let transfer: Transfer
+    let request: TransferMessage
+
+    // vx-bot/NOTE: Hashing a full file on the main actor stalls pointer input.
+    // Stage it privately, without sending an offer until the user confirms.
+    @concurrent static func prepare(_ item: SharedItem) async throws -> Review? {
+      try Task.checkCancellation()
+      var transfer = Transfer()
+      guard let request = transfer.start(kind: item.kind, name: item.name, data: item.data)
+      else { return nil }
+      return Review(item: item, transfer: transfer, request: request)
+    }
+  }
+
   @Published private(set) var phase: Transfer.Phase = .idle
   @Published private(set) var progress = 0.0
   @Published private(set) var working = false
@@ -27,6 +46,15 @@ final class LinkShare: ObservableObject {
   var receivedItem: SharedItem? {
     guard let data = transfer.received, let offer else { return nil }
     return SharedItem(kind: offer.kind, name: offer.name, data: data)
+  }
+
+  // vx-bot/NOTE: A drag provider can outlive the review. The peer may reuse
+  // an offer ID, so bind the provider to this local receipt.
+  var canPublish: @MainActor @Sendable () -> Bool {
+    { [weak self, receipt] in
+      guard let self, let receipt else { return false }
+      return self.receipt == receipt && self.connected && self.phase == .received && self.allowed()
+    }
   }
 
   init(
@@ -47,7 +75,8 @@ final class LinkShare: ObservableObject {
     activeOperation?.cancel()
     activeOperation = nil
     working = false
-    prepared = nil
+    review = nil
+    receipt = nil
     transfer.reset()
     phase = .idle
     progress = 0
@@ -101,7 +130,13 @@ final class LinkShare: ObservableObject {
     perform { [self] in
       let item = try await load()
       guard !Task.isCancelled, connected, allowed() else { return }
-      prepared = item
+      let candidate = try await Review.prepare(item)
+      guard !Task.isCancelled, connected, allowed() else { return }
+      guard let candidate else {
+        message = "This item can’t be shared."
+        return
+      }
+      review = candidate
       lastChange = clock()
       attention(true)
       if reviewAfterPicking { showReview() }
@@ -159,15 +194,11 @@ final class LinkShare: ObservableObject {
   }
 
   func offerPrepared() {
-    guard connected, allowed(), let item = prepared else { return }
-    guard let request = transfer.start(kind: item.kind, name: item.name, data: item.data) else {
-      clear()
-      message = "This item can’t be shared."
-      return
-    }
-    prepared = nil
+    guard connected, allowed(), let review else { return }
+    transfer = review.transfer
+    self.review = nil
     synchronize()
-    send(request)
+    send(review.request)
   }
 
   func accept() {
@@ -178,12 +209,29 @@ final class LinkShare: ObservableObject {
 
   func receive(_ message: TransferMessage) {
     guard connected else { return }
-    if case .offer = message {
+    switch message {
+    case .offer:
       guard !working, prepared == nil, allowed() else {
         send(.cancel(message.id))
         return
       }
       if phase == .sent || phase == .failed || phase == .cancelled { clear() }
+    case .cancel:
+      break
+    case .ack(_, let end) where end == offer?.size:
+      // vx-bot/NOTE: A valid final ACK confirms bytes already delivered.
+      // Transfer still checks the ID, phase and offset before marking it sent.
+      break
+    case .accept, .chunk, .ack:
+      // vx-bot/NOTE: Secure Input may begin between two packets. Ignore
+      // unrelated identifiers and still let either peer cancel.
+      if message.id == offer?.id, phase == .offering || phase == .sending || phase == .receiving,
+        !allowed()
+      {
+        cancel()
+        self.message = "Transfer interrupted."
+        return
+      }
     }
     // vx-bot/NOTE: Even a sub-percent chunk is activity. An ignored response is not.
     let previous = transfer.progress
@@ -195,6 +243,7 @@ final class LinkShare: ObservableObject {
   private func synchronize() {
     lastChange = clock()
     if phase != transfer.phase {
+      if transfer.phase == .received { receipt = UUID() }
       phase = transfer.phase
       if phase == .pending { message = "" }
       attention(phase == .pending || phase == .received)
@@ -205,6 +254,7 @@ final class LinkShare: ObservableObject {
   }
 
   func useItem() {
+    let authorize = canPublish
     useItem { [self] item in
       if item.kind == .file {
         let dialog = NSSavePanel()
@@ -212,9 +262,9 @@ final class LinkShare: ObservableObject {
         dialog.isExtensionHidden = false
         let url = try await Self.present(dialog)
         guard !Task.isCancelled, connected, allowed() else { throw CancellationError() }
-        try await item.save(to: url)
+        try await item.save(to: url, canPublish: authorize)
       } else {
-        try await item.copy()
+        try await item.copy(canPublish: authorize)
       }
     }
   }

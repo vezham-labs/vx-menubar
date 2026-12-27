@@ -831,3 +831,103 @@ func shareSaveRetryRetainsDataAfterCollisionOrCancellation(cancelled: Bool) asyn
   #expect(link.directWiFi.isEmpty)
   #expect(defaults.object(forKey: "panel.link.directWiFi." + mini.id.uuidString) == nil)
 }
+
+@Test @MainActor func secureInputStopsSendingBeforeTheNextChunk() async throws {
+  var secure = false
+  var messages: [TransferMessage] = []
+  let share = LinkShare(
+    peer: "Air", allowed: { !secure }, send: { messages.append($0) }, attention: { _ in })
+  let bytes = Data(repeating: 17, count: 8193)
+  for accepted in [false, true] {
+    secure = false
+    messages.removeAll()
+    try #require(share.prepare { SharedItem(kind: .file, name: "Example", data: bytes) })
+    try await waitForLink { share.prepared != nil }
+    #expect(messages.isEmpty && share.offer == nil && share.phase == .idle)
+    share.offerPrepared()
+    let offer = try #require(share.offer)
+    let id = offer.id
+    if accepted {
+      share.receive(.accept(id))
+      #expect(messages.last == .chunk(id, 0, bytes.prefix(8192)))
+    }
+    secure = true
+    let before = messages.count
+    share.receive(.ack(UUID(), 8192))
+    #expect(messages.count == before && share.offer == offer)
+    share.receive(accepted ? .ack(id, 8192) : .accept(id))
+    #expect(messages.count == before + 1 && messages.last == .cancel(id))
+    #expect(share.ready && !share.canPrepare && share.offer == nil)
+    secure = false
+    share.receive(.ack(id, 8192))
+    #expect(messages.count == before + 1 && share.canPrepare)
+  }
+}
+
+@Test @MainActor func secureInputDiscardsPartialReceiptsAndHonorsRemoteCancel() throws {
+  var allowed = true
+  var messages: [TransferMessage] = []
+  let share = LinkShare(
+    peer: "Air", allowed: { allowed }, send: { messages.append($0) }, attention: { _ in })
+  for peerCancelled in [false, true] {
+    var sender = Transfer()
+    let bytes = Data(repeating: 18, count: 8193)
+    let request = sender.start(kind: .file, name: "Sample", data: bytes)
+    let offer = try #require(request)
+    let id = offer.id
+    share.receive(offer)
+    share.accept()
+    share.receive(.chunk(id, 0, bytes.prefix(8192)))
+    #expect(messages.last == .ack(id, 8192))
+    allowed = false
+    messages.removeAll()
+    share.receive(peerCancelled ? .cancel(id) : .chunk(id, 8192, bytes.suffix(1)))
+    #expect(messages == (peerCancelled ? [] : [.cancel(id)]))
+    #expect(share.receivedItem == nil && !share.canPublish())
+    allowed = true
+    share.receive(.chunk(id, 8192, bytes.suffix(1)))
+    #expect(share.receivedItem == nil)
+  }
+}
+
+@Test @MainActor func delayedDropCannotReuseAReceiptEvenWithAnIdenticalOffer() throws {
+  var allowed = true
+  let share = LinkShare(peer: "Air", allowed: { allowed }, send: { _ in }, attention: { _ in })
+  var sender = Transfer()
+  let request = sender.start(kind: .file, name: "Example", data: Data([1]))
+  let offer = try #require(request)
+  let before = share.canPublish
+  func receive() {
+    share.receive(offer)
+    share.accept()
+    share.receive(.chunk(offer.id, 0, Data([1])))
+  }
+  receive()
+  let first = share.canPublish
+  #expect(!before() && first())
+  allowed = false
+  #expect(!first())
+  share.cancel()
+  allowed = true
+  receive()
+  let second = share.canPublish
+  #expect(!first() && second())
+  share.disconnect()
+  #expect(!second())
+}
+
+@Test @MainActor func finalAcknowledgementWhileBlockedConfirmsOnlyAlreadySentBytes() async throws {
+  var allowed = true
+  var messages: [TransferMessage] = []
+  let share = LinkShare(
+    peer: "Air", allowed: { allowed }, send: { messages.append($0) }, attention: { _ in })
+  try #require(share.prepare { SharedItem(kind: .file, name: "Example", data: Data([1])) })
+  try await waitForLink { share.prepared != nil }
+  share.offerPrepared()
+  let id = try #require(share.offer?.id)
+  share.receive(.accept(id))
+  #expect(messages.last == .chunk(id, 0, Data([1])))
+  allowed = false
+  share.receive(.ack(id, 1))
+  #expect(share.phase == .sent && messages.count == 2)
+}

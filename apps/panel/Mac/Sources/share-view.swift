@@ -38,7 +38,9 @@ struct ShareCard: View {
             Button("Cancel", action: share.cancel)
           }
         case .received:
-          if !secureInput, let item = share.receivedItem { SharedDrag(item: item) }
+          if !secureInput, let item = share.receivedItem {
+            SharedDrag(item: item, canPublish: share.canPublish)
+          }
           actions(offer.kind == .file ? "Save…" : "Copy", cancel: "Discard", action: share.useItem)
         default:
           Button("Done", action: share.cancel)
