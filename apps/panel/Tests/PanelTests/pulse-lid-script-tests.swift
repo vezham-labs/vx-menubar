@@ -60,6 +60,10 @@ struct PulseLidScriptTests {
         "-a disablesleep 1")
           printf 'enable\n' >&3
           disabled=1
+          if [ "$SCENARIO" = interrupted ]; then
+            kill -TERM "$$"
+            printf 'continued after termination\n' >&3
+          fi
           if [ "$SCENARIO" = partial ]; then return 1; fi ;;
         "-a disablesleep 0")
           printf 'reset\n' >&3
@@ -67,6 +71,7 @@ struct PulseLidScriptTests {
             retry) return 1 ;;
             noEffect) return 0 ;;
           esac
+          if [ "$SCENARIO" = interrupted ]; then kill -TERM "$$"; fi
           disabled=0 ;;
         *) printf 'unexpected\n' >&3; return 1 ;;
       esac
@@ -130,6 +135,12 @@ struct PulseLidScriptTests {
     }
     try #require(!gate.isRunning)
     #expect(!PulseLidHeartbeat.send(writer))
+  }
+
+  // vx-bot/NOTE: Only the fixture shell signals itself. The first signal interrupts
+  // the simulated write. The second must leave the exit trap free to finish.
+  @Test func interruptionDuringWriteRestoresOnceDespiteRepeatedTermination() throws {
+    #expect(try run("interrupted") == ["enable", "reset", "restored"])
   }
 
   @Test func restoresOnUnplugAndLeaseLoss() throws {

@@ -32,9 +32,14 @@ struct PulseLowLagScriptTests {
         down)
           printf 'down\n' >&3
           up=0
+          if [ "$SCENARIO" = interrupted ]; then
+            kill -TERM "$$"
+            printf 'continued after termination\n' >&3
+          fi
           [ "$SCENARIO" != partial ] ;;
         up)
           printf 'up at %s\n' "$ticks" >&3
+          if [ "$SCENARIO" = interrupted ]; then kill -TERM "$$"; fi
           if [ "$SCENARIO" != noEffect ]; then up=1; fi ;;
         "")
           if [ "$up" = 1 ]; then printf 'awdl0: flags=8863<UP,BROADCAST>\n'
@@ -70,6 +75,12 @@ struct PulseLowLagScriptTests {
   @Test(arguments: ["off", "failedRead", "cancelled", "revoked"])
   func skipsUnverifiedStarts(_ scenario: String) throws {
     #expect(try run(scenario) == ["declined"])
+  }
+
+  // vx-bot/NOTE: Only the fixture shell signals itself. The first signal interrupts
+  // the simulated write. The second must leave the exit trap free to finish.
+  @Test func interruptionDuringWriteRestoresOnceDespiteRepeatedTermination() throws {
+    #expect(try run("interrupted") == ["down", "up at 0", "restored"])
   }
 
   @Test func restoresOnLeaseLossTimeoutAndPartialFailure() throws {
