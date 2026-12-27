@@ -329,6 +329,12 @@ Run `PANEL_TEST_RECOVERY=1 pnpm nx run panel:test --skip-nx-cache --output-style
 
 On the Air, the real AWDL interface and IOKit sleep flag cleared both simulated pending markers on launch. When the first reads were deliberately unavailable, both controllers kept their warnings. Retrying with live status cleared only the appropriate marker each time. The Low Lag retry used the linked state. The test never paused Wi-Fi, closed the lid or disabled sleep. A live recovery from changed system settings remains unverified.
 
+### Recovery after process exit on 28 December 2026
+
+On the Air, we ran each generated helper script without administrator access. A disposable Swift process owned Panel’s real heartbeat process and pipe. We replaced only the network and sleep commands with the existing in-memory test functions. The scripts used the real process IDs, one-second polling interval and exit traps.
+
+For both Low Lag and the closed-lid override, closing the pipe ended the heartbeat while its owner stayed alive. In two separate runs the owner exited. All four runs performed exactly one simulated restore and returned `restored`. We checked the start signal and a successful heartbeat before each interruption. None of these runs changed AWDL or system sleep. They establish process-loss handling only. Privileged restoration on hardware remains unverified.
+
 ## Operating boundaries
 
 [Low Lag](https://mole.fit/blog/mac-wifi-stutter-awdl) can disrupt other peer-to-peer services and does not guarantee lower latency. Panel checks that Wi-Fi and AWDL are on and Link is neither pairing nor connected. Only an explicit request opens a macOS administrator prompt. A temporary process attempts to restore AWDL on stop, Wi-Fi change, Link pairing or connection, timeout, sleep or exit. Both the dashboard and menu offer recovery while the native sampler warms up. If a helper stops responding, Panel checks AWDL ten seconds after Stop or 90 seconds after a Restore request. If AWDL is down or its state is unknown, Restore becomes available again. Each retry requires confirmation. If the watchdog itself is forcibly killed or hardware disappears, restoration is best effort. Check the **Restore** action when verification fails.
