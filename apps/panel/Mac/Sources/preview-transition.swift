@@ -150,6 +150,21 @@ final class PreviewTransition: PreviewTransitioning {
       width = Int(rect.width * scale)
       height = Int(rect.height * scale)
     }
+
+    func stillConfiguration() -> SCScreenshotConfiguration {
+      let config = SCScreenshotConfiguration()
+      config.sourceRect = local
+      config.width = width
+      config.height = height
+      config.showsCursor = false
+      config.ignoreShadows = true
+      // A Preview sheet can appear after the layout check. Keep the still
+      // restricted to the verified document window, just like the stream.
+      config.includeChildWindows = false
+      config.dynamicRange = .sdr
+      config.displayIntent = .local
+      return config
+    }
   }
 
   private struct Feed {
@@ -788,14 +803,7 @@ final class PreviewTransition: PreviewTransitioning {
         current = fitted
         feed.frames.checkSelection(fitted.selection)
       }
-      let config = SCScreenshotConfiguration()
-      config.sourceRect = feed.layout.local
-      config.width = feed.layout.width
-      config.height = feed.layout.height
-      config.showsCursor = false
-      config.ignoreShadows = true
-      config.dynamicRange = .sdr
-      config.displayIntent = .local
+      let config = feed.layout.stillConfiguration()
       guard
         let image = try? await SCScreenshotManager.captureScreenshot(
           contentFilter: feed.filter, configuration: config

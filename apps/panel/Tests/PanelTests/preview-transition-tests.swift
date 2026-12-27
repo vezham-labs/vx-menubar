@@ -1,5 +1,6 @@
 import AppKit
 import LinkKit
+import ScreenCaptureKit
 import Testing
 
 @testable import Panel
@@ -202,6 +203,19 @@ import Testing
     untagged.checkSelection(19)
     untagged.supplyIfEmpty(still)
     #expect(untagged.image() == nil && untagged.needsRecovery)
+  }
+
+  @Test func startupStillExcludesChildWindowsAndUsesOnlyTheFittedRegion() throws {
+    let frame = CGRect(x: 1470, y: 40, width: 834, height: 700)
+    let target = Target(pid: 12, frame: frame, point: CGPoint(x: 1600, y: 100))
+    let screen = CGRect(x: 1440, y: 0, width: 1440, height: 900)
+    let layout = try #require(Layout(target: target, screen: screen, primaryHeight: 900, scale: 2))
+    let config = layout.stillConfiguration()
+    #expect(config.sourceRect == CGRect(x: 30, y: 40, width: 834, height: 700))
+    #expect(config.width == 1668 && config.height == 1400)
+    #expect(!config.includeChildWindows && !config.showsCursor && config.ignoreShadows)
+    #expect(config.fileURL == nil)
+    #expect(config.dynamicRange == .sdr && config.displayIntent == .local)
   }
 
   @Test func coordinatesRespectRetinaAndDisplaysAboveOrBelowThePrimary() throws {
