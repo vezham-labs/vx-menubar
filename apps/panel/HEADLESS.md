@@ -43,6 +43,8 @@ The Air and mini ran the same notarized build. The Air observed the mini’s Bon
 | 72–75 s | Scoped IPv6 replied on Wi-Fi. The IPv4 greeting timed out.                                                                                                                                |
 | 90–91 s | With Link still waiting, **Open Screen Sharing** verified the saved mini over IPv6 and opened Apple’s Screen Sharing app. The Air had an established IPv6 connection to the login screen. |
 
+The mini recorded boot at 22:01:16 and an active Wi-Fi lease at 22:02:04, before the 22:03 console login. The user confirmed reaching the desktop in the viewer and signed in to Rex separately. Panel launched at 22:04:11 with the same Developer ID build. Link reconnected and exposed the mini’s display, sound and transfer controls. Both Screen Sharing routes responded after login. The monitor remained disconnected, FileVault stayed on and automatic restart after power loss remained enabled.
+
 The Screen Sharing connection was initiated manually through Link. No automatic Panel FileVault approval was observed. Delaying the controller exercises discovery after the first announcements. Losing the access point during boot remains a separate test.
 
 ## Acceptance checks
