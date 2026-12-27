@@ -47,6 +47,10 @@ The mini recorded boot at 22:01:16 and an active Wi-Fi lease at 22:02:04, before
 
 The Screen Sharing connection was initiated manually through Link. No automatic Panel FileVault approval was observed. Delaying the controller exercises discovery after the first announcements. Losing the access point during boot remains a separate test.
 
+### Router outage with a running mini on `ae1289b9`, 27 December 2026
+
+The Air lost the mini’s Bonjour services at 22:11:26. A brief Wi-Fi return canceled the conditional restart. During the longer outage the Air reported no Wi-Fi link from 22:11:58 to 22:14:48. Remote Login and Screen Sharing reappeared at 22:14:49. The mini acquired a different IPv4 address at 22:14:52. Its boot time and Panel process start time were unchanged. Link recovered with both peers connected and both IPv4 and IPv6 Screen Sharing probes succeeded. This run covers address changes on a running Mac only.
+
 ## Acceptance checks
 
 1. Pair two Macs. Compare both fingerprints. Change an offer, disconnect, or let it expire. Saving must require confirmation of a current identity. Check that a changed pin stops the connection.
