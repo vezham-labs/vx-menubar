@@ -392,6 +392,48 @@ func lateMomentumCannotReopenAnEndedStream() {
   #expect(drop.destination == nil)
 }
 
+@Test @MainActor func leavingTheEdgeBeforePresentationCancelsTheDropTarget() {
+  let drop = EdgeDrop()
+  let peer = TrustedPeer(id: UUID(), name: "Air", receiving: false, enabled: true)
+  drop.move(to: peer)
+  #expect(drop.destination == peer)
+  drop.move(to: nil)
+  #expect(drop.destination == nil)
+}
+
+@Test @MainActor func mouseUpBeforePresentationLetsTheSameRouteStartFresh() {
+  let drop = EdgeDrop()
+  let peer = TrustedPeer(id: UUID(), name: "Air", receiving: false, enabled: true)
+  drop.move(to: peer)
+  drop.release()
+  #expect(drop.destination == nil)
+  drop.move(to: peer)
+  #expect(drop.destination == peer)
+  drop.release()
+  #expect(drop.destination == nil)
+}
+
+@Test @MainActor func onlyTheLastDropRouteIsCheckedAndClearsIfUnavailable() async throws {
+  let drop = EdgeDrop()
+  let first = TrustedPeer(id: UUID(), name: "Air", receiving: false, enabled: true)
+  let second = TrustedPeer(id: UUID(), name: "Mini", receiving: false, enabled: true)
+  var checked = [UUID]()
+  drop.share = { id in
+    checked.append(id)
+    return nil
+  }
+  drop.move(to: first)
+  drop.move(to: second)
+  drop.move(to: second)
+  #expect(checked.isEmpty)
+  for _ in 0..<100 {
+    if !checked.isEmpty { break }
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  #expect(checked == [second.id])
+  #expect(drop.destination == nil)
+}
+
 @Test @MainActor func pauseShortcutLeavesEscapeAndOtherChordsAlone() {
   let keys: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate]
   #expect(InputRelay.isPauseShortcut(51, flags: keys))

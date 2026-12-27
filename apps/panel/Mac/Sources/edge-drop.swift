@@ -20,33 +20,47 @@ final class EdgeDrop {
   }
 
   func move(to route: TrustedPeer?) {
-    if let route, let destination, route != destination { close() }
-    if let window {
-      if window.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation) { return }
+    if let destination {
+      // vx-bot/NOTE: Only a visible target extends the active drag past the edge.
+      // A new drag must validate its own pasteboard, even on the same route.
+      if dragging, route == nil || route == destination {
+        if let window, window.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation) {
+          return
+        }
+        if route != nil, pending != nil { return }
+      }
       close()
     }
-    guard let route, pending == nil else { return }
+    guard let route else { return }
     destination = route
     dragging = true
     // vx-bot/NOTE: Keep pasteboard and window work out of the event tap.
     pending = Task { @MainActor [weak self] in
       guard let self, !Task.isCancelled else { return }
-      pending = nil
-      guard let share = share(route.id), share.canPrepare, dragging,
+      guard let share = share(route.id), share.canPrepare,
         NSPasteboard(name: .drag).availableType(from: [.fileURL, .string, .png, .tiff]) != nil
-      else { return }
+      else {
+        if !Task.isCancelled { close() }
+        return
+      }
+      guard !Task.isCancelled else { return }
+      pending = nil
       present(route, share: share)
     }
   }
 
   func release() {
     guard dragging else { return }
+    // vx-bot/NOTE: AppKit may deliver onDrop after mouse-up for a visible panel.
+    guard window != nil else {
+      close()
+      return
+    }
     dragging = false
-    pending?.cancel()
-    pending = nil
     dismissal?.cancel()
     dismissal = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+      guard !Task.isCancelled else { return }
       self?.close()
     }
   }
@@ -56,7 +70,9 @@ final class EdgeDrop {
     pending = nil
     dismissal?.cancel()
     dismissal = nil
-    window?.orderOut(nil)
+    if let window {
+      Task { @MainActor in window.orderOut(nil) }
+    }
     window = nil
     dragging = false
     destination = nil
@@ -77,7 +93,10 @@ final class EdgeDrop {
 
   private func present(_ route: TrustedPeer, share: LinkShare) {
     let point = NSEvent.mouseLocation
-    guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
+    guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else {
+      close()
+      return
+    }
     let frame = Self.frame(in: screen.frame, at: point, edge: route.edge)
     let panel = NSPanel(
       contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
@@ -96,11 +115,15 @@ final class EdgeDrop {
     }
     .padding(.horizontal, 12).frame(width: frame.width, height: frame.height)
     .glassEffect(.regular, in: .rect(cornerRadius: 18)).contentShape(Rectangle())
-    .onDrop(of: [UTType.fileURL, .plainText, .image], isTargeted: nil) { [weak self] providers in
-      guard let self, destination == route, share.drop(providers) else { return false }
+    .onDrop(of: [UTType.fileURL, .plainText, .image], isTargeted: nil) {
+      [weak self, weak panel] providers in
+      guard let self, let panel, window === panel, destination == route,
+        self.share(route.id) === share, share.drop(providers)
+      else { return false }
       Task { @MainActor [weak self] in
-        self?.close()
-        self?.review(route.id)
+        guard let self else { return }
+        if window === panel { close() }
+        if self.share(route.id) === share { review(route.id) }
       }
       return true
     }
@@ -110,6 +133,7 @@ final class EdgeDrop {
     dismissal = Task { @MainActor [weak self] in
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+        guard !Task.isCancelled else { return }
         if NSEvent.pressedMouseButtons & 1 == 0 {
           self?.release()
           return
