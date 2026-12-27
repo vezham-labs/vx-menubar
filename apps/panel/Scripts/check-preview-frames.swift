@@ -48,6 +48,8 @@ struct Turn {
   var reached = false
   var elapsed = -1.0
   var lastUpdate = -1.0
+  var cadenceDrift = 0.0
+  var cadenceShortfall = false
   var lastMeasurements: Measurements?
   var gapSinceImage = false
   var gapAtCounterChange = false
@@ -343,11 +345,18 @@ for (index, row) in frames.rows.enumerated() {
       let interval = ms - turn.lastUpdate
       longestInterval = max(longestInterval, interval)
       // Allow submillisecond timestamp jitter, never a second refresh.
-      if interval > 1000 / refreshRate + 0.25 {
+      let period = 1000 / refreshRate
+      if interval > period + 0.25 {
+        turn.cadenceDrift = 0
         gaps += 1
         diagnostics.record(interval: interval, rate: refreshRate)
         followsGap = true
         turn.gapSinceImage = true
+      } else {
+        // vx-bot/NOTE: Small delays can add up to a whole refresh. Early
+        // updates can offset jitter but cannot buy credit for a later pause.
+        turn.cadenceDrift = max(0, turn.cadenceDrift + interval - period)
+        if turn.cadenceDrift + 0.25 >= period { turn.cadenceShortfall = true }
       }
     }
     turn.lastUpdate = ms
@@ -518,5 +527,9 @@ if gaps > 0 {
       + "\(diagnostics.differing) differing, \(idleEndpoints) with an idle endpoint. "
       + "Matching measurements cannot rule out changes during a gap.")
   invalid("Refresh timeline has \(gaps) gaps")
+}
+let shortfalls = turns.values.filter { $0.cadenceShortfall }.count
+if shortfalls > 0 {
+  invalid("Cumulative timing drift reached a nominal refresh in \(shortfalls) turn(s)")
 }
 exit(failed ? 1 : 0)
