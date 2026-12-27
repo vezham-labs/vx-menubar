@@ -87,12 +87,16 @@ final class LinkShare: ObservableObject {
     attention(false)
   }
 
+  // vx-bot/NOTE: Attention is keyed by peer. A stale menu action must never
+  // clear a new offer after that peer reconnects.
   func disconnect() {
+    guard connected else { return }
     connected = false
     clear()
   }
 
   func cancel() {
+    guard connected else { return }
     let response = transfer.cancel()
     clear()
     if connected, let response { send(response) }

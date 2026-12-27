@@ -699,6 +699,36 @@ func shareSaveRetryRetainsDataAfterCollisionOrCancellation(cancelled: Bool) asyn
   #expect(receiver.message.isEmpty)
 }
 
+@Test @MainActor func disconnectedShareCannotDismissANewOfferFromTheSamePeer() throws {
+  var secure = false
+  var attention: [Bool] = []
+  var messages: [TransferMessage] = []
+  func session() -> LinkShare {
+    LinkShare(
+      peer: "Air", allowed: { !secure }, send: { messages.append($0) },
+      attention: { attention.append($0) })
+  }
+  var sender = Transfer()
+  let request = sender.start(kind: .file, name: "Example", data: Data([1]))
+  let offer = try #require(request)
+  let old = session()
+  old.receive(offer)
+  old.disconnect()
+  let current = session()
+  current.receive(offer)
+  secure = true
+  old.cancel()
+  old.disconnect()
+  current.accept()
+  #expect(attention == [true, false, true])
+  #expect(current.phase == .pending && current.offer?.id == offer.id)
+  #expect(messages.isEmpty)
+
+  current.cancel()
+  #expect(attention.last == false)
+  #expect(messages == [.cancel(offer.id)])
+}
+
 @Test @MainActor func failedForgetStillRevokesBothInputDirections() throws {
   let suite = "link.revoke." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
