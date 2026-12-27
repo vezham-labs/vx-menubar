@@ -730,6 +730,14 @@ With the original input routes restored, we used **Send File** in the same two i
 
 Accepting the second offer delivered 77,824 bytes across ten chunks, including a 4 KiB final chunk. Panel showed **Ready on this Mac** on the receiver and **Delivered** on the sender. The protocol checks the digest before the final acknowledgement. We discarded the verified copy in memory. Neither test used the clipboard or saved the file on the receiver. The tests cover the two menu flows over the saved connection. They do not exercise dragging into Finder or writing to disk.
 
+##### Native transfer and drop checks on 28 December 2026
+
+Two temporary processes used Panel’s LinkShare, SharedItem and SharedDrag sources and LinkKit over local Wi-Fi. The Air and VEZHAM-1021 each declined a generated file, then accepted the retry, UTF-8 text, a PNG and an empty file. Both endpoints confirmed all ten results on the same connection. Each sender waited for review before offering the item. Text and pixel checks used private pasteboards.
+
+Both receivers preserved existing files on collision and saved the retry with matching bytes, mode 0600 and quarantine metadata. The file writer and the text and image providers refused requests after the receiver cleared the transfer.
+
+On the Air, a generated pointer drag took the 98,317-byte file sent by VEZHAM-1021 through Panel’s drag source into an AppKit test window. The destination requested the file during the drop and verified its contents and metadata. The frontmost app stayed the same. The pointer returned within half a point. This exercised a native file promise in the temporary receiver. A physical drag from the installed app into Finder remains unverified.
+
 ##### Pointer retest with both Airs idle on 28 December 2026
 
 The installed apps repeated two runs of 220 generated moves from the Air to VEZHAM-1021. The sender stayed parked at all 440 checks. Neither side reported outside movement, the keyboard stayed idle and the receiving window kept focus. Both runs reached x = 547 in order and returned control. Of the receiver’s 186 and 95 motion events including entry and return, the observer received 185 and 95.
