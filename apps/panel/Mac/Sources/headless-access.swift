@@ -21,6 +21,7 @@ final class HeadlessAccess: ObservableObject {
   private var network: HeadlessNetwork?
   private var connected = true
   private var jobs = [UUID: Task<Void, Never>]()
+  private var pendingChecks = Set<UUID>()
   private var discovery = [UUID: HeadlessDiscovery]()
   private var dismissed = Set<UUID>()
   private var approvals = [UUID: UnlockApproval]()
@@ -215,12 +216,16 @@ final class HeadlessAccess: ObservableObject {
   func networkChanged(_ up: Bool) {
     connected = up
     for id in discovery.keys where !online.contains(id) && !busy.contains(id) {
-      if !up { jobs.removeValue(forKey: id)?.cancel() }
+      if !up {
+        pendingChecks.remove(id)
+        jobs.removeValue(forKey: id)?.cancel()
+      }
       watch(id)
     }
   }
 
   func cancel(_ id: UUID) {
+    pendingChecks.remove(id)
     recovery.remove(id)
     if busy.contains(id) { dismissed.insert(id) }
     approvals.removeValue(forKey: id)?.invalidate()
@@ -233,54 +238,46 @@ final class HeadlessAccess: ObservableObject {
   // normal screen lock must never request a password or open a remote desktop.
   private func watch(_ id: UUID) {
     guard let mac = saved[id], mac.id == id, mac.automatic, enabled.contains(id),
-      jobs[id] == nil, !dismissed.contains(id)
+      !busy.contains(id), !dismissed.contains(id)
     else { return }
     guard connected else {
       messages[id] = "Waiting for the local network…"
       return
     }
+    guard jobs[id] == nil else {
+      pendingChecks.insert(id)
+      return
+    }
     messages[id] = nil
     jobs[id] = Task { [weak self] in
-      var normalReplies = 0
-      let deadline = ContinuousClock.now.advanced(by: .seconds(120))
-      while ContinuousClock.now < deadline {
-        do {
-          try await Task.sleep(for: .seconds(4))
-          guard ContinuousClock.now < deadline else { break }
-          let login = try await LoginSSH.Login(mac)
-          try Task.checkCancellation()
-          guard ContinuousClock.now < deadline else { break }
-          if login.probe.locked {
-            Self.logger.notice("Verified FileVault prompt detected")
-            self?.connect(id, detected: login)
-            return
-          }
-          normalReplies += 1
-          if normalReplies >= 2 { break }
-        } catch HeadlessError.prompt {
-          if !Task.isCancelled {
-            Self.logger.error("FileVault SSH prompt unavailable")
-            self?.dismissed.insert(id)
-            self?.recovery.insert(id)
-            self?.messages[id] = HeadlessError.prompt.localizedDescription
-          }
-          break
-        } catch HeadlessError.identity {
-          if !Task.isCancelled {
-            self?.dismissed.insert(id)
-            self?.messages[id] = HeadlessError.identity.localizedDescription
-          }
-          break
-        } catch {
-          if Task.isCancelled { return }
+      do {
+        let login = try await HeadlessStartup.detect(
+          consumeAnnouncement: { self?.pendingChecks.remove(id) != nil },
+          probe: {
+            let login = try await LoginSSH.Login(mac)
+            return login.probe.locked ? login : nil
+          })
+        try Task.checkCancellation()
+        if let login {
+          Self.logger.notice("Verified FileVault prompt detected")
+          self?.connect(id, detected: login)
+          return
         }
-      }
-      if !Task.isCancelled {
-        self?.jobs[id] = nil
-        if normalReplies == 0, self?.messages[id] == nil {
+      } catch {
+        guard !Task.isCancelled else { return }
+        if let error = error as? HeadlessError, error == .prompt || error == .identity {
+          if error == .prompt {
+            Self.logger.error("FileVault SSH prompt unavailable")
+            self?.recovery.insert(id)
+          }
+          self?.dismissed.insert(id)
+          self?.messages[id] = error.localizedDescription
+        } else {
           self?.messages[id] = "Offline. Waiting for this Mac to reappear…"
         }
       }
+      self?.pendingChecks.remove(id)
+      self?.jobs[id] = nil
     }
   }
 
@@ -407,6 +404,42 @@ final class HeadlessAccess: ObservableObject {
 
 @MainActor
 enum HeadlessStartup {
+  static func detect<Challenge>(
+    consumeAnnouncement: () -> Bool, probe: () async throws -> Challenge?,
+    now: () -> ContinuousClock.Instant = { .now },
+    sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+  ) async throws -> Challenge? {
+    let deadline = now().advanced(by: .seconds(120))
+    var normalReplies = 0
+    while true {
+      try Task.checkCancellation()
+      let remaining = now().duration(to: deadline)
+      if remaining > .zero { try await sleep(min(.seconds(4), remaining)) }
+      try Task.checkCancellation()
+      // vx-bot/NOTE: A late address may arrive during the last sleep or probe.
+      // Each regular probe consumes all earlier signals. Allow only one final check.
+      let pending = consumeAnnouncement()
+      let final = now() >= deadline
+      guard !final || pending else { break }
+      do {
+        let challenge = try await probe()
+        try Task.checkCancellation()
+        if let challenge { return challenge }
+        normalReplies += 1
+        if normalReplies == 2 { return nil }
+      } catch HeadlessError.prompt {
+        throw HeadlessError.prompt
+      } catch HeadlessError.identity {
+        throw HeadlessError.identity
+      } catch {
+        try Task.checkCancellation()
+      }
+      if final { break }
+    }
+    guard normalReplies > 0 else { throw HeadlessError.unavailable }
+    return nil
+  }
+
   @discardableResult
   static func waitForDesktop(
     detected initial: LoginProbe, fingerprint: String,

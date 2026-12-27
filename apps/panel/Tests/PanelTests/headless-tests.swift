@@ -104,6 +104,104 @@ private let accepted =
   }
 }
 
+@Test @MainActor func headlessLateAddressGetsOneFinalCheck() async throws {
+  for duringProbe in [false, true] {
+    var time = ContinuousClock.now
+    var pending = false
+    var attempts = 0
+    let result: Int? = try await HeadlessStartup.detect(
+      consumeAnnouncement: {
+        defer { pending = false }
+        return pending
+      },
+      probe: {
+        attempts += 1
+        if attempts == 30 { return attempts }
+        if duringProbe && attempts == 29 {
+          pending = true
+          time += .seconds(6)
+        }
+        throw HeadlessError.unavailable
+      }, now: { time },
+      sleep: { duration in
+        time += duration
+        if !duringProbe && attempts == 29 { pending = true }
+      })
+    #expect(result == 30)
+  }
+}
+
+@Test @MainActor func headlessDiscoveryDoesNotExtendTheWatchIndefinitely() async {
+  for repeated in [false, true] {
+    var time = ContinuousClock.now
+    var attempts = 0
+    await #expect(throws: HeadlessError.unavailable) {
+      let _: Int? = try await HeadlessStartup.detect(
+        consumeAnnouncement: { repeated || attempts == 1 },
+        probe: {
+          attempts += 1
+          if attempts > 30 { throw HeadlessError.identity }
+          throw HeadlessError.unavailable
+        }, now: { time }, sleep: { time += $0 })
+    }
+    #expect(attempts == (repeated ? 30 : 29))
+  }
+}
+
+@Test @MainActor func headlessDiscoveryPreservesAnOutstandingChallengeAndTerminalReplies()
+  async throws
+{
+  for failure: HeadlessError in [.identity, .prompt] {
+    var attempts = 0
+    await #expect(throws: failure) {
+      let _: Int? = try await HeadlessStartup.detect(
+        consumeAnnouncement: { true },
+        probe: {
+          attempts += 1
+          throw failure
+        }, sleep: { _ in })
+    }
+    #expect(attempts == 1)
+  }
+  var attempts = 0
+  let normal: Int? = try await HeadlessStartup.detect(
+    consumeAnnouncement: { true },
+    probe: {
+      attempts += 1
+      return nil
+    }, sleep: { _ in })
+  #expect(normal == nil && attempts == 2)
+
+  var time = ContinuousClock.now
+  let challenge: String? = try await HeadlessStartup.detect(
+    consumeAnnouncement: { true },
+    probe: {
+      time += .seconds(2)
+      return "live"
+    }, now: { time }, sleep: { _ in time += .seconds(119) })
+  #expect(challenge == "live")
+}
+
+@Test @MainActor func headlessCancellationDiscardsPendingDiscovery() async {
+  let task = Task { @MainActor in
+    var attempts = 0
+    do {
+      let _: Int? = try await HeadlessStartup.detect(
+        consumeAnnouncement: { true },
+        probe: {
+          attempts += 1
+          withUnsafeCurrentTask { $0?.cancel() }
+          return 1
+        }, sleep: { _ in })
+      Issue.record("Cancelled watch accepted a challenge")
+    } catch {
+      #expect(error is CancellationError)
+    }
+    return attempts
+  }
+  #expect(await task.value == 1)
+}
+
 @Test @MainActor func headlessStartupUsesDetectionAndWaitsThroughBoot() async throws {
   let boot = LoginProbe(fingerprint: examplePin, locked: true)
   let desktop = LoginProbe(fingerprint: examplePin, locked: false)

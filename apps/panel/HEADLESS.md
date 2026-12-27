@@ -9,6 +9,12 @@
 - The SSH helper receives the password through a pipe. Passwords are absent from the command line, process environment, URLs, preferences, Link messages and diagnostic logs. Native secure fields are cleared on submission or dismissal. Swift, SSH and the OS may retain transient memory copies. This review does not establish that all copies are zeroized.
 - SSH checks the responding address before the Screen Sharing handoff. Screen Sharing authenticates independently. A host name can resolve again after handoff. Recheck Apple’s identity prompt on network changes. Panel does not control the remote lock screen, provide internet relay, or start a powered-off Mac.
 
+## Wi-Fi recovery before login
+
+The controller watches the saved Mac for up to two minutes after a disconnect. Each scheduled check covers earlier network and address announcements. If an announcement arrives during the last wait or an unanswered probe that runs past the deadline, Panel makes one final check. It preserves a verified FileVault challenge that was already in flight. The approval timeout and host identity checks still apply. An unavailable Mac can trigger a fresh watch when it reappears.
+
+Before the first unlock, macOS on the receiving Mac handles Wi-Fi. [Apple lists previously joined WPA2 Personal networks for FileVault](https://support.apple.com/en-nz/guide/deployment/dep82064ec40/web). Check Auto-Join on the receiver and verify the saved hostname over both IPv4 and scoped IPv6. Record a restart with the access point already available separately from a simultaneous power outage. A DHCP lease issued after login alone cannot establish when the Mac first joined Wi-Fi.
+
 ## Acceptance checks
 
 1. Pair two Macs. Compare both fingerprints. Change an offer, disconnect, or let it expire. Saving must require confirmation of a current identity. Check that a changed pin stops the connection.
