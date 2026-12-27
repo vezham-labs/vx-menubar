@@ -369,6 +369,31 @@ Across the eight recordings, 61 of 62 turns reached the intended destination. Al
 
 We restored Continuous Scroll, closed the fixture and test viewer, and verified the original viewer size and saved routes. The Air still reported Secure Input from Screen Sharing after closing the VEZHAM-1021 viewer. Keyboard and transfer checks remain open.
 
+##### Frames arriving between lift and layout on 27 December 2026
+
+A short swipe can deliver the final movement and lift together. Before `6b927943`, the receiver tried once to stage an image during layout. If the first image was still pending, the remaining time after layout could be too short to present it. The receiver can now check again every 15 ms, up to five times, while the same contact and window are eligible. It stops on a resolved layout and reserves time for presentation. The page action never waits for this retry task. It still has to start within 200 ms of lift.
+
+Screen Sharing supplied generated scrolls to VEZHAM-1021. The Air’s installed `8a28caec` received them over the saved wireless Link. A temporary observer accepted only events from that Panel process in a blank test area. Instrumented copies of the Preview code handled those packets on a generated PDF in Two Pages mode. The measurements below exclude the warm-up and the network time before the observer received lift. We disabled the observer’s 12 ms window-list polling during each turn.
+
+For the controlled comparison, the test withheld the image from the staging check for 25 ms and returned the layout no sooner than 115 ms after lift. The entire 95-point swipe traveled with lift. The other runs split 39 points of movement and 41 at lift without adding either delay. Each complete run used both axes and both directions, with momentum on the last four turns.
+
+| Receiver and contact         | Landed | Counter mismatches / images | Gaps at 60 Hz | First page request after observed lift |
+| ---------------------------- | -----: | --------------------------: | ------------: | -------------------------------------- |
+| `1fffc367`, controlled delay |    8/8 |                    23 / 337 |           290 | 122–146 ms                             |
+| `6b927943`, controlled delay |    8/8 |                     0 / 332 |           283 | 120–133 ms                             |
+| `6b927943`, ordinary contact |    8/8 |                     0 / 325 |           286 | 41–116 ms                              |
+| `6b927943`, short contact A  |    1/2 |                      5 / 84 |            68 | 93 ms on turn 1                        |
+| `6b927943`, short contact B  |    2/3 |                     5 / 125 |           107 | 69–90 ms on turns 1 and 2              |
+| `6b927943`, short contact C  |    2/3 |                     6 / 126 |           105 | 79–99 ms on turns 1 and 2              |
+
+The patched receiver returned a transition token on all 16 turns across the controlled and ordinary contact runs. It returned none in the original controlled run. A token records an AppKit submission. Only the captured counter and page samples show what was visible. The three complete runs had gaps on all 24 counter changes, with intervals up to 50 ms. No sampled page went white. A shorter flash can still fall inside a gap.
+
+The three short-contact runs stopped at the first miss. All 16 mismatches occurred on their first turns without a transition. A’s second and C’s third contact produced only early contact and cancellation at the pad. B’s third delivered the full downward motion and lift. Presentation returned without a token 98 ms later, and the receiver never entered the page action. That recording lacks the reason for stopping. Its first still arrived 389 ms after lift.
+
+Before C, we relaunched the same signed Air build. The saved sender reconnected. The 10 → 12 warm-up in C also stayed on page 10. The receiver submitted its cover and entered the page handler at about 192 ms. No first page action was recorded. The measured sequence began separately at page 22. The two incomplete inputs and B’s missed action remain unresolved. These generated swipes cannot verify physical finger tracking.
+
+We restored Continuous Scroll and the original viewer position, closed the generated document and test viewer, and verified the routes and both Preview preferences. Secure Input paused keyboard sharing, so live typing and file transfer were left open.
+
 ##### Zoomed panning control
 
 The receiving Air zoomed the test PDF from a page width of 424.5 to 779.2 points. Four generated pans requested −95 and +95 points vertically, then −95 and +95 horizontally. A temporary read-only observer saw Panel deliver all four begin, movement and end sequences at the test window. Fresh measurements of the same page after each pan gave 0, +95, 0 and +95 points. Direct replay of the same three-event bursts in Preview on the Air, without the sender or wireless transport, produced the identical sequence. Both runs kept the same page number, restored the original page width and returned to Continuous Scroll.
