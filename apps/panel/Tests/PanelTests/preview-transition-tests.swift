@@ -635,6 +635,35 @@ import Testing
     }
   }
 
+  @Test(arguments: [199, 200, 208])
+  func coverAndPageLookupShareOneDeadlinePerLift(_ age: Int) async {
+    let fixture = Fixture()
+    fixture.ready = true
+    let first = fixture.time
+    fixture.transition.duringCapture = { fixture.time += .milliseconds(145) }
+    var lifts = [ContinuousClock.Instant]()
+    fixture.beforeWrite = { [weak fixture] lift in
+      guard let fixture, let lift, let time = lift.time else { return false }
+      if lifts.isEmpty { fixture.time += .milliseconds(age - 145) }
+      lifts.append(time)
+      return lift.allowsTurn(at: fixture.time)
+    }
+    await fixture.turn()
+    #expect(fixture.selected == (age < 200 ? [.next] : []))
+
+    // A new contact must not inherit the first deadline or replay a missed turn.
+    fixture.point.x += 2
+    fixture.pages.moved(to: fixture.point)
+    fixture.post(.began)
+    fixture.post(.changed, 95)
+    fixture.post(.ended)
+    await fixture.pages.pending?.value
+    #expect(lifts == [first, first + .milliseconds(age)])
+    #expect(fixture.selected == (age < 200 ? [.next, .previous] : [.previous]))
+    #expect(fixture.transition.finished == [7, 7])
+    #expect(fixture.forwardCount == 0)
+  }
+
   @Test func earlyContactRenewsBeforeYieldingButDoesNotPrepareSynchronously() async {
     let fixture = Fixture()
     fixture.ready = true

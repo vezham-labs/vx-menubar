@@ -755,6 +755,13 @@ final class PreviewTransition: PreviewTransitioning {
     view.image = NSImage(cgImage: image, size: target.frame.size)
     panel.displayIfNeeded()
     panel.order(.above, relativeTo: Int(feed.window))
+    // Recheck the owner and bounds after ordering, before flushing the
+    // new surface. A window description read immediately after the flush
+    // can block input until the compositor finishes that frame.
+    guard Self.matches(target, id: feed.window) else {
+      cancel()
+      return nil
+    }
     panel.display()
     // Commit the cover before the separate Preview process receives Show.
     // A staged cover pays the refresh interval once, while fingers are moving.
@@ -763,7 +770,7 @@ final class PreviewTransition: PreviewTransitioning {
     firstRefresh = .now + .seconds(min(1.0 / 30, interval > 0 ? interval : 1.0 / 60))
     armWatchdog(for: target, id: feed.window, serial: serial)
     guard !Task.isCancelled, generation == serial, Self.enabled,
-      stillInFront(target, id: feed.window)
+      coversWindow(target, id: feed.window)
     else {
       cancel()
       return nil

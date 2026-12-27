@@ -1010,6 +1010,25 @@ In the initial wireless run the last packet of a return arrived before dismissal
 
 Preview alone showed both correct destinations for all 12 pairs and 19 mismatched counter images. Each mismatch had a correct combined image at the identical display timestamp. On ten rapid reversals one cover stayed visible through both actions, so the intermediate spread was never sampled in the combined view. On the other two it was visible. All three recordings still had gaps at 60 Hz. Shorter flashes between samples remain possible. These tests did not exercise a physical trackpad or the installed input tap. The test restored Preview’s mode and bounds and left both saved connections active.
 
+##### Preview window checks under load on 28 December 2026
+
+On the Air, a generated forward swipe reached the last deadline check 207.6 ms after lift. Link dropped it. The next swipe correctly moved back one spread from 22, landing on 20. The trace showed 145 ms spent reaching the point where Link could use the cover and a further 63 ms resolving and verifying the destination. Preview’s initial layout check ran concurrently with cover setup.
+
+A synchronous window description lookup right after flushing the cover can stall the main thread. Link now rechecks Preview’s owner, visibility and bounds immediately after ordering the cover, before the final draw and flush. It still checks which window is under the pointer after the flush. Link still checks focus and the document before acting. The watchdog and 200 ms cutoff are unchanged. A regression test splits 199, 200 and 208 ms between presentation and destination work, then checks a fresh return swipe.
+
+We compared the change with `0fc47495` on the same generated PDF. Each row covers eight pairs with a two-point pointer shift. Half reversed immediately after completion and half waited another 150 ms. Cover setup measures only newly drawn covers. The last two columns measure time from processing lift on the receiver to requesting the native page action. They exclude transport and rendering.
+
+| Input on the Air | Receiver | Median cover setup | Median request | Slowest request |
+| ---------------- | -------- | -----------------: | -------------: | --------------: |
+| Local            | Original |            96.0 ms |       108.4 ms |        191.0 ms |
+| Local            | Revised  |            48.7 ms |        86.0 ms |        136.5 ms |
+| VEZHAM-1021      | Original |            25.4 ms |        29.5 ms |         66.0 ms |
+| VEZHAM-1021      | Revised  |             2.1 ms |        25.1 ms |        115.1 ms |
+
+The median improved in both comparisons. The wireless maximum increased, so these runs do not establish a lower worst-case latency. The new code still selected pan at increased zoom, spread at Zoom to Fit, fitted page in Single Page and continuous navigation in Continuous Scroll.
+
+Including four additional immediate wireless returns, the revised receiver completed 24 of 24 page actions. All 12 pairs reached 24 and returned to 22. In seven pairs one hold covered the entire reversal. Of 332 Preview-only images, 23 showed an intermediate counter. All 23 had a correct combined image at the same display timestamp, matching across trial boundaries when the two capture callbacks fell on different sides of a return. No combined image among 343 showed a wrong counter or white page. Every pair had a recording gap at 60 Hz, so shorter artifacts remain possible. The tests used generated input over temporary authenticated LinkKit connections and an instrumented receiver. Physical finger motion and installed-app latency remain unverified.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.
