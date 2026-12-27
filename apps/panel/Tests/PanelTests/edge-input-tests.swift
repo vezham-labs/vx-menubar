@@ -221,7 +221,7 @@ private func deliveredScroll(_ samples: [ScrollPacket]) -> [ScrollPacket] {
   var delivered = [ScrollPacket]()
   let pointer = RemotePointer(
     gestures: NativeGestureReceiver(
-      pages: PreviewPageTurn(active: { nil }, background: { _ in nil }), deliver: { _ in }),
+      pages: PreviewPageTurn(active: { nil }, previewAt: { _ in nil }), deliver: { _ in }),
     bounds: { remoteArea },
     post: { if let sample = RemotePointer.scrollPacket($0) { delivered.append(sample) } })
   pointer.enter(at: 0.5, from: .full)

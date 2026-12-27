@@ -59,14 +59,17 @@ actor PreviewPage {
     return app.processIdentifier
   }
 
-  // Scroll events can target an inactive window. Check the actual window
-  // under the pointer before asking Preview about its focused document.
-  @MainActor static func background(at point: CGPoint) -> pid_t? {
+  // The frontmost app need not own the window below the pointer. Ignore
+  // our mouse-transparent transition window when the user swipes again.
+  @MainActor static func windowOwner(at point: CGPoint) -> pid_t? {
     let running = NSRunningApplication.runningApplications(
       withBundleIdentifier: "com.apple.Preview")
     guard !running.isEmpty, let screen = NSScreen.screens.first else { return nil }
     let location = CGPoint(x: point.x, y: screen.frame.maxY - point.y)
-    let number = NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0)
+    var number = NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0)
+    if number > 0, NSApp?.window(withWindowNumber: number)?.ignoresMouseEvents == true {
+      number = NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: number)
+    }
     guard let id = CGWindowID(exactly: number), id > 0,
       let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
       let pid = windows.first?[kCGWindowOwnerPID as String] as? pid_t,

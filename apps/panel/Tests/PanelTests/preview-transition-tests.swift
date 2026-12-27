@@ -293,7 +293,7 @@ import Testing
       workspace: workspace,
       now: { [weak self] in self?.time ?? .now },
       active: { [weak self] in self?.pid },
-      background: { _ in 12 },
+      previewAt: { _ in 12 },
       keepReady: { [weak self] in self?.ready == true },
       fittedWindow: { [weak self] _, point in
         guard let self else { return nil }

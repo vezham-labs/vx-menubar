@@ -186,7 +186,7 @@ final class PreviewPageTurn {
   private let transition: any PreviewTransitioning
   private let now: () -> ContinuousClock.Instant
   private let active: () -> pid_t?
-  private let background: (CGPoint) -> pid_t?
+  private let previewAt: (CGPoint) -> pid_t?
   private let navigation: @MainActor (pid_t, CGPoint) async -> PreviewNavigation
   private let keepReady: () -> Bool
   private let fittedWindow: @MainActor (pid_t, CGPoint?) async -> PreviewTransition.Target?
@@ -205,7 +205,7 @@ final class PreviewPageTurn {
     workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
     now: @escaping () -> ContinuousClock.Instant = { .now },
     active: @escaping () -> pid_t? = { PreviewPage.active },
-    background: @escaping (CGPoint) -> pid_t? = { PreviewPage.background(at: $0) },
+    previewAt: @escaping (CGPoint) -> pid_t? = { PreviewPage.windowOwner(at: $0) },
     keepReady: @escaping () -> Bool = {
       UserDefaults.standard.bool(forKey: PreviewTransition.readyKey)
     },
@@ -221,7 +221,7 @@ final class PreviewPageTurn {
     self.transition = transition
     self.now = now
     self.active = active
-    self.background = background
+    self.previewAt = previewAt
     self.navigation = navigation
   }
 
@@ -353,14 +353,15 @@ final class PreviewPageTurn {
         old.lift.record(at: time)
       }
       contact = nil
-      let front = active()
-      guard let pid = front ?? background(point), queue.count < 3 else {
+      // A nonactivating window can receive the entire scroll while Preview
+      // keeps focus. Do not hold that stream behind Preview's layout probe.
+      guard queue.count < 3, let pid = previewAt(point) else {
         forward()
         return
       }
       let next = Contact(pid, point, turn)
-      next.background = front == nil
-      if front != nil { transition.locate(pid: pid, at: point) }
+      next.background = active() != pid
+      if !next.background { transition.locate(pid: pid, at: point) }
       contact = next
       queue.append(next)
     }
@@ -540,7 +541,7 @@ final class PreviewPageTurn {
   }
 
   private func targetsPreview(_ item: Contact) -> Bool {
-    item.background ? background(item.point) == item.pid : active() == item.pid
+    item.background ? previewAt(item.point) == item.pid : active() == item.pid
   }
 
   private func valid(_ item: Contact) -> Bool {
@@ -731,7 +732,10 @@ final class PreviewPageTurn {
     // A pointer rest still waits for its dwell, and neither path prepares
     // pixels before the asynchronous layout check.
     let contactPID = delay == .zero ? active() : nil
-    if let contactPID { transition.locate(pid: contactPID, at: point) }
+    if let contactPID {
+      guard previewAt(point) == contactPID else { return }
+      transition.locate(pid: contactPID, at: point)
+    }
     dwell = Task { [weak self] in
       if delay > .zero {
         do { try await Task.sleep(for: delay) } catch { return }
@@ -742,6 +746,7 @@ final class PreviewPageTurn {
       if delay == .zero {
         guard contactPID == pid else { return }
       } else {
+        guard self.previewAt(point) == pid else { return }
         self.transition.locate(pid: pid, at: point)
       }
       // Verify the actual contact point and carry the selected page into

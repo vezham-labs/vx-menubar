@@ -369,7 +369,8 @@ import Testing
   @Test func twoSwipesInOneBatchDeliverOrderedNativeEventsWithoutRawScroll() async throws {
     var swipes = [CGEvent]()
     var scrolls = [CGEvent]()
-    let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .page })
+    let pages = PreviewPageTurn(
+      now: { start }, active: { 12 }, previewAt: { _ in 12 }, navigation: { _, _ in .page })
     let gestures = NativeGestureReceiver(pages: pages, deliver: { swipes.append($0) })
     let pointer = RemotePointer(
       gestures: gestures, bounds: { CGRect(x: 0, y: 0, width: 400, height: 301) },
@@ -405,7 +406,7 @@ import Testing
       var time = start
       var swipes = [CGEvent]()
       let pages = PreviewPageTurn(
-        now: { time }, active: { 12 }, navigation: { _, _ in .fittedPage })
+        now: { time }, active: { 12 }, previewAt: { _ in 12 }, navigation: { _, _ in .fittedPage })
       let receiver = NativeGestureReceiver(
         pages: pages, isPreview: { true }, deliver: { swipes.append($0) })
       let paired = try nativeSwipe(vertical ? (delta < 0 ? 2 : 1) : (delta < 0 ? 4 : 8))
@@ -443,7 +444,7 @@ import Testing
     ] {
       var time = start
       let pages = PreviewPageTurn(
-        now: { time }, active: { 12 }, navigation: { _, _ in .fittedPage })
+        now: { time }, active: { 12 }, previewAt: { _ in 12 }, navigation: { _, _ in .fittedPage })
       let receiver = NativeGestureReceiver(
         pages: pages, deliver: { _ in Issue.record("Unexpected page turn") })
       for packet in [
@@ -466,6 +467,7 @@ import Testing
 
     lazy var pages = PreviewPageTurn(
       now: { [weak self] in self?.time ?? .now }, active: { [weak self] in self?.owner },
+      previewAt: { _ in 12 },
       navigation: { [weak self] _, _ in
         .spread { [weak self] direction, _ in
           guard let self else { return false }
@@ -639,7 +641,7 @@ import Testing
       var owner: pid_t? = 12
       var selections = [PreviewSwipe.Direction?]()
       let pages = PreviewPageTurn(
-        active: { nil }, background: { _ in owner },
+        active: { nil }, previewAt: { _ in owner },
         navigation: { _, _ in
           .spread { direction, _ in
             selections.append(direction)
@@ -704,7 +706,7 @@ import Testing
     ]
     for (horizontal, route) in routes {
       let pages = PreviewPageTurn(
-        now: { start }, active: { 12 }, navigation: { _, _ in route })
+        now: { start }, active: { 12 }, previewAt: { _ in 12 }, navigation: { _, _ in route })
       var sent = [CGEvent]()
       let receiver = NativeGestureReceiver(
         pages: pages, isPreview: { true },
@@ -865,7 +867,8 @@ import Testing
   }
 
   @Test func liftMotionRemainsOneOriginalPacketWhenZoomed() async {
-    let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .scroll })
+    let pages = PreviewPageTurn(
+      now: { start }, active: { 12 }, previewAt: { _ in 12 }, navigation: { _, _ in .scroll })
     let pan = [
       ScrollPacket(x: 0, y: 0, phase: 1),
       ScrollPacket(x: 3, y: -95, phase: 4),
@@ -971,7 +974,8 @@ import Testing
 
   @Test(arguments: [false, true], [Int64(4), Int64(8)])
   func secondTerminatorWithMotionStaysInThePan(resolved: Bool, phase: Int64) async {
-    let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .scroll })
+    let pages = PreviewPageTurn(
+      now: { start }, active: { 12 }, previewAt: { _ in 12 }, navigation: { _, _ in .scroll })
     var sent = [ScrollPacket]()
     let pointer = RemotePointer(
       gestures: NativeGestureReceiver(
@@ -993,7 +997,8 @@ import Testing
   }
 
   @Test func lateScrollChangesStayBeforeBufferedLiftAndMomentum() async {
-    let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .scroll })
+    let pages = PreviewPageTurn(
+      now: { start }, active: { 12 }, previewAt: { _ in 12 }, navigation: { _, _ in .scroll })
     var sent = [CGEvent]()
     let pointer = RemotePointer(
       gestures: NativeGestureReceiver(
@@ -1017,7 +1022,8 @@ import Testing
   }
 
   @Test func lateScrollChangePreservesDeliveredPansAndIndependentWheelInput() async {
-    let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .scroll })
+    let pages = PreviewPageTurn(
+      now: { start }, active: { 12 }, previewAt: { _ in 12 }, navigation: { _, _ in .scroll })
     var sent = [Int]()
     func scroll(_ x: Int, phase: Int64) {
       pages.observe(
@@ -1042,7 +1048,7 @@ import Testing
       var time = start
       var turns = 0
       let pages = PreviewPageTurn(
-        now: { time }, active: { 12 }, navigation: { _, _ in .fittedPage })
+        now: { time }, active: { 12 }, previewAt: { _ in 12 }, navigation: { _, _ in .fittedPage })
       var sent = [CGEvent]()
       let pointer = RemotePointer(
         gestures: NativeGestureReceiver(pages: pages, deliver: { _ in turns += 1 }),
@@ -1062,7 +1068,8 @@ import Testing
   }
 
   @Test func smallSidewaysDriftDoesNotClaimAVerticalPan() async {
-    let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .page })
+    let pages = PreviewPageTurn(
+      now: { start }, active: { 12 }, previewAt: { _ in 12 }, navigation: { _, _ in .page })
     let receiver = NativeGestureReceiver(
       pages: pages, deliver: { _ in Issue.record("Turned a page") })
     let pan = [
@@ -1096,7 +1103,8 @@ import Testing
     let progress = Progress()
     progress.writable = false
     let pages = PreviewPageTurn(
-      now: { start }, active: { 12 }, navigation: { _, _ in .continuous(progress.record) })
+      now: { start }, active: { 12 }, previewAt: { _ in 12 },
+      navigation: { _, _ in .continuous(progress.record) })
     let receiver = NativeGestureReceiver(
       pages: pages, deliver: { _ in Issue.record("Turned a page") })
     let pan = [
@@ -1117,7 +1125,8 @@ import Testing
   @Test func verticalPanWaitsForThePreviousFlickToSettle() async {
     let progress = Progress()
     let pages = PreviewPageTurn(
-      now: { start }, active: { 12 }, navigation: { _, _ in .continuous(progress.record) })
+      now: { start }, active: { 12 }, previewAt: { _ in 12 },
+      navigation: { _, _ in .continuous(progress.record) })
     let receiver = NativeGestureReceiver(
       pages: pages, deliver: { _ in Issue.record("Turned twice") })
     let pan = [
@@ -1144,7 +1153,8 @@ import Testing
     for sign in [1, -1] {
       let progress = Progress()
       let pages = PreviewPageTurn(
-        now: { start }, active: { 12 }, navigation: { _, _ in .continuous(progress.record) })
+        now: { start }, active: { 12 }, previewAt: { _ in 12 },
+        navigation: { _, _ in .continuous(progress.record) })
       let receiver = NativeGestureReceiver(
         pages: pages, isPreview: { true },
         deliver: { _ in Issue.record("Continuous scroll also delivered a discrete swipe") })
@@ -1179,7 +1189,8 @@ import Testing
     for cancelled in [false, true] {
       let progress = Progress()
       let pages = PreviewPageTurn(
-        now: { start }, active: { 12 }, navigation: { _, _ in .continuous(progress.record) })
+        now: { start }, active: { 12 }, previewAt: { _ in 12 },
+        navigation: { _, _ in .continuous(progress.record) })
       let receiver = NativeGestureReceiver(
         pages: pages, deliver: { _ in Issue.record("Turned a cancelled page") })
       receiver.scroll(ScrollPacket(x: -120, y: 0, phase: 1), at: point)
@@ -1204,7 +1215,8 @@ import Testing
       for during in [true, false] {
         var output = [CGEvent]()
         let pages = PreviewPageTurn(
-          now: { start }, active: { 12 }, navigation: { _, _ in fits ? .page : .scroll })
+          now: { start }, active: { 12 }, previewAt: { _ in 12 },
+          navigation: { _, _ in fits ? .page : .scroll })
         let receiver = NativeGestureReceiver(
           pages: pages, isPreview: { true }, deliver: { output.append($0) })
         receiver.scroll(ScrollPacket(x: -150, y: 0, phase: 1), at: point)
@@ -1217,10 +1229,48 @@ import Testing
     }
   }
 
+  @Test(arguments: [false, true])
+  func scrollOverAnotherAppBypassesForegroundPreview(vertical: Bool) async {
+    for drift: CGFloat in [5, 6] {
+      var time = start
+      var forwarded: [ScrollPacket] = []
+      var queries = 0
+      let pages = PreviewPageTurn(
+        now: { time }, active: { 12 }, previewAt: { _ in nil },
+        navigation: { _, _ in
+          queries += 1
+          return .scroll
+        })
+      func motion(_ distance: Int, _ phase: Int64, _ momentum: Int64 = 0) -> ScrollPacket {
+        ScrollPacket(
+          x: vertical ? 0 : distance, y: vertical ? distance : 0, phase: phase, momentum: momentum)
+      }
+      let packets = [
+        motion(0, 128), motion(0, 8), motion(0, 1), motion(-39, 2), motion(-41, 4),
+        motion(-7, 0, 1), motion(-3, 0, 2), motion(0, 0, 3),
+      ]
+      for packet in packets {
+        pages.observe(
+          packet, at: point, forward: { forwarded.append($0) },
+          turn: { _ in Issue.record("Turned a Preview page over another app") })
+      }
+      // The pan must already be in macOS before a drift or an expired
+      // page action could discard buffered packets.
+      #expect(forwarded == packets)
+      time += .milliseconds(200)
+      let pending = pages.pending
+      pages.moved(to: CGPoint(x: point.x + drift, y: point.y))
+      await pending?.value
+      #expect(queries == 0)
+      #expect(forwarded == packets)
+      pages.cancel()
+    }
+  }
+
   @Test func slowLayoutCheckDropsAnExpiredTurn() async {
     var time = start
     let pages = PreviewPageTurn(
-      now: { time }, active: { 12 },
+      now: { time }, active: { 12 }, previewAt: { _ in 12 },
       navigation: { _, _ in
         time += .milliseconds(201)
         return .page
@@ -1239,7 +1289,8 @@ import Testing
   @Test func smallLiftOffDriftDoesNotCancelPendingInput() async {
     for delta: CGFloat in [1, 4, 20] {
       var deliveries = 0
-      let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .page })
+      let pages = PreviewPageTurn(
+        now: { start }, active: { 12 }, previewAt: { _ in 12 }, navigation: { _, _ in .page })
       let receiver = NativeGestureReceiver(pages: pages, deliver: { _ in deliveries += 1 })
       receiver.scroll(ScrollPacket(x: -150, y: 0, phase: 1), at: point)
       receiver.scroll(ScrollPacket(x: 0, y: 0, phase: 4), at: point)
@@ -1253,7 +1304,8 @@ import Testing
     for interrupt in [true, false] {
       var output = [CGEvent]()
       var front: pid_t? = 12
-      let pages = PreviewPageTurn(now: { start }, active: { front }, navigation: { _, _ in .page })
+      let pages = PreviewPageTurn(
+        now: { start }, active: { front }, previewAt: { _ in 12 }, navigation: { _, _ in .page })
       let receiver = NativeGestureReceiver(pages: pages, deliver: { output.append($0) })
       receiver.scroll(ScrollPacket(x: -150, y: 0, phase: 1), at: point)
       receiver.scroll(ScrollPacket(x: 0, y: 0, phase: 4), at: point)
