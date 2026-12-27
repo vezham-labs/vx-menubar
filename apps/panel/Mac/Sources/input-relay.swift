@@ -240,7 +240,7 @@ final class InputRelay {
     changed()
   }
 
-  func receive(_ message: Message, from id: UUID) {
+  func receive(_ message: Message, from id: UUID, previewRequests: Set<UUID> = []) {
     if case .enter(let fraction, let edge) = message {
       if receiving == id {
         log.notice("Receiver released stale session after duplicate entry")
@@ -263,6 +263,9 @@ final class InputRelay {
       if target.active {
         log.notice("Receiver accepted entry")
         receiving = id
+        // vx-bot/NOTE: Standby may have been prepared for a different Mac.
+        // Recheck the accepted sender before the next input packet arrives.
+        refreshPreview(requests: previewRequests, localSecure: secureInput())
         changed()
       } else {
         log.notice("Receiver rejected entry because its display was unavailable")

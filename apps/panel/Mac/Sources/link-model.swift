@@ -708,7 +708,7 @@ final class LinkModel: ObservableObject {
         configureInput()
         return
       }
-      relay.receive(message, from: id)
+      relay.receive(message, from: id, previewRequests: inputRequests)
     default: break
     }
   }

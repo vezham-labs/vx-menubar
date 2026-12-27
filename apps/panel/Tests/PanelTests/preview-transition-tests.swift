@@ -152,6 +152,35 @@ import Testing
     #expect(frames.image() == nil)
   }
 
+  @Test(arguments: [false, true])
+  func aSelectionChangeRecoversBeforeTheFirstTurn(stillArrived: Bool) throws {
+    let context = try #require(
+      CGContext(
+        data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let image = try #require(context.makeImage())
+    let frames = PreviewFrames()
+    frames.checkSelection(22)
+    frames.checkSelection(22)
+    #expect(!frames.needsRecovery)
+    if stillArrived { frames.supplyIfEmpty(image, page: 22) }
+    frames.checkSelection(24)
+    frames.supplyIfEmpty(image, page: 22)
+    #expect(frames.needsRecovery && frames.image() == nil)
+    frames.supplyIfEmpty(image, page: 24)
+    frames.checkSelection(24)
+    frames.supplyIfEmpty(image, page: 22)
+    #expect(frames.image() === image && !frames.needsRecovery)
+    frames.discard(stop: false)
+    frames.supplyIfEmpty(image, page: 26)
+    frames.checkSelection(26)
+    #expect(frames.image() === image && !frames.needsRecovery)
+    frames.discard(stop: true)
+    frames.checkSelection(26)
+    #expect(!frames.needsRecovery && frames.image() == nil)
+  }
+
   @Test func aNewWindowCanUseAFreshStillBeforeTheStreamStarts() throws {
     let context = try #require(
       CGContext(
@@ -168,7 +197,11 @@ import Testing
     resumed.checkSelection(19)
     #expect(resumed.image() === still)
     resumed.checkSelection(17)
-    #expect(resumed.image() == nil && resumed.needsFrame)
+    #expect(resumed.image() == nil && resumed.needsRecovery)
+    let untagged = PreviewFrames()
+    untagged.checkSelection(19)
+    untagged.supplyIfEmpty(still)
+    #expect(untagged.image() == nil && untagged.needsRecovery)
   }
 
   @Test func coordinatesRespectRetinaAndDisplaysAboveOrBelowThePrimary() throws {
@@ -443,6 +476,31 @@ import Testing
       #expect(fixture.transition.prepared == (scenario == .fitted ? [expected] : []))
       #expect(fixture.transition.presented.isEmpty && fixture.selected.isEmpty)
     }
+  }
+
+  @Test(arguments: KeyboardLock.allCases)
+  func entryRechecksStandbyBeforeTheNextPoll(_ lock: KeyboardLock) async {
+    let fixture = Fixture()
+    fixture.ready = true
+    let relay = fixture.relay
+    let allowed = UUID()
+    let entering = UUID()
+    let requests: Set<UUID> = [allowed, entering]
+    relay.configure(routes: [], hosts: requests, mediaKeys: false)
+    defer { relay.stop() }
+    relay.updateKeyboard(localSecure: false, securePeers: lock.remote ? [entering] : [])
+    relay.refreshPreview(requests: requests, localSecure: false)
+    await fixture.pages.checking?.value
+    #expect(fixture.transition.prepared == [fixture.target])
+    relay.secureInput = { lock.local }
+    relay.receive(.enter(0.5, .full), from: entering, previewRequests: requests)
+    #expect(relay.receiving == entering && fixture.transition.cancellations == 1)
+    relay.receive(.leave(0.5), from: entering)
+    relay.secureInput = { false }
+    relay.receive(.enter(0.5, .full), from: allowed, previewRequests: requests)
+    await fixture.pages.checking?.value
+    #expect(relay.receiving == allowed && fixture.transition.prepared.count == 2)
+    #expect(fixture.selected.isEmpty && fixture.transition.presented.isEmpty)
   }
 
   @Test func preparingBeforeContactRequiresBothSettingsAndAnEligibleSender() async {

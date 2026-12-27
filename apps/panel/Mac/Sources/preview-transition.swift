@@ -33,12 +33,19 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
     }
   }
 
+  private func invalidateLocked() {
+    latest = nil
+    still = nil
+    stillPage = nil
+    since = mach_absolute_time()
+  }
+
   func discard(stop: Bool) {
     lock.withLock {
-      latest = nil
-      still = nil
-      stillPage = nil
-      since = mach_absolute_time()
+      invalidateLocked()
+      // The next complete frame can belong to the new spread before
+      // the first post-turn selection check runs.
+      selection = nil
       if stop { accepting = false }
     }
   }
@@ -55,22 +62,27 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
   // when the user selects the right page. Never hold that old counter.
   func checkSelection(_ page: Int?) {
     lock.withLock {
-      guard let page else { return }
-      selection = page
-      if still != nil, stillPage != page {
-        still = nil
-        self.stillPage = nil
+      guard accepting, let page else { return }
+      // vx-bot/NOTE: The selection can change before the first hold, even
+      // while its still is in flight. Reject older stream ticks and let
+      // the next standby poll refill the slot if the stream stays idle.
+      if (selection != nil && selection != page) || (still != nil && stillPage != page) {
+        invalidateLocked()
       }
+      selection = page
     }
   }
 
   func supplyIfEmpty(_ image: CGImage, page: Int? = nil) {
     lock.withLock {
-      if let selection, page != selection { return }
-      if accepting, latest == nil, still == nil {
-        still = image
-        stillPage = page
+      guard accepting, latest == nil, still == nil else { return }
+      if let selection, page != selection {
+        // An untagged capture can lose the race to the first verified selection.
+        if since == 0 { invalidateLocked() }
+        return
       }
+      still = image
+      stillPage = page
     }
   }
 

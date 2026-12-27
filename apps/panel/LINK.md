@@ -430,6 +430,16 @@ The first short contact exposed a counter mismatch in every recording. In the la
 
 The display-linked recorder used a `CAMetalDisplayLink` requesting 60 Hz and a one-frame latency. The median interval between marker presentations stayed at 33.3 ms. No sampled page turned white and every measured turn ended with the expected counter. All 32 counter changes spanned gaps in the 60 Hz timeline. The tests replayed input locally. They do not verify a new installed build, the physical trackpad or end-to-end wireless latency.
 
+##### Reconnection and startup frame recovery on 27 December 2026
+
+The installed Air and VEZHAM-1021 kept the same established Wi-Fi socket across 60 one-second samples after the interruption. Traffic increased in both directions. The Air recorded no new TCP retransmissions and 82 duplicate received bytes. The median of the smoothed round-trip estimates was 47.9 ms, with a range of 24.7–63.5 ms. These socket samples include idle time. Secure Input remained active, so the check did not include typing or sending files.
+
+The receiver checks standby eligibility again when it accepts a sender. If the selected page changes before the first turn, the next eligible poll can refill an empty slot even when the stream emits only idle updates. Tests cover selection changes before and after the startup still arrives, a late untagged still, and a new frame arriving before the post-turn selection check.
+
+We compared two ScreenCaptureKit screenshot calls with a display filter restricted to the test window and a desktop-independent filter for the same window. Each of the four combinations captured the fitted spread six times. All 24 images measured 2100 × 1488 pixels and matched the sampled title and page regions. Median capture times ranged from 134.5 to 148 ms. Even the fastest sample took 96 ms. The receiver reserves 50 ms of the 145 ms capture budget for presentation and keeps the 200 ms limit on starting a page request after lift.
+
+A separate local replay on the Air reached all eight destinations. Requests started 40–93 ms after lift. Four of 335 images showed the wrong counter, all on the first turn after expiry. No sampled pages went white. All eight changes spanned recording gaps at 60 Hz. Standby was off during replay, so this tests page handling under Secure Input. It cannot establish the effect of the standby fix on a live wireless session.
+
 ##### Zoomed panning control
 
 The receiving Air zoomed the test PDF from a page width of 424.5 to 779.2 points. Four generated pans requested −95 and +95 points vertically, then −95 and +95 horizontally. A temporary read-only observer saw Panel deliver all four begin, movement and end sequences at the test window. Fresh measurements of the same page after each pan gave 0, +95, 0 and +95 points. Direct replay of the same three-event bursts in Preview on the Air, without the sender or wireless transport, produced the identical sequence. Both runs kept the same page number, restored the original page width and returned to Continuous Scroll.
