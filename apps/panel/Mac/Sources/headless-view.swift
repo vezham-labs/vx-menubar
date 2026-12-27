@@ -41,12 +41,14 @@ struct HeadlessControl: View {
             set: { access.setAutomatic(peer.id, $0) }
           )
         ).controlSize(.small).toggleStyle(.switch)
+        Button("Open Screen Sharing") { access.openScreenSharing(peer.id) }
+          .buttonStyle(.glass).disabled(access.busy.contains(peer.id))
         HStack {
           if access.busy.contains(peer.id) {
             ProgressView().controlSize(.small)
             Button("Cancel") { access.cancel(peer.id) }.buttonStyle(.glass)
           } else {
-            Button(access.recovery.contains(peer.id) ? "Retry" : "Open Screen Sharing") {
+            Button(access.recovery.contains(peer.id) ? "Retry" : "Unlock & Connect") {
               access.connect(peer.id)
             }.buttonStyle(.glass)
           }
@@ -56,6 +58,9 @@ struct HeadlessControl: View {
         }
       }
       if let message = access.messages[peer.id] { Text(message).supporting() }
+      if access.unverifiedSharing.contains(peer.id) {
+        Button("Open Screen Sharing App…") { access.openSharingApp(peer.id) }.buttonStyle(.glass)
+      }
     }
   }
 }

@@ -204,12 +204,14 @@ Pair the Macs first. Keep both copies of Panel active during setup. After setup,
 1. On the remote Apple silicon Mac running macOS 26 or later, enable **Remote Login** and **Screen Sharing** in **System Settings → General → Sharing** for the account you intend to use. Keep FileVault on. Use a local network available during startup.
 2. On that Mac, open **Panel Settings → Link** and find the controlling Mac. Under **Headless Access → Set Up**, expand **Set up this Mac for remote access** and choose **Send Setup Details**.
 3. On the controlling Mac, open **Link → Headless Access → Set Up** for the remote Mac. Compare the account, hostname and full fingerprint on both screens. Only confirm if they match. The offer expires after five minutes or on disconnect.
-4. Enter the remote account password in Panel on the controlling Mac. Choose **Standard** for the physical desktop. Save with **Connect after restart** enabled to watch for FileVault, or leave it off and use **Open Screen Sharing** manually. Saving verifies SSH identity and Screen Sharing availability. The password itself is first used at unlock.
+4. Enter the remote account password in Panel on the controlling Mac. Choose **Standard** for the physical desktop. Save with **Connect after restart** enabled to watch for FileVault, or leave it off and use **Unlock & Connect** manually. Saving verifies SSH identity and Screen Sharing availability. The password itself is first used at unlock.
 5. After a restart, approve a verified FileVault prompt with Touch ID or the controlling Mac’s login password. Panel waits up to two minutes for the desktop service and checks the responding Mac again.
 6. If Apple’s Screen Sharing asks you to authenticate, use the remote account. Choose **Remember password** to save the connection in Apple’s Keychain. A hostname, a scoped IPv6 address and a changed network interface may each require a separate first sign-in.
 7. Sign in manually at the remote lock screen. Panel never types into this screen.
 
 **Sharing type** is per Mac. **Standard** is the default. **High Performance** requests one virtual display where supported. **Ask Every Time** leaves the choice to Apple. macOS can ignore the undocumented Screen Sharing URL options.
+
+If Link is offline and the Mac has reached its login screen, choose **Link → Headless Access → Open Screen Sharing**. Panel checks live IPv4 and IPv6 routes and verifies the saved Mac before opening Apple’s Screen Sharing app. This action leaves your saved password untouched. If only Screen Sharing responds, **Open Screen Sharing App…** opens the app without a destination. Confirm the Mac’s identity yourself before connecting. If FileVault is still locked, use **Unlock & Connect** first. Both paths need a working network.
 
 **Retry** obtains a fresh challenge after an expired prompt. **Sign In Once** lets you explicitly enter the remote account password for one verified SSH sign-in when the automatic path is unavailable. It leaves the saved password alone. If the fingerprint changes, verify the Mac independently before removing and setting up its login again.
 

@@ -7,6 +7,8 @@ import SwiftUI
 @MainActor
 final class HeadlessAccess: ObservableObject {
   private static let logger = Logger(subsystem: "app.vezham.panel", category: "Headless")
+  private static let sharingApp = URL(
+    fileURLWithPath: "/System/Applications/Utilities/Screen Sharing.app")
   private static let storageKey = "panel.link.headless"
   private let defaults: UserDefaults
   @Published private(set) var saved: [UUID: HeadlessMac]
@@ -15,6 +17,7 @@ final class HeadlessAccess: ObservableObject {
   private var enabled = Set<UUID>()
   @Published private(set) var online = Set<UUID>()
   @Published private(set) var offers = [UUID: HeadlessIdentity]()
+  @Published private(set) var unverifiedSharing = Set<UUID>()
   @Published private(set) var recovery = Set<UUID>()
   var sendDetails: (UUID, HeadlessIdentity) -> Void = { _, _ in }
   private var offerTimers = [UUID: Task<Void, Never>]()
@@ -226,6 +229,7 @@ final class HeadlessAccess: ObservableObject {
 
   func cancel(_ id: UUID) {
     pendingChecks.remove(id)
+    unverifiedSharing.remove(id)
     recovery.remove(id)
     if busy.contains(id) { dismissed.insert(id) }
     approvals.removeValue(forKey: id)?.invalidate()
@@ -240,6 +244,7 @@ final class HeadlessAccess: ObservableObject {
     guard let mac = saved[id], mac.id == id, mac.automatic, enabled.contains(id),
       !busy.contains(id), !dismissed.contains(id)
     else { return }
+    unverifiedSharing.remove(id)
     guard connected else {
       messages[id] = "Waiting for the local network…"
       return
@@ -278,6 +283,85 @@ final class HeadlessAccess: ObservableObject {
       }
       self?.pendingChecks.remove(id)
       self?.jobs[id] = nil
+    }
+  }
+
+  // vx-bot/NOTE: A running desktop may be reachable before Link comes back.
+  // This button never starts a FileVault login or reads the saved password.
+  func openScreenSharing(_ id: UUID) {
+    guard let mac = saved[id], mac.id == id, enabled.contains(id), !busy.contains(id) else {
+      return
+    }
+    let recovering = recovery.contains(id)
+    cancel(id)
+    if recovering { recovery.insert(id) }
+    busy.insert(id)
+    messages[id] = "Checking Screen Sharing on \(mac.host)…"
+    jobs[id] = Task { [weak self] in
+      guard let self, !Task.isCancelled else { return }
+      do {
+        let routes = await SharingService.routes(mac.host)
+        let result = try await HeadlessStartup.checkSharing(
+          routes: SharingService.ordered(routes, for: mac), fingerprint: mac.fingerprint,
+          probe: { try await LoginSSH.check(mac, route: $0) })
+        try Task.checkCancellation()
+        switch result {
+        case .verified(let route):
+          try await openVerifiedDesktop(mac, route: route)
+          recovery.remove(id)
+        case .offline:
+          messages[id] =
+            "Screen Sharing isn’t responding. Check Wi-Fi, unlock FileVault if needed and check that Screen Sharing is on."
+        case .locked:
+          messages[id] = "Unlock FileVault before opening Screen Sharing."
+        case .unverified:
+          unverifiedSharing.insert(id)
+          messages[id] =
+            "Screen Sharing responded, but Remote Login couldn’t verify this Mac. Only connect manually if you can confirm its identity."
+        }
+      } catch {
+        guard !Task.isCancelled else { return }
+        if error as? HeadlessError == .identity {
+          dismissed.insert(id)
+          recovery.remove(id)
+        }
+        messages[id] =
+          (error as? HeadlessError)?.localizedDescription ?? "Couldn’t open Screen Sharing."
+      }
+      busy.remove(id)
+      jobs[id] = nil
+    }
+  }
+
+  func openSharingApp(_ id: UUID) {
+    guard enabled.contains(id), unverifiedSharing.contains(id), !busy.contains(id) else { return }
+    // vx-bot/NOTE: Never pass a destination or account without a verified host key.
+    if !NSWorkspace.shared.open(Self.sharingApp) {
+      messages[id] = "Couldn’t open the Screen Sharing app."
+    }
+  }
+
+  private func openVerifiedDesktop(_ mac: HeadlessMac, route: SharingRoute) async throws {
+    let id = mac.id
+    guard let url = route.url(for: mac) else { throw HeadlessError.address }
+    if case .ipv6 = route {
+      Self.logger.notice("Screen Sharing verified on IPv6")
+    } else {
+      Self.logger.notice("Screen Sharing verified on IPv4")
+    }
+    _ = try await NSWorkspace.shared.open(
+      [url], withApplicationAt: Self.sharingApp, configuration: NSWorkspace.OpenConfiguration())
+    Self.logger.notice("Opened native Screen Sharing")
+    try Task.checkCancellation()
+    if let current = saved[id], current.binding == mac.binding {
+      let host = route.sharingHost(for: mac)
+      if current.lastSharingHost != host {
+        saved[id]?.lastSharingHost = host
+        persist()
+        messages[id] = "If Screen Sharing asks, choose Remember password for this address."
+      } else {
+        messages[id] = "Screen Sharing opened"
+      }
     }
   }
 
@@ -331,27 +415,7 @@ final class HeadlessAccess: ObservableObject {
           })
         try Task.checkCancellation()
         recovery.remove(id)
-        guard let url = route.url(for: mac) else { throw HeadlessError.address }
-        if case .ipv6 = route {
-          Self.logger.notice("Screen Sharing verified on IPv6")
-        } else {
-          Self.logger.notice("Screen Sharing verified on IPv4")
-        }
-        let app = URL(fileURLWithPath: "/System/Applications/Utilities/Screen Sharing.app")
-        _ = try await NSWorkspace.shared.open(
-          [url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
-        Self.logger.notice("Opened native Screen Sharing")
-        try Task.checkCancellation()
-        if let current = saved[id], current.binding == mac.binding {
-          let host = route.sharingHost(for: mac)
-          if current.lastSharingHost != host {
-            saved[id]?.lastSharingHost = host
-            persist()
-            messages[id] = "If Screen Sharing asks, choose Remember password for this address."
-          } else {
-            messages[id] = "Screen Sharing opened"
-          }
-        }
+        try await openVerifiedDesktop(mac, route: route)
       } catch {
         if !Task.isCancelled {
           Self.logger.error("Headless connection stopped")
@@ -440,6 +504,32 @@ enum HeadlessStartup {
     return nil
   }
 
+  enum SharingCheck: Equatable {
+    case verified(SharingRoute)
+    case offline, locked, unverified
+  }
+
+  static func checkSharing(
+    routes: [SharingRoute], fingerprint: String,
+    probe: (SharingRoute) async throws -> LoginProbe, expired: () -> Bool = { false }
+  ) async throws -> SharingCheck {
+    try Task.checkCancellation()
+    var result: SharingCheck = routes.isEmpty ? .offline : .unverified
+    for route in routes {
+      if expired() { break }
+      do {
+        let state = try await probe(route)
+        try Task.checkCancellation()
+        guard state.fingerprint == fingerprint else { throw HeadlessError.identity }
+        if !state.locked { return .verified(route) }
+        result = .locked
+      } catch HeadlessError.unavailable {
+        try Task.checkCancellation()
+      }
+    }
+    return result
+  }
+
   @discardableResult
   static func waitForDesktop(
     detected initial: LoginProbe, fingerprint: String,
@@ -464,18 +554,10 @@ enum HeadlessStartup {
     var awaitingFirstCheck = !initial.locked
     while now() < deadline {
       try Task.checkCancellation()
-      for route in await ready() {
-        try Task.checkCancellation()
-        guard now() < deadline else { break }
-        do {
-          let state = try await probe(route)
-          try Task.checkCancellation()
-          guard state.fingerprint == fingerprint else { throw HeadlessError.identity }
-          if !state.locked && now() < deadline { return route }
-        } catch HeadlessError.unavailable {
-          // During startup the sharing service and SSH may return in either order.
-        }
-      }
+      let result = try await checkSharing(
+        routes: await ready(), fingerprint: fingerprint, probe: probe,
+        expired: { now() >= deadline })
+      if case .verified(let route) = result, now() < deadline { return route }
       try Task.checkCancellation()
       // Some Macs show the FileVault banner only on the first SSH connection.
       // Offer manual recovery while keeping the full desktop startup window.

@@ -73,18 +73,25 @@ private let accepted =
   defaults.set(try JSONEncoder().encode([peer.id: mac]), forKey: "panel.link.headless")
   let access = HeadlessAccess(defaults: defaults)
   access.connect(peer.id)
+  access.openScreenSharing(peer.id)
   #expect(access.busy.isEmpty)
   access.update(peers: [peer], online: [], active: true)
+  access.openScreenSharing(peer.id)
+  #expect(access.busy == [peer.id])
+  access.cancel(peer.id)
+  #expect(access.busy.isEmpty)
   access.connect(peer.id)
   #expect(access.busy == [peer.id])
   access.update(peers: [peer], online: [], active: false)
   #expect(access.busy.isEmpty)
   access.connect(peer.id)
+  access.openScreenSharing(peer.id)
   #expect(access.busy.isEmpty)
   var disabled = peer
   disabled.enabled = false
   access.update(peers: [disabled], online: [], active: true)
   access.connect(peer.id)
+  access.openScreenSharing(peer.id)
   #expect(access.busy.isEmpty)
   access.setAutomatic(peer.id, true)
   #expect(HeadlessAccess(defaults: defaults).saved[peer.id]?.automatic == true)
@@ -357,6 +364,55 @@ private let accepted =
   #expect(throws: HeadlessError.address) {
     try LoginSSH.arguments(host: mac.host, user: mac.user, unlock: true, route: scoped)
   }
+}
+
+@Test @MainActor func headlessManualSharingVerifiesScopedIPv6WhenIPv4Stalls() async throws {
+  let scoped = SharingRoute.ipv6(try #require(IPv6Address("fe80::1%lo0")))
+  var tried = [SharingRoute]()
+  let result = try await HeadlessStartup.checkSharing(
+    routes: [exampleRoute, scoped], fingerprint: examplePin,
+    probe: { route in
+      tried.append(route)
+      if route == exampleRoute { throw HeadlessError.unavailable }
+      return LoginProbe(fingerprint: examplePin, locked: false)
+    })
+  #expect(result == .verified(scoped))
+  #expect(tried == [exampleRoute, scoped])
+}
+
+@Test @MainActor func headlessManualSharingSeparatesOfflineLockedAndUnverifiedHosts() async throws {
+  let offline = try await HeadlessStartup.checkSharing(
+    routes: [], fingerprint: examplePin,
+    probe: { _ in
+      Issue.record("No Screen Sharing response to verify")
+      throw HeadlessError.unavailable
+    })
+  #expect(offline == .offline)
+  let locked = try await HeadlessStartup.checkSharing(
+    routes: [exampleRoute], fingerprint: examplePin,
+    probe: { _ in LoginProbe(fingerprint: examplePin, locked: true) })
+  #expect(locked == .locked)
+  let noSSH = try await HeadlessStartup.checkSharing(
+    routes: [exampleRoute], fingerprint: examplePin,
+    probe: { _ in throw HeadlessError.unavailable })
+  #expect(noSSH == .unverified)
+}
+
+@Test @MainActor func headlessManualSharingStopsOnChangedIdentity() async throws {
+  let scoped = SharingRoute.ipv6(try #require(IPv6Address("fe80::1%lo0")))
+  var tried = [SharingRoute]()
+  do {
+    _ = try await HeadlessStartup.checkSharing(
+      routes: [exampleRoute, scoped], fingerprint: examplePin,
+      probe: { route in
+        tried.append(route)
+        return LoginProbe(fingerprint: "changed", locked: false)
+      })
+    Issue.record("Allowed a manual fallback after a changed host key")
+  } catch {
+    #expect((error as? HeadlessError) == .identity)
+  }
+  #expect(tried == [exampleRoute])
 }
 
 @Test @MainActor func headlessScreenSharingVerifiesTheRespondingAddressWithinDeadline() async throws
