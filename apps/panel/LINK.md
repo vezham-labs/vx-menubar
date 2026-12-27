@@ -830,6 +830,26 @@ The first prototype exposed five incorrect frames and two white samples on the D
 
 In a separate series on each display, four held swipes were reversed and four were cancelled. For each set we started on 22, 23, 24 and 25. All 16 gestures across the two displays restored the selected page. All 279 visible samples on Retina and 354 on Dell passed the same counter and page checks, including each outward and return leg. Swiping past 1 or 28 stopped at that boundary. After zooming in on page 22, the receiver forwarded both 105-point pans with their start and end events, without a discrete turn or a transition. The harness observed the forwarded events at the receiver. We restored Zoom to Fit and Continuous Scroll and closed the generated document.
 
+##### Wireless Preview checks with VEZHAM-1021 on 28 December 2026
+
+VEZHAM-1021 sent generated scroll packets to the Air through temporary LinkKit connections built from `b67089d0`. Each run alternated 22 → 24 → 22 in a generated Two Pages PDF. We repeated next, previous, down and up twice. Each contact moved 41, 33 and 21 points before lift, followed by momentum of 13 and 7 points and a terminal packet. The receiver checked the sequence and signed motion, allowing LinkKit to combine adjacent changes. It used Panel’s Preview receiver with both transition options enabled in the test process and the original 200 ms lift cutoff.
+
+| Connection and recorder setup                      | Turns | Images | Gaps at 60 Hz | Spread changes with gaps |
+| -------------------------------------------------- | ----: | -----: | ------------: | -----------------------: |
+| LAN, animated marker                               |   8/8 |    267 |            49 |                        0 |
+| LAN, timed marker                                  |   8/8 |    266 |            39 |                        1 |
+| LAN, timed marker with experimental 60 Hz receiver |   8/8 |    248 |            39 |                        0 |
+| LAN, separate marker process                       |   8/8 |    272 |            47 |                        1 |
+| LAN, two recorders, second stream                  |   8/8 |    260 |            66 |                        3 |
+| Direct Wi-Fi, observer requesting 60 Hz            |   8/8 |    256 |           117 |                        3 |
+| Direct Wi-Fi, animated marker                      |   8/8 |    248 |            93 |                        3 |
+
+All 1,817 images matched the visible spread and counter. Neither sampled page patch flashed white. **Every run failed continuous 60 Hz coverage.** Eleven of the 56 spread changes spanned a gap. These samples cannot exclude a short flash. We excluded two starts that ended before the first turn after loss of focus or a missing marker.
+
+The two simultaneous recorders agreed on the title crop and both page measurements at all 258 shared image timestamps. Combining genuine display timestamps still left 66 gaps. We counted only the second stream in the table. We did not interpolate, substitute repeats or treat an idle callback as an image. Changing the receiver request from 30 to 60 Hz left 39 gaps in both timed-marker trials, so we kept the existing receiver setting.
+
+This measured generated network input through the receiver and real Preview rendering on the built-in display. It excludes physical touch, the installed sender’s event tap and Universal Control. The test restored Continuous Scroll and the original window bounds, closed the fixture and left both saved connections intact.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.
