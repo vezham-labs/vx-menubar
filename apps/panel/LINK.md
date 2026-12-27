@@ -222,6 +222,41 @@ For the 95-point run, no transition appeared during three warmups or in the peri
 
 The counts are disjoint. A white image has at least 80% white pixels in a sampled page patch. The counter comparison excludes these images. The verifier matched all 911 title crops to reference labels. Every counter change had a gap at 60 Hz. Neither run establishes uninterrupted rendering or physical gesture behavior. The 200 ms cutoff remains unchanged. Both runs restored Continuous Scroll, closed only the generated document and returned the pointer.
 
+##### Repeat on the installed Air receiver, 27 December 2026
+
+Panel on the Air still matched the notarized `8a28caec` build. Screen Sharing timed out by name and IPv4. The viewer reached the saved VEZHAM-1021 sender using its link-local IPv6 address on Wi-Fi. The existing Panel connection stayed up. The viewer supplied generated events, so these measurements include Screen Sharing, Link and AppKit.
+
+A blank receiving window accepted only events from the installed Panel process. Each run alternated +55 and −71 points on both axes. The negative sequences included −16 points of momentum. The first run used five changes before lift. The second used one.
+
+| Input per burst       | Correct distance and phase boundaries | Delivered / generated events | Exact phase sequences |
+| --------------------- | ------------------------------------: | ---------------------------: | --------------------: |
+| Five movement changes |                                 12/12 |                       55/114 |                  0/12 |
+| One movement change   |                                 12/12 |                        54/66 |                  6/12 |
+
+All 12 negative sweeps delivered the correct momentum distance. In the five-change run, the first nonzero movement arrived a median 43.7 ms after batch dispatch, with a range of 15.9–171.3 ms. A separate attempt to space events 16.7 ms apart stopped when the window received an event from outside Panel. Sending directly to the viewer process also failed to deliver a complete sequence. These attempts are excluded. They cannot identify where intermediate events combined.
+
+Both generated PDF tests captured Preview, the verified Panel transition window and a timing marker on the Air. Each alternated 22–23 and 24–25 horizontally and vertically. The last four turns included momentum.
+
+| Gesture   | Landed | Images | Counter and spread disagree | White page samples | Changes with gaps |
+| --------- | -----: | -----: | --------------------------: | -----------------: | ----------------: |
+| Split     |    8/8 |    382 |                          10 |                  0 |               8/8 |
+| 95 points |    8/8 |    377 |                           9 |                  0 |               8/8 |
+
+All 526 images from the 11 turns with an observed transition matched. The other five turns were forward turns. Among their 233 images, 14 showed an intermediate counter and five showed a stale one. Polling may have missed a brief transition. Both recordings failed the 60 Hz check with intervals up to 50 ms. Zero sampled white pages cannot rule out a shorter flash.
+
+The test returned the pointer, restored Continuous Scroll and the viewer position, closed the generated document and test viewer, and verified the saved routes. Secure Input remained active on the Air. It paused standby preparation and prevented live keyboard and transfer checks.
+
+##### Transfer handling on the Air
+
+The receiver in `65ce339e` reserves space after acceptance and verifies approved bytes incrementally. An optimized in-memory Swift driver compared it with the previous implementation in four blocks, in old, new, new, old order. Each block warmed up both sizes and ran six repetitions per size. All 48 transfers preserved the payload, exact acknowledgement offsets and approval boundaries.
+
+| Payload | Median final chunk before | Median final chunk after | Slowest new chunk across all runs |
+| ------- | ------------------------: | -----------------------: | --------------------------------: |
+| 1 MiB   |                   1.34 ms |                 0.015 ms |                          0.068 ms |
+| 32 MiB  |                  46.18 ms |                 0.018 ms |                          0.338 ms |
+
+The timings measure synchronous transfer processing only. They exclude networking, window updates, file I/O and sender preparation. In `1355161c`, the sender prepares its offer off the main actor. The review remains local until the user chooses Send. Automated checks cover interruption during transfer, delayed publication, replayed offer IDs and cancellation. The local changes have not been installed on either Mac.
+
 ##### Motion at lift on 27 December 2026
 
 In a separate check of the installed `8a28caec` Air receiver, VEZHAM-1021 sent generated early-contact and scroll events through wireless Link. Screen Sharing supplied those events. The contact lead is the time between dispatches on the test Mac, including checks of the viewer. It does not measure time between fingers touching a trackpad and moving. Secure Input prevented standby capture. The observer included the verified Panel transition window, Preview’s generated PDF and a timing mark.
