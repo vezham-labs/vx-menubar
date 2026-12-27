@@ -77,6 +77,39 @@ import Testing
     #expect(swipe.update(packet(4), now: start + .seconds(2)) == nil)
   }
 
+  @Test func aCommittedSwipeOnlyResolvesItsOwnNeighbor() {
+    let forward = PreviewPage.spreadTargets(visible: 21..<23, count: 28, committed: .next)
+    let reverse = PreviewPage.spreadTargets(visible: 23..<25, count: 28, committed: .previous)
+    let tracking = PreviewPage.spreadTargets(visible: 21..<23, count: 28)
+    #expect(forward.previous == nil && forward.next == 24)
+    #expect(reverse.previous == 21 && reverse.next == nil)
+    #expect(tracking.previous == 19 && tracking.next == 24)
+    let cover = PreviewPage.spreadTargets(visible: 0..<1, count: 28, committed: .previous)
+    let last = PreviewPage.spreadTargets(visible: 27..<28, count: 28, committed: .next)
+    #expect(cover.previous == nil && cover.next == nil)
+    #expect(last.previous == nil && last.next == nil)
+  }
+
+  @Test func spreadDocumentRequiresTheFocusedOwnerAndValidGeometry() throws {
+    let window = AXUIElementCreateApplication(getpid())
+    let scroll = AXUIElementCreateSystemWide()
+    var origin = CGPoint(x: 10, y: -240)
+    var size = CGSize(width: 720, height: 510)
+    let point = try #require(AXValueCreate(.cgPoint, &origin))
+    let dimensions = try #require(AXValueCreate(.cgSize, &size))
+    let attrs = [window, scroll, point, dimensions] as CFArray
+    let current = try #require(PreviewPage.SpreadDocument(attrs, window: window))
+    #expect(CFEqual(current.scroll, scroll))
+    #expect(current.bounds == CGRect(origin: origin, size: size))
+    #expect(PreviewPage.SpreadDocument(attrs, window: scroll) == nil)
+    for fields in [
+      [window, scroll, point], [window, point, point, dimensions],
+      [window, scroll, dimensions, point], [point, scroll, point, dimensions],
+    ] as [[CFTypeRef]] {
+      #expect(PreviewPage.SpreadDocument(fields as CFArray, window: window) == nil)
+    }
+  }
+
   @Test func spreadTargetsTheFarPageWithoutSkippingASpread() {
     let targets = PreviewPage.spreadTargets(visible: 25..<27, count: 267)
     #expect(targets.previous == 23)

@@ -304,13 +304,13 @@ actor PreviewPage {
   // vx-bot/NOTE: On image-heavy spreads Preview can show blank paper on
   // the far side while it paints the near page. Request the far page in
   // the direction of travel once, including a lone cover or final page.
-  nonisolated static func spreadTargets(visible: Range<Int>, count: Int)
-    -> (previous: Int?, next: Int?)
-  {
+  nonisolated static func spreadTargets(
+    visible: Range<Int>, count: Int, committed: PreviewSwipe.Direction? = nil
+  ) -> (previous: Int?, next: Int?) {
     let before = visible.lowerBound
     let after = visible.upperBound
-    let previous = before > 0 ? max(0, before - 2) : nil
-    let next = after < count ? min(count - 1, after + 1) : nil
+    let previous = committed != .next && before > 0 ? max(0, before - 2) : nil
+    let next = committed != .previous && after < count ? min(count - 1, after + 1) : nil
     return (previous, next)
   }
 
@@ -480,7 +480,10 @@ actor PreviewPage {
       PreviewTransition.enabled
       ? element(document, kAXWindowAttribute).flatMap { frame($0) } : nil
     return .spread(window: window) { direction, lift in
-      await self.showSpread(direction, lift: lift)
+      // Freeze this decision on the input actor. A swipe that lifts during
+      // the AX reads can still have reversed since this request was made.
+      let committed = lift?.time == nil ? nil : direction
+      return await self.showSpread(direction, committed: committed, lift: lift)
     }
   }
 
@@ -493,11 +496,16 @@ actor PreviewPage {
       title: title, first: source.first, second: second, total: source.count)
   }
 
-  private func prepareSpread(_ source: SpreadOrigin, offset: Int) -> Spread {
+  private func prepareSpread(
+    _ source: SpreadOrigin, offset: Int, committed: PreviewSwipe.Direction?
+  ) -> Spread {
     let document = source.document
     let index = source.index
     let count = source.count
-    let targets = Self.spreadTargets(visible: index..<(index + source.pages.count), count: count)
+    // A completed swipe only needs one adjacent spread. Avoid querying
+    // the opposite pages while the release deadline is running.
+    let targets = Self.spreadTargets(
+      visible: index..<(index + source.pages.count), count: count, committed: committed)
     func target(_ far: Int?, toward direction: PreviewSwipe.Direction) -> SpreadTarget? {
       guard let far else { return nil }
       let desired = Self.counterIndex(from: index + offset, toward: direction, count: count)
@@ -523,7 +531,26 @@ actor PreviewPage {
       previous: previous, next: next)
   }
 
-  private func showSpread(_ direction: PreviewSwipe.Direction?, lift: PreviewLift?) -> Bool {
+  // Ask Preview for the owner, scroll area and current document bounds in
+  // one request. The viewport and visible pair still need fresh checks.
+  struct SpreadDocument {
+    let scroll: AXUIElement
+    let bounds: CGRect
+
+    init?(_ attributes: CFArray?, window: AXUIElement) {
+      guard let values = attributes as? [CFTypeRef], values.count == 4,
+        CFGetTypeID(values[0]) == AXUIElementGetTypeID(), CFEqual(values[0], window),
+        CFGetTypeID(values[1]) == AXUIElementGetTypeID(),
+        let bounds = PreviewPage.frame(from: [values[2], values[3]] as CFArray)
+      else { return nil }
+      scroll = values[1] as! AXUIElement
+      self.bounds = bounds
+    }
+  }
+
+  private func showSpread(
+    _ direction: PreviewSwipe.Direction?, committed: PreviewSwipe.Direction?, lift: PreviewLift?
+  ) -> Bool {
     // Preview can settle on the other member of the same pair while the
     // fingers move. Confirm once at the threshold, then freeze the selection
     // so a reversal always restores the committed starting page.
@@ -532,20 +559,24 @@ actor PreviewPage {
       guard !Task.isCancelled, let offset = selection(in: source),
         pageCount(source.document) == source.count, !Task.isCancelled
       else { return false }
-      spread = prepareSpread(source, offset: offset)
+      spread = prepareSpread(source, offset: offset, committed: committed)
     }
     guard !Task.isCancelled, let spread else { return false }
     // The pointer may now be over a margin if the new spread is narrower.
     let document = spread.document
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.06)
+    let keys = [kAXWindowAttribute, kAXParentAttribute, kAXPositionAttribute, kAXSizeAttribute]
+    var attributes: CFArray?
     guard let window = element(app, kAXFocusedWindowAttribute),
-      let owner = element(document, kAXWindowAttribute), CFEqual(window, owner),
-      let scroll = element(document, kAXParentAttribute)
+      AXUIElementCopyMultipleAttributeValues(document, keys as CFArray, [], &attributes)
+        == .success,
+      let live = SpreadDocument(attributes, window: window)
     else { return false }
-    AXUIElementSetMessagingTimeout(scroll, 0.06)
-    guard frame(scroll) == spread.viewport, let bounds = frame(document),
-      bounds.width <= spread.viewport.width + 1, bounds.height <= spread.viewport.height + 1
+    AXUIElementSetMessagingTimeout(live.scroll, 0.06)
+    guard frame(live.scroll) == spread.viewport,
+      live.bounds.width <= spread.viewport.width + 1,
+      live.bounds.height <= spread.viewport.height + 1
     else { return false }
     let current = visiblePages(document)
     if spread.shown == nil {

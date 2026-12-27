@@ -411,6 +411,25 @@ Both runs entered through the sender’s right edge and returned through the rec
 
 The installed test used an unobstructed target and predates the window routing fix. It did not measure Preview frames. Secure Input paused keyboard sharing. We closed the temporary viewer and verified that both saved routes and Preview options matched the original settings.
 
+##### Replaying short wireless contacts in Preview on 27 December 2026
+
+We replayed the observed packets and relative arrival times from the first three turns of short-contact run B and the last five turns of the ordinary run. A local receiver drove Preview on the Air using the generated 28-page PDF in Two Pages mode. The third turn repeated the downward motion that had previously ended without a page action. Secure Input was active. The receiver ran with background preparation disabled. We restored Continuous Scroll and closed the fixture after each recording.
+
+After lift, the receiver resolves only the adjacent spread in the committed direction. While the fingers are moving, both directions remain available. The receiver requests the owner, parent and bounds of the document in one Accessibility call. It still verifies the focused window, viewport, current pages and original 200 ms deadline before asking Preview to change pages.
+
+| Playback                                    | Warm-up 10 → 12 | Landed | First page request after lift | Mismatches / images | Missing nominal refreshes |
+| ------------------------------------------- | --------------- | -----: | ----------------------------: | ------------------: | ------------------------: |
+| `0065b3fd`                                  | Missed          |    8/8 |                     34–194 ms |             5 / 341 |                       334 |
+| Revised receiver                            | Landed          |    8/8 |                     32–107 ms |             5 / 334 |                       326 |
+| Revised receiver with display-linked marker | Landed          |    8/8 |                       5–94 ms |             5 / 336 |                       329 |
+| Separate window filter experiment           | Landed          |    8/8 |                     36–115 ms |             3 / 342 |                       336 |
+
+The timing ranges exclude warm-up. The original warm-up reached its final check after 201 ms and skipped the request. In the first two runs, the median interval from entering the page handler to requesting a page fell from 2.66 to 1.99 ms. Presentation and scheduling also varied. These runs cannot attribute the whole difference in request times to the code change.
+
+The first short contact exposed a counter mismatch in every recording. In the last run we temporarily kept just the window description long enough to reuse it after waiting for the title references. The fresh still arrived about 199 ms after lift. The receiver had already requested the next page at 107 ms. Panel keeps the original two-second limit on reusing a filter.
+
+The display-linked recorder used a `CAMetalDisplayLink` requesting 60 Hz and a one-frame latency. The median interval between marker presentations stayed at 33.3 ms. No sampled page turned white and every measured turn ended with the expected counter. All 32 counter changes spanned gaps in the 60 Hz timeline. The tests replayed input locally. They do not verify a new installed build, the physical trackpad or end-to-end wireless latency.
+
 ##### Zoomed panning control
 
 The receiving Air zoomed the test PDF from a page width of 424.5 to 779.2 points. Four generated pans requested −95 and +95 points vertically, then −95 and +95 horizontally. A temporary read-only observer saw Panel deliver all four begin, movement and end sequences at the test window. Fresh measurements of the same page after each pan gave 0, +95, 0 and +95 points. Direct replay of the same three-event bursts in Preview on the Air, without the sender or wireless transport, produced the identical sequence. Both runs kept the same page number, restored the original page width and returned to Continuous Scroll.
