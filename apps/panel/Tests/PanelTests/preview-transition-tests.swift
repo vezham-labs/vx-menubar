@@ -271,7 +271,10 @@ import Testing
     var pan = false
     var ready = false
     var probes = 0
+    var probePoint: CGPoint?
+    var probeSelection: Int?
     var duringProbe: (() -> Void)?
+    var beforeWrite: ((PreviewLift?) -> Bool)?
     var layoutGate: CheckedContinuation<Void, Never>?
     var delayLayout = false
     var target: Target {
@@ -288,11 +291,14 @@ import Testing
       active: { [weak self] in self?.pid },
       background: { _ in 12 },
       keepReady: { [weak self] in self?.ready == true },
-      fittedWindow: { [weak self] _ in
+      fittedWindow: { [weak self] _, point in
         guard let self else { return nil }
         self.probes += 1
+        self.probePoint = point
         self.duringProbe?()
-        return self.pan ? nil : self.target
+        var target = self.target
+        target.selection = self.probeSelection
+        return self.pan ? nil : target
       },
       navigation: { [weak self] _, _ in
         if self?.delayLayout == true {
@@ -300,7 +306,8 @@ import Testing
         }
         if self?.pan == true { return .scroll }
         return .spread(window: CGRect(x: 0, y: 0, width: 900, height: 600)) {
-          [weak self] direction in
+          [weak self] direction, lift in
+          guard self?.beforeWrite?(lift) != false else { return false }
           self?.selected.append(direction)
           return true
         }
@@ -324,6 +331,60 @@ import Testing
       post(.changed, -90)
       post(.ended)
       await pages.pending?.value
+    }
+  }
+
+  @Test(arguments: [199, 200, 228])
+  func delayedDestinationUsesTheFirstLiftAtWriteTime(_ age: Int) async {
+    for held in [true, false] {
+      let fixture = Fixture()
+      let start = fixture.time
+      var checked = false
+      fixture.beforeWrite = { [weak fixture] lift in
+        guard let fixture, let lift else { return false }
+        if held {
+          #expect(lift.time == nil)
+          fixture.post(.ended)
+        }
+        #expect(lift.time == start)
+        lift.record(at: start + .milliseconds(100))
+        checked = true
+        return lift.allowsTurn(at: start + .milliseconds(age))
+      }
+      fixture.post(.began)
+      fixture.post(.changed, -95)
+      if !held { fixture.post(.ended) }
+      await fixture.pages.pending?.value
+      #expect(checked)
+      #expect(fixture.selected == (age < 200 ? [.next] : []))
+      #expect(fixture.transition.finished == [7])
+    }
+  }
+
+  @Test func earlyContactPreparesOnlyTheVerifiedPointAndSelection() async {
+    enum Scenario: CaseIterable { case fitted, zoomed, moved, leftPreview, cancelled }
+    for scenario in Scenario.allCases {
+      let fixture = Fixture()
+      let pages = fixture.pages
+      fixture.ready = true
+      fixture.pan = scenario == .zoomed
+      fixture.probeSelection = 21
+      let point = fixture.point
+      fixture.duringProbe = { [weak fixture] in
+        switch scenario {
+        case .moved: fixture?.point.x += 20
+        case .leftPreview: fixture?.pid = nil
+        case .cancelled: fixture?.pages.cancel()
+        default: break
+        }
+      }
+      fixture.post(.mayBegin)
+      await pages.dwell?.value
+      var expected = fixture.target
+      expected.selection = 21
+      #expect(fixture.probePoint == point)
+      #expect(fixture.transition.prepared == (scenario == .fitted ? [expected] : []))
+      #expect(fixture.transition.presented.isEmpty && fixture.selected.isEmpty)
     }
   }
 
@@ -779,6 +840,52 @@ import Testing
       #expect(fixture.forwardCount == (scenario == .pan ? 6 : 0))
       let accepted = [.batched, .separate, .reserved].contains(scenario)
       #expect(fixture.selected == (accepted ? [.next] : []))
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func foregroundLiftCanReuseAnImageWhileLayoutIsPending(vertical: Bool) async {
+    enum Scenario: CaseIterable {
+      case turn, short, cancelled, disabled, noImage, pan, expired, lostFocus, stopped
+    }
+    for scenario in Scenario.allCases {
+      let fixture = Fixture()
+      fixture.ready = true
+      fixture.delayLayout = true
+      let pages = fixture.pages
+      // The early contact has already verified a window. No standby poll ran.
+      if scenario != .noImage { fixture.transition.prepare(fixture.target) }
+      let prepared = fixture.transition.prepared
+      fixture.post(.began)
+      while fixture.layoutGate == nil { await Task.yield() }
+      fixture.post(.changed, vertical ? 0 : -39, y: vertical ? -39 : 0)
+      await Task.yield()
+      #expect(fixture.transition.readyAttempts == 0)
+      if scenario == .disabled { fixture.ready = false }
+      if scenario == .lostFocus { fixture.pid = nil }
+      let delta = scenario == .short ? -20 : -41
+      fixture.post(
+        scenario == .cancelled ? .cancelled : .ended, vertical ? 0 : delta,
+        y: vertical ? delta : 0)
+      let work = pages.pending
+      if scenario == .stopped { pages.cancel() }
+      for _ in 0..<20 where !fixture.transition.staged { await Task.yield() }
+      let staged = [.turn, .pan, .expired].contains(scenario)
+      #expect(fixture.transition.staged == staged)
+      #expect(fixture.selected.isEmpty && fixture.transition.presented.isEmpty)
+      #expect(fixture.transition.prepared == prepared && fixture.probes == 0)
+      fixture.pan = scenario == .pan
+      fixture.time += .milliseconds(scenario == .expired ? 200 : 115)
+      var reused = false
+      fixture.transition.duringCapture = { reused = fixture.transition.staged }
+      fixture.layoutGate?.resume()
+      await work?.value
+      #expect(reused == (scenario == .turn))
+      #expect(!fixture.transition.staged)
+      #expect(fixture.forwardCount == (scenario == .pan ? 3 : 0))
+      let accepted = [.turn, .disabled, .noImage].contains(scenario)
+      #expect(fixture.selected == (accepted ? [.next] : []))
+      #expect(fixture.transition.prepared == prepared && fixture.probes == 0)
     }
   }
 

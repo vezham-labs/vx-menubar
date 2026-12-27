@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import LinkKit
+import Synchronization
 
 struct PreviewSwipe {
   enum Direction { case next, previous }
@@ -94,11 +95,29 @@ struct PreviewSwipe {
   }
 }
 
+// The AX actor can still be checking the destination when the contact
+// lifts on the main actor. Both must use the same first lift.
+final class PreviewLift: Sendable {
+  private let first = Mutex<ContinuousClock.Instant?>(nil)
+
+  var time: ContinuousClock.Instant? { first.withLock { $0 } }
+
+  func record(at instant: ContinuousClock.Instant) {
+    first.withLock { if $0 == nil { $0 = instant } }
+  }
+
+  func allowsTurn(at now: ContinuousClock.Instant) -> Bool {
+    time.map { now - $0 < .milliseconds(200) } ?? true
+  }
+}
+
 enum PreviewNavigation: Sendable {
   case scroll
   case page
   case fittedPage
-  case spread(window: CGRect? = nil, @MainActor @Sendable (PreviewSwipe.Direction?) async -> Bool)
+  case spread(
+    window: CGRect? = nil,
+    @MainActor @Sendable (PreviewSwipe.Direction?, PreviewLift?) async -> Bool)
   case continuous(@MainActor @Sendable (Double) async -> Bool)
 
   var acceptsVerticalSwipe: Bool {
@@ -138,7 +157,8 @@ final class PreviewPageTurn {
         && swipe.approachingTurn(verticalPaging: axis == .vertical)
     }
     var background = false
-    var finished: ContinuousClock.Instant?
+    let lift = PreviewLift()
+    var finished: ContinuousClock.Instant? { lift.time }
     enum Axis { case horizontal, vertical }
     var axis: Axis?
     var tracking = false
@@ -169,7 +189,7 @@ final class PreviewPageTurn {
   private let background: (CGPoint) -> pid_t?
   private let navigation: @MainActor (pid_t, CGPoint) async -> PreviewNavigation
   private let keepReady: () -> Bool
-  private let fittedWindow: @MainActor (pid_t) async -> PreviewTransition.Target?
+  private let fittedWindow: @MainActor (pid_t, CGPoint?) async -> PreviewTransition.Target?
   private(set) var checking: Task<Void, Never>?
   private var nextCheck: ContinuousClock.Instant?
   private let workspace: NotificationCenter
@@ -189,7 +209,8 @@ final class PreviewPageTurn {
     keepReady: @escaping () -> Bool = {
       UserDefaults.standard.bool(forKey: PreviewTransition.readyKey)
     },
-    fittedWindow: @escaping @MainActor (pid_t) async -> PreviewTransition.Target? = PreviewPage
+    fittedWindow: @escaping @MainActor (pid_t, CGPoint?) async -> PreviewTransition.Target? =
+      PreviewPage
       .fittedWindow,
     navigation: @escaping @MainActor (pid_t, CGPoint) async -> PreviewNavigation = PreviewPage
       .navigation
@@ -255,7 +276,7 @@ final class PreviewPageTurn {
     nextCheck = now() + .milliseconds(500)
     let probe = fittedWindow
     checking = Task { [weak self] in
-      var target = await probe(pid)
+      var target = await probe(pid, nil)
       // Accessibility can still report the old focused window during
       // activation. Give Preview one more run-loop turn before falling
       // back to the normal half-second poll. A gesture cancels this work.
@@ -264,7 +285,7 @@ final class PreviewPageTurn {
         if !Task.isCancelled, self?.active() == pid,
           self?.transition.isEnabled == true, self?.keepReady() == true
         {
-          target = await probe(pid)
+          target = await probe(pid, nil)
         }
       }
       guard !Task.isCancelled, let self else { return }
@@ -329,7 +350,7 @@ final class PreviewPageTurn {
         // A new contact can arrive without a lift. Finish the previous
         // request in place instead of inventing a cancellation.
         if old.trackingSpread { old.direction = old.requested }
-        old.finished = time
+        old.lift.record(at: time)
       }
       contact = nil
       let front = active()
@@ -373,7 +394,7 @@ final class PreviewPageTurn {
       if packet.phase != Int64(CGScrollPhase.began.rawValue)
         && packet.phase != Int64(CGScrollPhase.changed.rawValue)
       {
-        contact.finished = time
+        contact.lift.record(at: time)
         if packet.phase == Int64(CGScrollPhase.ended.rawValue), !contact.background,
           contact.direction == nil, contact.requested == nil, contact.axis != nil
         {
@@ -473,17 +494,20 @@ final class PreviewPageTurn {
   // vx-bot/NOTE: Only use the prepared frame while the layout is pending.
   // A split swipe may cross the threshold after the first task saw a short lift.
   private func stageDuringLayout(_ item: Contact) {
-    guard item.route == nil, !item.warming, canStage(item), nextCheck != nil,
+    guard item.route == nil, !item.warming, canStage(item),
       queue.first === item
     else { return }
     item.warming = true
     Task { [weak self, weak item] in
+      // Give queued input and a completed layout precedence over a
+      // speculative display when the gesture is already over.
+      if self?.nextCheck == nil { await Task.yield() }
       guard let self, let item, self.queue.first === item, item.route == nil else { return }
       guard self.canStage(item) else {
         item.warming = false
         return
       }
-      guard self.nextCheck != nil, self.transition.isEnabled, self.keepReady(),
+      guard self.transition.isEnabled, self.keepReady(),
         self.targetsPreview(item)
       else { return }
       item.triedPreload = self.transition.stageReady(pid: item.pid, at: item.point)
@@ -491,7 +515,10 @@ final class PreviewPageTurn {
   }
 
   private func canStage(_ item: Contact) -> Bool {
-    guard let end = item.finished else { return item.approaching }
+    // An approach needs standby permission. After a qualifying lift the
+    // foreground gesture can use its already verified image while AX runs.
+    // stageReady cannot start a capture or wait for a new image.
+    guard let end = item.finished else { return nextCheck != nil && item.approaching }
     // A network read can deliver the lift before the staging task runs.
     // The swipe accumulator has reset by then. Only an accepted direction
     // can use the existing frame while the layout check is still pending.
@@ -506,7 +533,7 @@ final class PreviewPageTurn {
 
   private func valid(_ item: Contact) -> Bool {
     guard !Task.isCancelled, targetsPreview(item) else { return false }
-    return item.finished.map { now() - $0 < .milliseconds(200) } ?? true
+    return item.lift.allowsTurn(at: now())
   }
 
   // One Link read can contain several swipes. Resolve them in order, but
@@ -604,7 +631,7 @@ final class PreviewPageTurn {
           // Lift can arrive while Preview is painting. Use the same release
           // threshold throughout the write. A failed Show ends this contact.
           item.requested = desired
-          guard await show(desired) else { break }
+          guard await show(desired, desired == nil ? nil : item.lift) else { break }
           // An explicit retreat or cancellation during this Show belongs to
           // the same write. Allow one undo within the native render timeout.
           // Never extend the deadline for a new turn or superseded contact.
@@ -612,7 +639,7 @@ final class PreviewPageTurn {
             item === contact, !Task.isCancelled, targetsPreview(item),
             now() - end < .seconds(Double(PreviewPage.renderTimeout))
           {
-            _ = await show(nil)
+            _ = await show(nil, nil)
             break
           }
           continue
@@ -678,7 +705,7 @@ final class PreviewPageTurn {
     return contact.finished.map { now() - $0 < .milliseconds(150) } ?? true
   }
 
-  private var dwell: Task<Void, Never>?
+  private(set) var dwell: Task<Void, Never>?
 
   // No frames are requested until both the active window and its
   // fitted Two Pages layout have been checked on this receiver.
@@ -691,10 +718,13 @@ final class PreviewPageTurn {
         return
       }
       self.transition.locate(pid: pid, at: point)
-      guard case .spread(let window?, _) = await self.navigation(pid, point),
+      // Verify the actual contact point and carry the selected page into
+      // capture setup. A gesture still resolves its own fresh navigation.
+      guard let target = await self.fittedWindow(pid, point),
+        target.pid == pid, target.point == point,
         !Task.isCancelled, self.active() == pid, self.pending == nil
       else { return }
-      self.transition.prepare(.init(pid: pid, frame: window, point: point))
+      self.transition.prepare(target)
     }
   }
 

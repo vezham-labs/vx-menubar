@@ -467,7 +467,7 @@ import Testing
     lazy var pages = PreviewPageTurn(
       now: { [weak self] in self?.time ?? .now }, active: { [weak self] in self?.owner },
       navigation: { [weak self] _, _ in
-        .spread { [weak self] direction in
+        .spread { [weak self] direction, _ in
           guard let self else { return false }
           self.selections.append(direction)
           let action = self.duringShow
@@ -641,7 +641,7 @@ import Testing
       let pages = PreviewPageTurn(
         active: { nil }, background: { _ in owner },
         navigation: { _, _ in
-          .spread { direction in
+          .spread { direction, _ in
             selections.append(direction)
             return true
           }

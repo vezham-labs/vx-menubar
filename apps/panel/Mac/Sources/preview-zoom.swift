@@ -111,23 +111,29 @@ actor PreviewPage {
 
   // Probe the focused PDF without moving the pointer, resolving turn targets
   // or requesting any page content. A swipe always resolves its own selection.
-  @concurrent static func fittedWindow(pid: pid_t) async -> PreviewTransition.Target? {
-    await PreviewPage(pid: pid).fittedWindow()
+  @concurrent static func fittedWindow(pid: pid_t, at point: CGPoint? = nil) async
+    -> PreviewTransition.Target?
+  {
+    await PreviewPage(pid: pid).fittedWindow(at: point)
   }
 
-  private func fittedWindow() -> PreviewTransition.Target? {
+  private func fittedWindow(at contact: CGPoint?) -> PreviewTransition.Target? {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.06)
     guard !Task.isCancelled, let window = element(app, kAXFocusedWindowAttribute),
       let rect = frame(window), (value(window, "AXSheets") as? [AXUIElement] ?? []).isEmpty
     else { return nil }
-    let point = CGPoint(x: rect.minX + rect.width * 0.6, y: rect.midY)
+    let point = contact ?? CGPoint(x: rect.minX + rect.width * 0.6, y: rect.midY)
     guard let layout = layout(at: point), layout.bounds.height <= layout.viewport.height + 1,
       noBar(layout.scroll, kAXVerticalScrollBarAttribute),
       let source = spreadOrigin(in: layout.document, viewport: layout.viewport),
       let owner = element(source.document, kAXWindowAttribute), CFEqual(owner, window),
       frame(owner) == rect, !Task.isCancelled
     else { return nil }
+    if contact != nil {
+      let handles = pageHandles(source.document, source.index, source.pages.count)
+      guard Self.samePages(source.pages, handles), !Task.isCancelled else { return nil }
+    }
     let selection = self.selection(in: source).map { source.index + $0 }
     return .init(pid: pid, frame: rect, point: point, selection: selection)
   }
@@ -462,7 +468,7 @@ actor PreviewPage {
     // reads, skip this gesture instead of sending a discrete swipe on lift.
     let handles = pageHandles(document, source.index, source.pages.count)
     guard Self.samePages(source.pages, handles)
-    else { return .spread { _ in false } }
+    else { return .spread { _, _ in false } }
     // Only the current pair is needed to stage a fitted window. Resolving
     // both adjacent spreads here can exhaust the deadline before a frame
     // is shown, even when the user never reaches the turn threshold.
@@ -470,7 +476,9 @@ actor PreviewPage {
     let window =
       PreviewTransition.enabled
       ? element(document, kAXWindowAttribute).flatMap { frame($0) } : nil
-    return .spread(window: window) { direction in await self.showSpread(direction) }
+    return .spread(window: window) { direction, lift in
+      await self.showSpread(direction, lift: lift)
+    }
   }
 
   private func selection(in source: SpreadOrigin) -> Int? {
@@ -512,7 +520,7 @@ actor PreviewPage {
       previous: previous, next: next)
   }
 
-  private func showSpread(_ direction: PreviewSwipe.Direction?) -> Bool {
+  private func showSpread(_ direction: PreviewSwipe.Direction?, lift: PreviewLift?) -> Bool {
     // Preview can settle on the other member of the same pair while the
     // fingers move. Confirm once at the threshold, then freeze the selection
     // so a reversal always restores the committed starting page.
@@ -557,7 +565,7 @@ actor PreviewPage {
       return true
     }
     let target = destination.page
-    guard reveal(target) else { return false }
+    guard reveal(target, lift: lift) else { return false }
     self.spread?.shown = side
 
     // vx-bot/NOTE: Preview can still be decoding the scan when the Show
@@ -573,7 +581,7 @@ actor PreviewPage {
     guard !Task.isCancelled, let focused = element(app, kAXFocusedWindowAttribute),
       CFEqual(focused, window)
     else { return true }
-    _ = reveal(selection)
+    _ = reveal(selection, lift: nil)
     return true
   }
 
@@ -616,9 +624,12 @@ actor PreviewPage {
 
   static let renderTimeout: Float = 0.45
 
-  private func reveal(_ page: AXUIElement) -> Bool {
+  private func reveal(_ page: AXUIElement, lift: PreviewLift?) -> Bool {
     guard !Task.isCancelled else { return false }
     AXUIElementSetMessagingTimeout(page, Self.renderTimeout)
+    // Destination lookup can outlast the remaining budget. Counter
+    // alignment and rollback finish a turn that was already accepted.
+    guard !Task.isCancelled, lift?.allowsTurn(at: .now) != false else { return false }
     return AXUIElementPerformAction(
       page, NSAccessibility.Action.scrollToVisibleAction.rawValue as CFString) == .success
   }
