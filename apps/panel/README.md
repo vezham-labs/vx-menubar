@@ -256,6 +256,8 @@ To check for flicker on an external display, open **This Mac** on the Mac drivin
 
 On 26 December 2026 the installed app on the Air identified the Dell SE2726D at 2560 × 1440 with DDC/CI and software dimming. The Dell card exposed brightness, contrast, volume and mute. A one-point slider test reported 78% → 77% → 78%, with all eight intermediate reads at 77%. Contrast remained at 52% and the monitor volume at 0%. These are app-level readings. The test did not measure panel luminance, cross the dimming threshold or independently query the monitor firmware.
 
+On 27 December 2026 a fresh DisplayKit probe queried the same Dell independently of the running app’s values. The monitor reported 56/100 hardware brightness. With the default 50% software range, that maps to the 78% slider position shown by Panel. Contrast matched at 52%. The monitor reported volume 100/100 and mute code 1. Panel showed mute enabled and effective volume 0%. The stored volume and audible output are separate. This comparison used only reads and left the monitor muted.
+
 Before distributing a build, check DDC reads and writes on the actual monitor and cable, hot-plug, wake, mute, and restoration of software dimming. Run the [Link release checks](LINK.md) on two physical Macs. Review private API usage, permissions, signing and notarization before any public distribution.
 
 ## Credits

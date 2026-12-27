@@ -238,6 +238,23 @@ With the application interval, the first request to the receiver’s spread acti
 
 Each Metal drawable encoded a sequence number in its color. We matched nonzero [presentation times](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime) to observed marker values in order within 200 ms on the same host clock. That matching window only identifies the marker and is independent of the input cutoff. The matched samples can precede the drawable’s presentation. The marker itself skipped refreshes. Finding all 2,394 presented values in the recordings cannot establish that every Preview update was sampled. The strict timeline check failed on all five runs.
 
+##### Page action timing on 27 December 2026
+
+A local timing probe in the receiver from `999ac24b` separated the first request to Preview from the first recorded image of its destination. The Air drove both displays. Each run used eight generated 22 ↔ 24 turns on a fitted Two Pages fixture. Each turn sent 55 points before lift and 25 immediately after. The last four included momentum. Standby checks ran on a 250 ms timer. A preliminary Dell run stopped before recording any turns and is excluded.
+
+Times below are medians in milliseconds after lift, except for the last column. Action is the instant just before the first native page reveal. Finish is the start of transition cleanup after the page and any counter selection requests returned. Image is the first complete sample showing the destination. It includes the post-action hold and capture delay.
+
+| Display | Hold after actions | Images | Action | Finish | Image | Slowest image |
+| ------- | -----------------: | -----: | -----: | -----: | ----: | ------------: |
+| Air     |      95 ms default |    253 |   80.6 |  167.0 | 349.1 |         660.9 |
+| Dell    |      95 ms default |    292 |   66.3 |  252.5 | 437.9 |         756.2 |
+| Air     |        50 ms trial |    248 |   80.6 |  118.5 | 232.8 |         480.2 |
+| Dell    |        50 ms trial |    269 |   63.2 |  105.2 | 212.1 |         628.4 |
+
+All 32 first actions started within 107.3 ms. The 200 ms cutoff governs admission. On the slowest Dell turn the first action started at 77.5 ms and returned at 287.9 ms. The counter selection returned at 560.2 ms. The first destination image arrived at 756.2 ms. These measurements exclude wireless transport and physical input.
+
+Every turn reached its target. All 1,062 images matched the counter to the visible spread with no white pages. All 32 spread changes had a recording gap at the display’s nominal refresh rate. The shortest visible glitch we can rule out is limited by those gaps. Preview itself responded faster during the shorter-hold runs, so the difference cannot be attributed solely to the timer. The 50 ms trial changed only the isolated receiver. Panel retains 95 ms. Each run restored Continuous Scroll and closed the generated PDF.
+
 ##### Installed input recovery and wireless checks on 27 December 2026
 
 The Air was connected to both peers when its local input handler stopped. **Retry input** restored pointer and scroll capture on the previous build. Its log did not distinguish a timeout from an explicit stop. macOS Secure Input remained active, so we left typing and media keys paused.
