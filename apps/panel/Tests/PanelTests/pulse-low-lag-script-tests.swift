@@ -25,13 +25,19 @@ struct PulseLowLagScriptTests {
     clock_tick() {
       ticks=$((ticks+1))
       if [ "$ticks" -gt 905 ]; then exit 2; fi
+      case "$SCENARIO" in
+        ignoredPause|failedConfirmation|invalidConfirmation|reactivated)
+          printf 'tick %s\n' "$ticks" >&3
+          if [ "$SCENARIO" = reactivated ]; then up=1; fi
+          [ "$ticks" -lt 2 ] || return 1 ;;
+      esac
     }
     interface() {
       [ "$1" = awdl0 ] || exit 3
       case "${2-}" in
         down)
           printf 'down\n' >&3
-          up=0
+          if [ "$SCENARIO" != ignoredPause ]; then up=0; fi
           if [ "$SCENARIO" = interrupted ]; then
             kill -TERM "$$"
             printf 'continued after termination\n' >&3
@@ -42,6 +48,12 @@ struct PulseLowLagScriptTests {
           if [ "$SCENARIO" = interrupted ]; then kill -TERM "$$"; fi
           if [ "$SCENARIO" != noEffect ]; then up=1; fi ;;
         "")
+          if [ "$up" = 0 ]; then
+            case "$SCENARIO" in
+              failedConfirmation) printf 'awdl0: flags=8862<BROADCAST>\n'; return 1 ;;
+              invalidConfirmation) printf 'awdl0: status unavailable\n'; return 0 ;;
+            esac
+          fi
           if [ "$up" = 1 ]; then printf 'awdl0: flags=8863<UP,BROADCAST>\n'
           else printf 'awdl0: flags=8862<BROADCAST>\n'; fi
           [ "$SCENARIO" != failedRead ] ;;
@@ -55,9 +67,10 @@ struct PulseLowLagScriptTests {
       .replacingOccurrences(of: "/sbin/ifconfig", with: "interface")
       .replacingOccurrences(of: "/bin/sleep", with: "clock_tick")
       .replacingOccurrences(of: "kill -0", with: "lease_alive")
-    let checked = command.replacingOccurrences(of: "/usr/bin/grep", with: "")
+    let checked = command.replacingOccurrences(of: "/usr/bin/awk", with: "")
       .replacingOccurrences(of: "/dev/null", with: "")
     try #require(!checked.contains("/") && !checked.contains("kill") && !checked.contains("PATH="))
+    try #require(!checked.contains("system(") && !checked.contains("ifconfig"))
     let job = Process()
     job.executableURL = URL(filePath: "/bin/sh")
     job.environment = ["SCENARIO": scenario, "LC_ALL": "C", "PATH": "/dev/null"]
@@ -81,6 +94,16 @@ struct PulseLowLagScriptTests {
   // the simulated write. The second must leave the exit trap free to finish.
   @Test func interruptionDuringWriteRestoresOnceDespiteRepeatedTermination() throws {
     #expect(try run("interrupted") == ["down", "up at 0", "restored"])
+  }
+
+  @Test func anIgnoredPauseOrEarlyReactivationEndsWithoutAnotherWrite() throws {
+    #expect(try run("ignoredPause") == ["down", "restored"])
+    #expect(try run("reactivated") == ["down", "tick 1", "restored"])
+  }
+
+  @Test(arguments: ["failedConfirmation", "invalidConfirmation"])
+  func aPauseWithoutAConfirmedDownStateRestoresImmediately(_ scenario: String) throws {
+    #expect(try run(scenario) == ["down", "up at 0", "restored"])
   }
 
   @Test func restoresOnLeaseLossTimeoutAndPartialFailure() throws {

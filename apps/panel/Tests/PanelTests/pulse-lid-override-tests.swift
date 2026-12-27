@@ -25,13 +25,16 @@ struct PulseLidOverrideTests {
     var requests = [Bool]()
     var desk = PulseDeskState(
       powered: true, externalDisplay: false, thermal: .nominal, battery: 50, lidClosed: false)
-    let session = Session()
+    var session = Session()
+    var failToOpen = false
 
     func model() -> PulseLidOverride {
       PulseLidOverride(
         defaults: defaults, state: { self.desk }, disabled: { self.flag }, clock: { self.now },
         open: { restore in
           self.requests.append(restore)
+          if self.failToOpen { throw CocoaError(.featureUnsupported) }
+          self.session = Session()
           return self.session
         })
     }
@@ -105,6 +108,59 @@ struct PulseLidOverrideTests {
     fixture.flag = false
     reopened.confirm(restoreOnly: true)
     #expect(fixture.model().phase == .off && fixture.requests == [false, true])
+  }
+
+  @Test(arguments: [false, true])
+  func failedPromptLaunchPreservesOnlyExistingRecovery(restoring: Bool) {
+    let fixture = Fixture()
+    if restoring {
+      let previous = fixture.model()
+      previous.confirm(restoreOnly: false)
+      fixture.flag = true
+      previous.check()
+      previous.shutdown()
+    }
+    let model = fixture.model()
+    fixture.failToOpen = true
+    model.confirm(restoreOnly: restoring)
+    #expect(model.phase == (restoring ? .recovery : .off))
+    #expect(model.message != nil && model.deadline == nil)
+    model.shutdown()
+    fixture.flag = nil
+    #expect(fixture.model().phase == (restoring ? .recovery : .off))
+    #expect(fixture.requests == (restoring ? [false, true] : [false]))
+    fixture.flag = false
+    #expect(fixture.model().phase == .off)
+  }
+
+  @Test func aRestoredReplyRequiresIndependentSleepVerification() {
+    for flag: Bool? in [true, nil] {
+      let fixture = Fixture()
+      let model = fixture.model()
+      model.confirm(restoreOnly: false)
+      fixture.flag = true
+      model.check()
+      model.stop()
+      fixture.flag = flag
+      fixture.session.result = .restored
+      model.check()
+      #expect(model.phase == .recovery && fixture.session.released)
+
+      let reopened = fixture.model()
+      #expect(reopened.phase == .recovery && fixture.requests == [false])
+      reopened.confirm(restoreOnly: true)
+      #expect(reopened.phase == .restoring && !fixture.session.released)
+      fixture.session.result = .restored
+      reopened.check()
+      #expect(reopened.phase == .recovery && fixture.session.released)
+      #expect(fixture.model().phase == .recovery)
+
+      fixture.flag = false
+      reopened.confirm(restoreOnly: true)
+      #expect(reopened.phase == .off && fixture.requests == [false, true])
+      fixture.flag = true
+      #expect(fixture.model().phase == .off)
+    }
   }
 
   @Test func aStalledHelperCannotHideRecovery() {

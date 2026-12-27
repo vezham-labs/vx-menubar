@@ -311,6 +311,10 @@ Panel records a pending restore before requesting a pause. If the helper stops r
 
 Tests cover launch failures, missing replies, a restore timeout and a successful helper reply with a down or unreadable interface. A verified active interface clears the pending state. The tests use isolated preferences and simulated helpers.
 
+Low Lag verifies the interface immediately after a pause, one second later and then every ten seconds. A successful command can leave AWDL up, or macOS can bring it back before Panel polls. In either case the helper exits through the restore check. If the first confirmation is missing, malformed or comes from a failed command, the helper attempts recovery immediately.
+
+The closed-lid tests cover launch failure during the initial request and during a recovery attempt. An existing recovery request survives a failed launch and relaunch. A helper reply of `restored` cannot clear it while the sleep flag is on or unreadable. These checks use isolated fixtures and make no changes to sleep or Wi-Fi.
+
 ## Operating boundaries
 
 [Low Lag](https://mole.fit/blog/mac-wifi-stutter-awdl) can disrupt other peer-to-peer services and does not guarantee lower latency. Panel checks that Wi-Fi and AWDL are on and Link is neither pairing nor connected. Only an explicit request opens a macOS administrator prompt. A temporary process attempts to restore AWDL on stop, Wi-Fi change, Link pairing or connection, timeout, sleep or exit. Both the dashboard and menu offer recovery while the native sampler warms up. If a helper stops responding, Panel checks AWDL ten seconds after Stop or 90 seconds after a Restore request. If AWDL is down or its state is unknown, Restore becomes available again. Each retry requires confirmation. If the watchdog itself is forcibly killed or hardware disappears, restoration is best effort. Check the **Restore** action when verification fails.

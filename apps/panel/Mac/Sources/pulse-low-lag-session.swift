@@ -127,14 +127,20 @@ final class PulseWatchdog: PulseLidSession {
       set -u
       exec 2>/dev/null
       alive() { kill -0 \(parent) && kill -0 \(lease); }
-      is_up() {
+      interface_is() {
         status=$(/sbin/ifconfig awdl0) || return 1
-        printf '%s\\n' "$status" | /usr/bin/grep -Eq '^awdl0: flags=[[:xdigit:]]+<UP[,>]'
+        printf '%s\\n' "$status" | /usr/bin/awk -v want="$1" '
+          $1=="awdl0:" {
+            count++
+            if ($2 ~ "^flags=[[:xdigit:]]+<[[:alnum:]_,]+>$")
+              state=($2 ~ "[<,]UP[,>]" ? "up" : "down")
+          }
+          END { if (count!=1 || state!=want) exit 1 }'
       }
       restore() {
         trap '' HUP INT TERM
         for attempt in 1 2 3; do
-          if is_up || { /sbin/ifconfig awdl0 up && is_up; }; then
+          if interface_is up || { /sbin/ifconfig awdl0 up && interface_is up; }; then
             printf 'restored'
             return
           fi
@@ -146,16 +152,22 @@ final class PulseWatchdog: PulseLidSession {
 
       """
     if restoreOnly { return preamble + "restore" }
+    // vx-bot/NOTE: A successful write can leave AWDL up. Check again after
+    // the first tick in case macOS reactivated it before Panel's first poll.
     return preamble + """
-      is_up || { printf declined; exit 0; }
+      interface_is up || { printf declined; exit 0; }
       trap 'exit 0' HUP INT TERM
       alive || { printf declined; exit 0; }
       trap restore EXIT
       /sbin/ifconfig awdl0 down || exit 0
+      interface_is down || exit 0
       remaining=900
       while alive && [ "$remaining" -gt 0 ]; do
         /bin/sleep 1 || break
         remaining=$((remaining - 1))
+        if [ "$remaining" -eq 899 ] || [ $((remaining % 10)) -eq 0 ]; then
+          interface_is down || break
+        fi
       done
       """
   }
