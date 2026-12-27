@@ -51,6 +51,8 @@ The Screen Sharing connection was initiated manually through Link. No automatic 
 
 The Air lost the mini’s Bonjour services at 22:11:26. A brief Wi-Fi return canceled the conditional restart. During the longer outage the Air reported no Wi-Fi link from 22:11:58 to 22:14:48. Remote Login and Screen Sharing reappeared at 22:14:49. The mini acquired a different IPv4 address at 22:14:52. Its boot time and Panel process start time were unchanged. Link recovered with both peers connected and both IPv4 and IPv6 Screen Sharing probes succeeded. This run covers address changes on a running Mac only.
 
+A second router cycle left the Air offline from 22:21:42 to 22:24:14. The mini held its restart at the idle check. Build activity was logged close to that check. Its Wi-Fi lease renewed at 22:24:28. The boot and Panel launch times again stayed unchanged. The mini was screen-locked. Both Screen Sharing routes answered while Link waited, and Rex remained accessible. A locked desktop and a Mac waiting for its first FileVault unlock are separate cases.
+
 ## Acceptance checks
 
 1. Pair two Macs. Compare both fingerprints. Change an offer, disconnect, or let it expire. Saving must require confirmation of a current identity. Check that a changed pin stops the connection.
