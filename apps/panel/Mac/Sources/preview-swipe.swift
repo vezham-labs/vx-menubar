@@ -150,6 +150,10 @@ final class PreviewPageTurn {
       self.turn = turn
     }
 
+    func lockAxisIfNeeded() {
+      if axis == nil, swipe.hasMotion { axis = swipe.isVertical ? .vertical : .horizontal }
+    }
+
     func passThrough() {
       route = .scroll
       let events = buffer
@@ -351,17 +355,27 @@ final class PreviewPageTurn {
         afterLift(packet, for: contact, forward: forward)
         return
       }
+      // A lift can carry the last motion, even the entire swipe. Count it
+      // before locking the axis and saving the approach for a split tail.
+      // Preserve the original packet for Preview if this is a pan.
+      var step = packet
+      if packet.phase == Int64(CGScrollPhase.ended.rawValue), packet.x != 0 || packet.y != 0 {
+        let motion = ScrollPacket(
+          x: packet.x, y: packet.y, phase: Int64(CGScrollPhase.changed.rawValue))
+        _ = contact.swipe.update(motion, now: time, trackingSpread: contact.trackingSpread)
+        contact.lockAxisIfNeeded()
+        step = ScrollPacket(x: 0, y: 0, phase: packet.phase)
+      }
       let prior = contact.swipe
       contact.direction = contact.swipe.update(
-        packet, now: time, verticalPaging: contact.axis == .vertical,
+        step, now: time, verticalPaging: contact.axis == .vertical,
         trackingSpread: contact.trackingSpread, shown: contact.requested)
       if packet.phase != Int64(CGScrollPhase.began.rawValue)
         && packet.phase != Int64(CGScrollPhase.changed.rawValue)
       {
         contact.finished = time
-        if packet.phase == Int64(CGScrollPhase.ended.rawValue), packet.x == 0, packet.y == 0,
-          !contact.background, contact.direction == nil, contact.requested == nil,
-          contact.axis != nil
+        if packet.phase == Int64(CGScrollPhase.ended.rawValue), !contact.background,
+          contact.direction == nil, contact.requested == nil, contact.axis != nil
         {
           contact.unfinishedSwipe = prior
           if contact.triedPreload, contact.hasSpreadWindow, keepReady(),
@@ -383,9 +397,7 @@ final class PreviewPageTurn {
         contact.bufferedLift = contact.buffer.count
       }
       contact.buffer.append(forward)
-      if contact.axis == nil && contact.swipe.hasMotion {
-        contact.axis = contact.swipe.isVertical ? .vertical : .horizontal
-      }
+      contact.lockAxisIfNeeded()
       if contact.buffer.count > 24 && contact.route == nil { contact.route = .scroll }
     }
     stageDuringLayout(contact)

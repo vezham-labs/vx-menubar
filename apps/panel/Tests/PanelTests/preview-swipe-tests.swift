@@ -828,6 +828,71 @@ import Testing
     }
   }
 
+  @Test(arguments: [false, true])
+  func spreadAcceptsFirstMotionOnLift(vertical: Bool) async {
+    for sign in [-1, 1] {
+      let spread = Spread()
+      spread.scroll(0, phase: 1)
+      spread.scroll(sign * 95, vertical: vertical, phase: 4)
+      await spread.pages.pending?.value
+      #expect(spread.selections == [sign < 0 ? .next : .previous])
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func splitApproachCountsLiftMotionOnceWithinOriginalDeadline(vertical: Bool) async {
+    for delay in [0, 199, 200] {
+      for sign in [-1, 1] {
+        let spread = Spread()
+        spread.scroll(0, phase: 1)
+        spread.scroll(sign * 39, vertical: vertical, phase: 2)
+        spread.time += .milliseconds(280)
+        spread.scroll(sign * 16, vertical: vertical, phase: 4)
+        if delay > 0 { await spread.pages.pending?.value }
+        spread.scroll(sign * 24, vertical: vertical, phase: 2)
+        await spread.pages.pending?.value
+        #expect(spread.selections.isEmpty)
+        spread.time += .milliseconds(delay)
+        spread.scroll(sign, vertical: vertical, phase: 2)
+        spread.scroll(0, momentum: 1)
+        spread.scroll(sign * 16, vertical: vertical, momentum: 2)
+        spread.scroll(0, momentum: 3)
+        await spread.pages.pending?.value
+        let direction: PreviewSwipe.Direction = sign < 0 ? .next : .previous
+        #expect(spread.selections == (delay < 200 ? [direction] : []))
+      }
+    }
+  }
+
+  @Test func liftMotionRemainsOneOriginalPacketWhenZoomed() async {
+    let pages = PreviewPageTurn(now: { start }, active: { 12 }, navigation: { _, _ in .scroll })
+    let pan = [
+      ScrollPacket(x: 0, y: 0, phase: 1),
+      ScrollPacket(x: 3, y: -95, phase: 4),
+      ScrollPacket(x: 0, y: -7, momentum: 1),
+      ScrollPacket(x: 0, y: 0, momentum: 3),
+    ]
+    var sent = [ScrollPacket]()
+    for packet in pan {
+      pages.observe(
+        packet, at: .zero, forward: { sent.append($0) },
+        turn: { _ in Issue.record("Zoomed pan turned a page") })
+    }
+    await pages.pending?.value
+    #expect(sent == pan)
+  }
+
+  @Test func liftMotionCannotReverseAnApproachOrReviveACancellation() async {
+    for phase in [Int64(4), Int64(8)] {
+      let spread = Spread()
+      spread.scroll(-55, phase: 1)
+      spread.scroll(phase == 4 ? 12 : -12, phase: phase)
+      spread.scroll(-45, phase: 2)
+      await spread.pages.pending?.value
+      #expect(spread.selections.isEmpty)
+    }
+  }
+
   @Test func splitTailKeepsTheFirstLiftAndStopsAtContactBoundaries() async {
     enum Boundary: CaseIterable {
       case short, reversal, wrongAxis, momentum, cancelled, focus, nextContact, expired, inTime
