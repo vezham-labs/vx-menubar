@@ -321,6 +321,8 @@ Low Lag and the closed-lid override both start a separate process that waits for
 
 The tests ran the unprivileged process through a real timeout, then used simulated elapsed time to cover both approval limits. They also checked loss of monitoring during a request, an active session and a restore. The tests left AWDL and system sleep unchanged. Recovery after a privileged change still needs hardware verification.
 
+For a user-requested recovery, both helpers now confirm that Panel and its timer are still running immediately before each restore attempt. In four simulated cases the request expired during the first status check or after an ineffective first write. Neither helper issued a write after it detected expiry. Automatic cleanup still attempts restoration after a session loses its timer or Panel exits. These tests made no changes to Wi-Fi or sleep settings.
+
 ## Operating boundaries
 
 [Low Lag](https://mole.fit/blog/mac-wifi-stutter-awdl) can disrupt other peer-to-peer services and does not guarantee lower latency. Panel checks that Wi-Fi and AWDL are on and Link is neither pairing nor connected. Only an explicit request opens a macOS administrator prompt. A temporary process attempts to restore AWDL on stop, Wi-Fi change, Link pairing or connection, timeout, sleep or exit. Both the dashboard and menu offer recovery while the native sampler warms up. If a helper stops responding, Panel checks AWDL ten seconds after Stop or 90 seconds after a Restore request. If AWDL is down or its state is unknown, Restore becomes available again. Each retry requires confirmation. If the watchdog itself is forcibly killed or hardware disappears, restoration is best effort. Check the **Restore** action when verification fails.
