@@ -126,8 +126,12 @@ public final class GammaDimming {
     guard let session else { return true }
     guard let current = read() else { return false }
     if session.owns(current) && current != session.original {
-      guard write(session.original), let actual = read(), actual.matches(session.original)
-      else { return false }
+      guard write(session.original), let actual = read() else { return false }
+      guard actual.matches(session.original) else {
+        // vx-bot/NOTE: Retry only while the display still has this partial restoration.
+        self.session = Session(original: session.original, applied: actual, unverifiedPrevious: nil)
+        return false
+      }
     }
     self.session = nil
     return true

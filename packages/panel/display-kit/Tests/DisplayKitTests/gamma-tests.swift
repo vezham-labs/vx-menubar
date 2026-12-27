@@ -94,6 +94,36 @@ struct GammaTests {
     #expect(display.current == display.original)
   }
 
+  @Test func retriesAnInaccurateRestoreUntilTheOriginalIsVerified() {
+    let display = TestDisplay()
+    let gamma = display.controller()
+    #expect(gamma.set(0.5))
+    display.transform = { $0.dimmed(to: 0.95) }
+    #expect(!gamma.restore())
+    display.transform = { $0.dimmed(to: 0.98) }
+    #expect(!gamma.restore())
+    #expect(display.current != display.original)
+    display.transform = { $0 }
+    #expect(gamma.restore())
+    #expect(display.current == display.original)
+    #expect(!gamma.isApplied)
+    #expect(display.writes == 4)
+  }
+
+  @Test func relinquishesAnInaccurateRestoreWhenAnotherAppAdjustsTheCurve() {
+    let display = TestDisplay()
+    let gamma = display.controller()
+    #expect(gamma.set(0.5))
+    display.transform = { $0.dimmed(to: 0.95) }
+    #expect(!gamma.restore())
+    let external = display.current.dimmed(to: 0.9995)
+    display.current = external
+    display.transform = { $0 }
+    #expect(gamma.restore())
+    #expect(display.current == external)
+    #expect(display.writes == 2)
+  }
+
   @Test func retainsOwnershipUntilRestorationSucceeds() {
     let display = TestDisplay()
     let gamma = display.controller()
