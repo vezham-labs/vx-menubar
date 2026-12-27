@@ -57,7 +57,8 @@ final class LinkModel: ObservableObject {
   var recordingShortcut: () -> Bool = { false }
   let headless: HeadlessAccess
   private let secureInput: () -> Bool
-  private let secureApp: @MainActor () -> String?
+  private let secureApp: @MainActor () -> SecureInputApp.Report?
+  private var attribution = SecureInputApp.Attribution()
   private var inputRequests = Set<UUID>()
   @Published private(set) var localSecureApp: String?
   @Published private(set) var remoteSecureApps = [UUID: String]()
@@ -97,7 +98,7 @@ final class LinkModel: ObservableObject {
   init(
     defaults: UserDefaults = .standard, storage: TrustStore? = nil, pool: Connections? = nil,
     secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
-    secureApp: @escaping @MainActor () -> String? = SecureInputApp.reportedName
+    secureApp: @escaping @MainActor () -> SecureInputApp.Report? = SecureInputApp.reportedApp
   ) {
     self.defaults = defaults
     headless = HeadlessAccess(defaults: defaults)
@@ -626,11 +627,13 @@ final class LinkModel: ObservableObject {
     // vx-bot/NOTE: Resolve the app on the existing poll, never in the input event tap.
     let lookup =
       secure && live.contains { $0.acceptsInput(reverseInput) || $0.sendsInput(reverseInput) }
-    updateKeyboard(secure, name: lookup ? secureApp() : nil)
+    let report = lookup && !attribution.ambiguous ? secureApp() : nil
+    updateKeyboard(secure, name: attribution.name(for: report))
     relay.refreshPreview(requests: inputRequests, localSecure: secure)
   }
 
   private func updateKeyboard(_ secure: Bool, name: String? = nil) {
+    if !secure { attribution = .init() }
     if secureInputActive != secure { secureInputActive = secure }
     if localSecureApp != name { localSecureApp = name }
     relay.updateKeyboard(localSecure: secure, securePeers: secureInputPeers)

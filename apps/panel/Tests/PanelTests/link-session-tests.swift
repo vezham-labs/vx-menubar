@@ -334,6 +334,22 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   }
 }
 
+@Test func secureAppFollowingFocusStopsAttributionAndSharingWithoutReleasingKeys() {
+  var attribution = SecureInputApp.Attribution()
+  let first = SecureInputApp.Report(pid: 101, name: "Safari", foreground: true)
+  #expect(attribution.name(for: first) == "Safari")
+  #expect(attribution.name(for: nil) == nil)
+  #expect(attribution.name(for: first) == "Safari")
+  let next = SecureInputApp.Report(pid: 102, name: "Safari", foreground: true)
+  let name = attribution.name(for: next)
+  #expect(name == nil)
+  #expect(attribution.name(for: first) == nil)
+  let access = SecureInputApp.access(
+    accepts: true, requests: false, peerAccepts: false, peerRequests: true,
+    secure: true, sharing: true, appName: name)
+  #expect(access == .inputAllowed(true, pause: .secureInput))
+}
+
 @Test @MainActor func secureAppSharingIsPerPairTransientAndRevocable() throws {
   let suite = "link.app-name." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
@@ -343,12 +359,14 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   let other = TrustedPeer(id: UUID(), name: "Other", receiving: true, enabled: true)
   for peer in [mac, other] { try store.save(peer, secret: Channel.makeCode()) }
   let pool = Connections(store: store) { _, _, _ in }
-  @MainActor final class Owner { var name: String? = "Safari" }
+  @MainActor final class Owner {
+    var report: SecureInputApp.Report? = .init(pid: 101, name: "Safari", foreground: true)
+  }
   let owner = Owner()
   var secure = true
   let link = LinkModel(
     defaults: defaults, storage: store, pool: pool, secureInput: { secure },
-    secureApp: { owner.name })
+    secureApp: { owner.report })
   link.start()
   defer { link.shutdown() }
   pool.status(mac.id, true)
@@ -368,13 +386,17 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   #expect(link.secureInputLock(for: mini) == .both)
   #expect(link.menuStatus.detail.contains("Mini · macOS reports Terminal"))
   #expect(!link.menuStatus.detail.contains("Mail"))
-  owner.name = "Passwords"
+  owner.report = .init(pid: 102, name: "Passwords", foreground: false)
   link.retryInput()
   #expect(!link.menuStatus.detail.contains("Safari"))
   #expect(link.menuStatus.detail.contains("Passwords"))
-  owner.name = nil
+  owner.report = nil
   link.retryInput()
   #expect(link.menuStatus.detail.contains("App unavailable"))
+  owner.report = .init(pid: 103, name: "Finder", foreground: true)
+  link.retryInput()
+  #expect(link.localSecureApp == nil && link.menuStatus.state.lock == .both)
+  #expect(link.remoteSecureApps[mac.id] == "Terminal")
   pool.message(mac.id, .inputAllowed(true, pause: .secureInput))
   #expect(link.remoteSecureApps.isEmpty)
   #expect(link.menuStatus.state.lock == .both)
@@ -391,6 +413,9 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   secure = false
   pool.message(mac.id, .inputAllowed(true, pause: .secureInput, appName: "Terminal"))
   #expect(link.menuStatus.state.lock == .remote)
+  secure = true
+  link.retryInput()
+  #expect(link.localSecureApp == "Finder" && link.menuStatus.state.lock == .both)
   link.setShareSecureApp(mac.id, enabled: true)
   pool.status(mac.id, false)
   #expect(link.remoteSecureApps.isEmpty)
