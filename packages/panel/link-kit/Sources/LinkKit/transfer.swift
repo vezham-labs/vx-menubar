@@ -75,6 +75,7 @@ public struct Transfer: Sendable {
   public private(set) var phase: Phase = .idle
   public private(set) var offer: TransferOffer?
   private var payload = Data()
+  private var incomingDigest = SHA256()
   private var offset = 0
   private static let chunkSize = 8 * 1024
 
@@ -102,6 +103,8 @@ public struct Transfer: Sendable {
 
   public mutating func accept() -> TransferMessage? {
     guard phase == .pending, let offer else { return nil }
+    // vx-bot/NOTE: Only reserve the bounded payload after local approval.
+    payload.reserveCapacity(offer.size)
     phase = .receiving
     return .accept(offer.id)
   }
@@ -143,10 +146,13 @@ public struct Transfer: Sendable {
       return nil
     case .chunk(_, let start, let bytes)
     where phase == .receiving && start == offset && bytes.count == next - offset:
+      // vx-bot/NOTE: Input shares this queue. Check each validated chunk once
+      // so the final ACK never has to scan the entire file.
+      incomingDigest.update(data: bytes)
       payload.append(bytes)
       offset = next
       if offset == offer.size {
-        guard Data(SHA256.hash(data: payload)) == offer.digest, offer.kind.accepts(payload) else {
+        guard Data(incomingDigest.finalize()) == offer.digest, offer.kind.accepts(payload) else {
           finish(.failed)
           return .cancel(offer.id)
         }
@@ -172,6 +178,7 @@ public struct Transfer: Sendable {
   private mutating func finish(_ phase: Phase) {
     self.phase = phase
     payload = Data()
+    incomingDigest = SHA256()
     offset = 0
   }
 }

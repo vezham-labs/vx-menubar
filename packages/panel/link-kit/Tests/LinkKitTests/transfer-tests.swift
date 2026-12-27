@@ -16,7 +16,7 @@ private func wire(_ message: TransferMessage?) throws -> TransferMessage {
   return decoded
 }
 
-@Test(arguments: [0, 1, 8192, 8193, 26000])
+@Test(arguments: [0, 1, 8192, 8193, 16384, 26000])
 func transferWaitsForApprovalAndRoundTripsThroughBoundedFrames(_ count: Int) throws {
   // vx-bot/NOTE: An all-ones payload maximizes the number of slashes in base64.
   let bytes = Data(repeating: 255, count: count + 5).dropFirst(5)
@@ -141,5 +141,33 @@ func transferWaitsForApprovalAndRoundTripsThroughBoundedFrames(_ count: Int) thr
     _ = transfer.accept()
     #expect(transfer.receive(.chunk(item.id, 0, bytes)) == .cancel(item.id))
     #expect(transfer.phase == .failed && transfer.received == nil)
+  }
+}
+
+@Test func transferChecksTheMiddleOfThePayloadAndResetsBetweenOffers() throws {
+  let first = Data(repeating: 1, count: 8192)
+  let middle = Data(repeating: 2, count: 8192)
+  let last = Data([3, 4, 5])
+  let payload = first + middle + last
+  var receiver = Transfer()
+  for damaged in [true, false] {
+    var sender = Transfer()
+    let offer = try wire(sender.start(kind: .file, name: "Example", data: payload))
+    let id = offer.id
+    #expect(receiver.receive(offer) == nil)
+    #expect(receiver.accept() == .accept(id))
+    #expect(receiver.receive(.chunk(id, 0, first)) == .ack(id, 8192))
+    let bytes = damaged ? first : middle
+    #expect(receiver.receive(.chunk(id, 8192, bytes)) == .ack(id, 16384))
+    #expect(receiver.received == nil)
+    let response = receiver.receive(.chunk(id, 16384, last))
+    if damaged {
+      #expect(response == .cancel(id))
+      #expect(receiver.phase == .failed && receiver.received == nil)
+    } else {
+      #expect(response == .ack(id, payload.count))
+      #expect(receiver.received == payload)
+    }
+    receiver.reset()
   }
 }
