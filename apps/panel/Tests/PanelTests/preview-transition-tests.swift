@@ -25,6 +25,31 @@ import Testing
     #expect(!reusable(-1))
   }
 
+  @Test func standbySizesOnlyAnEmptyHiddenWindow() {
+    _ = NSApplication.shared
+    let panel = NSPanel(
+      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    let view = NSImageView()
+    panel.contentView = view
+    let frame = CGRect(x: 40, y: 40, width: 600, height: 400)
+    PreviewTransition.prepareStandbyPanel(panel, frame: frame)
+    #expect(panel.frame == frame)
+    #expect(!panel.isVisible && !panel.isKeyWindow)
+    #expect(view.image == nil)
+
+    let image = NSImage(size: frame.size)
+    view.image = image
+    let moved = frame.offsetBy(dx: 20, dy: 10)
+    PreviewTransition.prepareStandbyPanel(panel, frame: moved)
+    #expect(panel.frame == frame)
+    #expect(view.image === image)
+    view.image = nil
+    PreviewTransition.prepareStandbyPanel(panel, frame: moved)
+    #expect(panel.frame == moved)
+    #expect(!panel.isVisible && view.image == nil)
+  }
+
   @Test func coldPresentationReservesTimeOnlyAfterLift() {
     #expect(PreviewTransition.frameWait(.milliseconds(67), afterLift: false) == .milliseconds(67))
     #expect(PreviewTransition.frameWait(.milliseconds(145), afterLift: true) == .milliseconds(95))

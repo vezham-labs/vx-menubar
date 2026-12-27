@@ -426,11 +426,26 @@ final class PreviewTransition: PreviewTransitioning {
       }
       do {
         try await stream.startCapture()
-        if Task.isCancelled || self.feed?.stream !== stream { try? await stream.stopCapture() }
+        if Task.isCancelled || self.feed?.stream !== stream {
+          try? await stream.stopCapture()
+        } else if self.showing == nil, Self.enabled,
+          UserDefaults.standard.bool(forKey: Self.readyKey)
+        {
+          Self.prepareStandbyPanel(self.panel, frame: layout.window)
+        }
       } catch {
         if self.feed?.stream === stream { self.cancel() }
       }
     }
+  }
+
+  // Creating and sizing the window on first use can take longer than 200 ms.
+  // Leave it empty and hidden until display validates the owner and image.
+  static func prepareStandbyPanel(_ panel: NSPanel, frame: CGRect) {
+    guard !panel.isVisible, panel.frame != frame,
+      let view = panel.contentView as? NSImageView, view.image == nil
+    else { return }
+    panel.setFrame(frame, display: false)
   }
 
   private func armExpiry(for t: Target, id: CGWindowID) {
