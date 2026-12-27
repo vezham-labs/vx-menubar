@@ -11,6 +11,8 @@
 
 ## Wi-Fi recovery before login
 
+**Complete for now.** On the Air and mini, Panel recovered during a router outage at startup, opened Screen Sharing after FileVault approval and reconnected Link after desktop login. A full power-off start with the router already down is deferred. No further router cycle is scheduled.
+
 The controller watches the saved Mac for up to two minutes after a disconnect. Each scheduled check covers earlier network and address announcements. If an announcement arrives during the last wait or an unanswered probe that runs past the deadline, Panel makes one final check. It preserves a verified FileVault challenge that was already in flight. The approval timeout and host identity checks still apply. An unavailable Mac can trigger a fresh watch when it reappears.
 
 Before the first unlock, macOS on the receiving Mac handles Wi-Fi. [Apple lists previously joined WPA2 Personal networks for FileVault](https://support.apple.com/en-nz/guide/deployment/dep82064ec40/web). Check Auto-Join on the receiver and verify the saved hostname over both IPv4 and scoped IPv6. Record a restart with the access point already available separately from a simultaneous power outage. A DHCP lease issued after login alone cannot establish when the Mac first joined Wi-Fi.
