@@ -36,44 +36,55 @@ struct SharedItem: Sendable {
     else { throw Failure.protected }
   }
 
-  @MainActor static func load(_ provider: NSItemProvider) async throws -> SharedItem {
+  // vx-bot/NOTE: Providers can withhold completion or call it after cancellation.
+  // End the wait ourselves and ask the source to stop work via its own Progress.
+  @MainActor static func representation<Value: Sendable>(
+    _ failure: Failure, canRead: @MainActor () -> Bool,
+    _ request: (@escaping @Sendable (Value?) -> Void) -> Progress
+  ) async throws -> Value {
+    try Task.checkCancellation()
+    guard canRead() else { throw CancellationError() }
+    let (values, writer) = AsyncStream<Value>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    let progress = request { value in
+      if let value { writer.yield(value) }
+      writer.finish()
+    }
+    return try await withTaskCancellationHandler {
+      var reader = values.makeAsyncIterator()
+      let value = await reader.next()
+      try Task.checkCancellation()
+      // vx-bot/NOTE: Secure Input can change while Finder resolves the file URL.
+      guard canRead() else { throw CancellationError() }
+      guard let value else { throw failure }
+      return value
+    } onCancel: {
+      writer.finish()
+      progress.cancel()
+    }
+  }
+
+  @MainActor static func load(_ provider: NSItemProvider, canRead: @MainActor () -> Bool)
+    async throws -> SharedItem
+  {
     let types = provider.registeredTypeIdentifiers
     try checkTypes(types)
     if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-      let url: URL = try await withCheckedThrowingContinuation { continuation in
-        provider.loadObject(ofClass: NSURL.self) { object, _ in
-          guard let url = object as? URL else {
-            continuation.resume(throwing: Failure.file)
-            return
-          }
-          continuation.resume(returning: url)
-        }
+      let url: URL = try await representation(.file, canRead: canRead) { finish in
+        provider.loadObject(ofClass: NSURL.self) { object, _ in finish(object as? URL) }
       }
       return try await load(file: url)
     }
     if let type = types.first(where: { UTType($0)?.conforms(to: .image) == true }) {
-      let bytes: Data = try await withCheckedThrowingContinuation { continuation in
-        provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
-          guard let data else {
-            continuation.resume(throwing: Failure.image)
-            return
-          }
-          continuation.resume(returning: data)
-        }
+      let bytes: Data = try await representation(.image, canRead: canRead) { finish in
+        provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in finish(data) }
       }
       return try await image(bytes)
     }
     guard provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) else {
       throw Failure.unsupported
     }
-    let value: String = try await withCheckedThrowingContinuation { continuation in
-      provider.loadObject(ofClass: NSString.self) { object, _ in
-        guard let text = object as? String else {
-          continuation.resume(throwing: Failure.text)
-          return
-        }
-        continuation.resume(returning: text)
-      }
+    let value: String = try await representation(.text, canRead: canRead) { finish in
+      provider.loadObject(ofClass: NSString.self) { object, _ in finish(object as? String) }
     }
     return try text(value)
   }

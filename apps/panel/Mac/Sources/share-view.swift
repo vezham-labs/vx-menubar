@@ -45,6 +45,8 @@ struct ShareCard: View {
         default:
           Button("Done", action: share.cancel)
         }
+      } else if share.loadingDrop {
+        Button("Cancel", action: share.cancel)
       } else {
         HStack {
           Button("Send File…", systemImage: "folder", action: share.chooseFile)
@@ -94,7 +96,7 @@ struct ShareCard: View {
 
   private var title: String {
     switch share.phase {
-    case .idle: "Send an item"
+    case .idle: share.loadingDrop ? "Loading item…" : "Send an item"
     case .pending: "Incoming item"
     case .offering, .sending: "Sending"
     case .receiving: "Receiving"
@@ -112,12 +114,5 @@ struct ShareCard: View {
     case .sent: "checkmark.circle"
     default: "square.and.arrow.up"
     }
-  }
-}
-
-extension LinkShare {
-  func drop(_ providers: [NSItemProvider]) -> Bool {
-    guard ready, providers.count == 1, let provider = providers.first else { return false }
-    return prepare { try await SharedItem.load(provider) }
   }
 }

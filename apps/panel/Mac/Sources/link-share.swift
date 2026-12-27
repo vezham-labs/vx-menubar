@@ -37,6 +37,8 @@ final class LinkShare: ObservableObject {
   @Published private(set) var phase: Transfer.Phase = .idle
   @Published private(set) var progress = 0.0
   @Published private(set) var working = false
+  private var dropStarted: ContinuousClock.Instant?
+  var loadingDrop: Bool { dropStarted != nil }
   @Published private(set) var message = ""
   var offer: TransferOffer? { transfer.offer }
   var ready: Bool { phase == .idle && prepared == nil && !working }
@@ -74,6 +76,7 @@ final class LinkShare: ObservableObject {
     // cancellation before publishing the file or replacing the pasteboard.
     activeOperation?.cancel()
     activeOperation = nil
+    dropStarted = nil
     working = false
     review = nil
     receipt = nil
@@ -96,7 +99,11 @@ final class LinkShare: ObservableObject {
   }
 
   func expire(now: ContinuousClock.Instant? = nil) {
-    guard !ready, !working, lastChange.duration(to: now ?? clock()) >= .seconds(120) else { return }
+    // vx-bot/NOTE: A silent drag source must not reserve the share indefinitely.
+    // Open pickers and save sheets still wait for the user's response.
+    guard !ready, !working || loadingDrop,
+      (dropStarted ?? lastChange).duration(to: now ?? clock()) >= .seconds(120)
+    else { return }
     cancel()
     message = "Transfer expired."
   }
@@ -108,6 +115,7 @@ final class LinkShare: ObservableObject {
       defer {
         if !Task.isCancelled {
           activeOperation = nil
+          dropStarted = nil
           working = false
         }
       }
@@ -120,6 +128,15 @@ final class LinkShare: ObservableObject {
         message = error.localizedDescription
       }
     }
+  }
+
+  func drop(_ providers: [NSItemProvider]) -> Bool {
+    guard providers.count == 1, let provider = providers.first else { return false }
+    let started = prepare { [self] in
+      try await SharedItem.load(provider) { connected && allowed() }
+    }
+    if started { dropStarted = clock() }
+    return started
   }
 
   @discardableResult

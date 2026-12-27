@@ -3,6 +3,7 @@ import DisplayKit
 import Foundation
 import Network
 import Testing
+import UniformTypeIdentifiers
 
 @testable import LinkKit
 @testable import Panel
@@ -800,6 +801,67 @@ func shareSaveRetryRetainsDataAfterCollisionOrCancellation(cancelled: Bool) asyn
   #expect(!share.prepare { SharedItem(kind: .file, name: "a", data: Data()) })
   share.disconnect()
   #expect(!share.prepare { SharedItem(kind: .file, name: "b", data: Data()) })
+}
+
+@MainActor
+private final class DeferredDrop {
+  var reply: (@Sendable (Data?, Error?) -> Void)?
+
+  func provider(_ type: UTType) -> NSItemProvider {
+    let provider = NSItemProvider()
+    provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) {
+      [weak self] completion in
+      Task { @MainActor in self?.reply = completion }
+      return Progress(totalUnitCount: 1)
+    }
+    return provider
+  }
+}
+
+@Test @MainActor func secureInputWhileResolvingADroppedURLSkipsTheRead() async throws {
+  var secure = false
+  let share = LinkShare(
+    peer: "Mini", allowed: { !secure }, send: { _ in Issue.record("Unexpected offer") },
+    attention: { _ in })
+  let source = DeferredDrop()
+  try #require(share.drop([source.provider(.fileURL)]))
+  try await waitForLink { source.reply != nil }
+  secure = true
+  // vx-bot/NOTE: Reading the nonexistent file would produce a visible error.
+  let missing = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+  source.reply?(missing.dataRepresentation, nil)
+  try await waitForLink { share.ready }
+  #expect(!share.loadingDrop && !share.canPrepare && share.message.isEmpty)
+  secure = false
+  try #require(share.drop([NSItemProvider(object: "Retry" as NSString)]))
+  try await waitForLink { share.prepared != nil }
+  #expect(share.prepared?.data == Data("Retry".utf8) && !share.loadingDrop)
+}
+
+@Test @MainActor func stalledDropTimesOutAndALateReplyCannotReplaceAnIncomingOffer() async throws {
+  var now = ContinuousClock.now
+  let share = LinkShare(
+    peer: "Air", allowed: { true }, send: { _ in Issue.record("Unexpected refusal") },
+    attention: { _ in }, clock: { now })
+  let source = DeferredDrop()
+  now += .seconds(180)
+  try #require(share.drop([source.provider(.utf8PlainText)]))
+  try await waitForLink { source.reply != nil }
+  now += .seconds(119)
+  share.expire()
+  #expect(share.loadingDrop && share.working && !share.ready)
+  now += .seconds(1)
+  share.expire()
+  #expect(share.ready && !share.loadingDrop && share.message == "Transfer expired.")
+
+  var sender = Transfer()
+  let sent = sender.start(kind: .file, name: "New.txt", data: Data([1]))
+  let offer = try #require(sent)
+  share.receive(offer)
+  source.reply?(Data("Old".utf8), nil)
+  await Task.yield()
+  #expect(share.phase == .pending && share.offer?.id == offer.id)
+  #expect(share.prepared == nil && share.message.isEmpty)
 }
 
 @Test @MainActor func directWiFiIsLocalToOneSavedPair() throws {

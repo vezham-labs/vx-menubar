@@ -5,12 +5,39 @@ import UniformTypeIdentifiers
 
 @testable import Panel
 
+@MainActor @Test func cancellingAProviderReadStopsProgressWithoutWaitingForCompletion() async throws
+{
+  let progress = Progress(totalUnitCount: 1)
+  var reply: (@Sendable (Data?) -> Void)?
+  var finished = false
+  let read = Task { @MainActor () throws -> Data in
+    defer { finished = true }
+    return try await SharedItem.representation(.image, canRead: { true }) { finish in
+      reply = finish
+      return progress
+    }
+  }
+  for _ in 0..<100 {
+    if reply != nil { break }
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  let late = try #require(reply)
+  read.cancel()
+  for _ in 0..<100 {
+    if finished { break }
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  #expect(finished && progress.isCancelled)
+  late(Data([1]))
+  await #expect(throws: CancellationError.self) { try await read.value }
+}
+
 @MainActor @Test func clipboardRoundTripOnlyUsesAnExplicitLocalPasteboard() async throws {
   let board = NSPasteboard.withUniqueName()
   defer { board.releaseGlobally() }
   let text = "Hello, வணக்கம்"
   let provider = NSItemProvider(object: text as NSString)
-  let item = try await SharedItem.load(provider)
+  let item = try await SharedItem.load(provider, canRead: { true })
   #expect(item.kind == .text)
   try await item.copy(to: board, canPublish: { true })
   let copied = try await SharedItem.clipboard(board)
@@ -43,7 +70,7 @@ private func singlePixelPNG() throws -> Data {
     completion(pixel, nil)
     return nil
   }
-  let image = try await SharedItem.load(provider)
+  let image = try await SharedItem.load(provider, canRead: { true })
   #expect(image.kind == .image)
   try await image.copy(to: board, canPublish: { true })
   let copied = try await SharedItem.clipboard(board)
@@ -79,7 +106,7 @@ private func singlePixelPNG() throws -> Data {
 @MainActor @Test func dragProvidersRecheckWhenTheReceivingAppRequestsBytes() async throws {
   let text = Data("Hello, வணக்கம்".utf8)
   let allowed = SharedDrag.provider(text, type: .utf8PlainText, canPublish: { true })
-  let received = try await SharedItem.load(allowed)
+  let received = try await SharedItem.load(allowed, canRead: { true })
   #expect(received.kind == .text && received.data == text)
 
   for (type, data) in [(UTType.utf8PlainText, text), (.png, try singlePixelPNG())] {
