@@ -394,6 +394,23 @@ Before C, we relaunched the same signed Air build. The saved sender reconnected.
 
 We restored Continuous Scroll and the original viewer position, closed the generated document and test viewer, and verified the routes and both Preview preferences. Secure Input paused keyboard sharing, so live typing and file transfer were left open.
 
+##### Scroll delivery across overlapping windows on 27 December 2026
+
+When Preview has focus but another app owns the window under the pointer, the other app should receive the scroll without waiting for Preview. We opened a generated test PDF and put a nonactivating AppKit panel over it. A local driver fed the receiver eight packets per swipe, including initial contact, cancellation, movement, lift and momentum. It simulated layout completion at 199 or 200 ms after lift and pointer displacement of 5 or 6 points on both swipe axes.
+
+On `06552eb9`, none of the eight swipes over the panel reached the forwarding callback in full before layout. Only two arrived intact afterwards. The other six stopped at contact and cancellation. On `db54694d`, all eight arrived intact before layout, without requesting PDF navigation. A mouse-transparent panel and the uncovered PDF still followed the Preview path in all eight cases each. The 200 ms cutoff is unchanged. The simulated delays test routing, not rendering or wireless latency.
+
+Separately, we used Screen Sharing to deliver generated input to VEZHAM-1021. Its installed Panel sent the events over wireless Link to the Air running `8a28caec`. A blank foreground AppKit window counted only scroll events from the Air’s Panel process. An earlier attempt stopped after five swipes when events from another source arrived. We excluded that incomplete run and tagged the generated events in two complete runs. Between them we reconnected after a network interruption and reversed the order of the early-contact and ordinary starts.
+
+| Generated input | Correct distance and phases | With momentum | Median to begin | Slowest to begin | Slowest to lift |
+| --------------- | --------------------------: | ------------: | --------------: | ---------------: | --------------: |
+| Early contact   |                       16/16 |           8/8 |         24.6 ms |         125.6 ms |        155.9 ms |
+| Ordinary start  |                       16/16 |           8/8 |         40.8 ms |         196.8 ms |        200.6 ms |
+
+Both runs entered through the sender’s right edge and returned through the receiver’s left edge. All swipes moved 80 points along the requested axis. Momentum added 16 points when requested. Timings start at dispatch of the movement batch, exclude the early-contact lead and include Screen Sharing, Link and event delivery to the test window. The page deadline starts at receiver lift. These timings cannot isolate Link latency or establish a physical trackpad result.
+
+The installed test used an unobstructed target and predates the window routing fix. It did not measure Preview frames. Secure Input paused keyboard sharing. We closed the temporary viewer and verified that both saved routes and Preview options matched the original settings.
+
 ##### Zoomed panning control
 
 The receiving Air zoomed the test PDF from a page width of 424.5 to 779.2 points. Four generated pans requested −95 and +95 points vertically, then −95 and +95 horizontally. A temporary read-only observer saw Panel deliver all four begin, movement and end sequences at the test window. Fresh measurements of the same page after each pan gave 0, +95, 0 and +95 points. Direct replay of the same three-event bursts in Preview on the Air, without the sender or wireless transport, produced the identical sequence. Both runs kept the same page number, restored the original page width and returned to Continuous Scroll.
