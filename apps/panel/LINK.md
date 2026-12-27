@@ -203,6 +203,33 @@ The window accepted only scroll events attributed to the installed Panel process
 
 A separate minute of sampling the established Wi-Fi socket yielded 60 smoothed TCP round-trip estimates. The median was 28.3 ms and the range was 8.3–54.4 ms. These include idle intervals and do not measure input-to-display latency. Secure Input stayed active on the receiver, so keyboard, media and transfer actions remained protected.
 
+A second run timed 12 bursts using the same 7-event positive and 12-event negative sequences as the previous signed build. The installed receiver delivered 56 events out of 114 generated, with correct distances and phase boundaries in all 12 bursts. The first nonzero movement arrived 29.5–79.4 ms after dispatch, with a median of 49.1 ms. The last event took up to 175.4 ms. The previous median was 58.3 ms. Both measurements include Screen Sharing, wireless Link and AppKit. Conditions varied between runs, so this comparison cannot attribute a speed change to the build.
+
+With the saved peer selected in the installed app, the transfer card explained why Secure Input disabled **Send File** and **Clipboard**. No file or clipboard content was sent. The test restored **This Mac**. In an isolated window using the same model and a simulated Secure Input change, both actions became available without reconnecting. A prepared item remained visible through a simulated lock and unlock. **Cancel** remained available and **Send** recovered automatically.
+
+##### Wireless Preview on the installed Air update
+
+Screen Sharing delivered generated gestures to VEZHAM-1021. The Air received them over Link with both Preview options on. Secure Input was active, which pauses standby frame preparation. Preview displayed a generated, fitted Two Pages PDF on the Air. Each run alternated 22–23 and 24–25 horizontally and vertically. The final four turns included momentum. The split gesture sent 55 points before lift, followed by 8, 11 and 6 points. The other run sent 95 points before lift.
+
+| Gesture   | Correct destinations | Complete images | Right page white | Counter mismatches with both pages visible | Refresh gaps |
+| --------- | -------------------: | --------------: | ---------------: | -----------------------------------------: | -----------: |
+| Split     |                  8/8 |             444 |               24 |                                         10 |          372 |
+| 95 points |                  8/8 |             467 |               36 |                                          3 |          380 |
+
+The split recording included the verified Panel transition window, the test window and the timing marker. On turns 2, 4, 5 and 8 the observer saw the transition. All 209 images from those turns matched. On turns 1 and 6 the visible counter disagreed with the spread. On turns 3 and 7 the right page patch went white. The first and last white samples on turn 3 were 416.7 ms apart. Gaps prevent a claim of continuous blanking.
+
+For the 95-point run, no transition appeared during three warmups or in the periodic checks. Only Preview and the marker were recorded. An unobserved overlay could have hidden some of the recorded changes. All four forward turns had white samples on the right. Three returns had a stale counter with both pages visible.
+
+The counts are disjoint. A white image has at least 80% white pixels in a sampled page patch. The counter comparison excludes these images. The verifier matched all 911 title crops to reference labels. Every counter change had a gap at 60 Hz. Neither run establishes uninterrupted rendering or physical gesture behavior. The 200 ms cutoff remains unchanged. Both runs restored Continuous Scroll, closed only the generated document and returned the pointer.
+
+##### Zoomed panning control
+
+The receiving Air zoomed the test PDF from a page width of 424.5 to 779.2 points. Four generated pans requested −95 and +95 points vertically, then −95 and +95 horizontally. A temporary read-only observer saw Panel deliver all four begin, movement and end sequences at the test window. Fresh measurements of the same page after each pan gave 0, +95, 0 and +95 points. Direct replay of the same three-event bursts in Preview on the Air, without the sender or wireless transport, produced the identical sequence. Both runs kept the same page number, restored the original page width and returned to Continuous Scroll.
+
+Other runs differed. Returning the automation pointer to the test document immediately after dispatch produced a −438-point horizontal movement and selected page 11 within the same spread. Five direct 19-point changes spaced about 16 ms apart also overshot and selected page 11. Both probes stopped when the selection changed and restored the fitted view. These checks establish that passing a scroll packet through Link does not guarantee a particular displacement in Preview. They cannot distinguish an issue with generated events from physical trackpad behavior.
+
+The sender remained paired with input enabled. The test restored the viewer size and closed only the test connection. The Air's temporary scroll observer exited.
+
 ##### Scroll phases on 27 December 2026
 
 A native local window compared the production decoder, receiver and AppKit on the Air. Four generated sequences contained 38 events. With individual 16 ms waits all 38 reached the window unchanged. With all events decoded from one read, the receiver posted 18 events and AppKit received those 18. With individual reads posted in bursts, the receiver posted 38 and AppKit delivered 18. All three paths preserved phase boundaries and signed distances. Sample count alone cannot identify a broken phase.
