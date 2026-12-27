@@ -73,9 +73,11 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
     }
   }
 
-  func supplyIfEmpty(_ image: CGImage, page: Int? = nil) {
+  func supplyIfEmpty(_ image: CGImage, page: Int? = nil, requestedAt: UInt64) {
     lock.withLock {
-      guard accepting, latest == nil, still == nil else { return }
+      // A quick reversal can return to the same page while capture is in flight.
+      // Apply the same invalidation boundary as the stream, even if the page matches.
+      guard accepting, requestedAt >= since, latest == nil, still == nil else { return }
       if let selection, page != selection {
         // An untagged capture can lose the race to the first verified selection.
         if since == 0 { invalidateLocked() }
@@ -804,13 +806,14 @@ final class PreviewTransition: PreviewTransitioning {
         feed.frames.checkSelection(fitted.selection)
       }
       let config = feed.layout.stillConfiguration()
+      let requestedAt = mach_absolute_time()
       guard
         let image = try? await SCScreenshotManager.captureScreenshot(
           contentFilter: feed.filter, configuration: config
         ).sdrImage, image.width == feed.layout.width, image.height == feed.layout.height,
         eligible()
       else { return }
-      feed.frames.supplyIfEmpty(image, page: current.selection)
+      feed.frames.supplyIfEmpty(image, page: current.selection, requestedAt: requestedAt)
     }
   }
 
