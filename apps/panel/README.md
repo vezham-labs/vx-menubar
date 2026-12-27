@@ -221,6 +221,8 @@ Pausing Link or locking the controlling Mac cancels monitoring. **Edit → Remov
 2. Check the destination, name and size, then choose **Send**. Panel sends an offer including a digest of the content. The other Mac must accept before Panel sends the contents.
 3. On the receiving Mac, open Panel when the tray icon appears. Choose **Accept** or **Decline**. After verification, drag a file to Finder or choose **Save…**. Drag text or an image into a compatible app or choose **Copy** and paste it yourself.
 
+When Secure Input is on locally, Panel disables file selection, clipboard access, drops, sending, accepting and saving. Finish secure entry on this Mac to use those actions again. You can still cancel a pending offer or decline it.
+
 Transfers work in either direction. Each pair can transfer one item at a time. Limits are 32 MiB for a regular file, 12 MiB and 16 megapixels for a still image, and 1 MiB for UTF-8 text. Use **Send File…** to preserve an image’s original file. Panel reads the clipboard only on request and rejects known private and transient clipboard types. It never opens received files automatically. Unused items expire after two minutes of inactivity. Disconnecting a Mac or locking the session clears pending transfers.
 
 ### Network and pairing

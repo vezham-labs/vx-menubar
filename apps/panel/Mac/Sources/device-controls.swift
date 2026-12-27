@@ -104,11 +104,11 @@ struct ConnectedMacControls: View {
   private var modules: some View {
     VStack(spacing: PanelView.spacing) {
       if let share = link.shares[peer.id], link.attention.contains(peer.id) {
-        ShareCard(share: share)
+        ShareCard(share: share, secureInput: link.secureInputActive)
       }
       if !peer.receiving { remote }
       if let share = link.shares[peer.id], !link.attention.contains(peer.id) {
-        ShareCard(share: share)
+        ShareCard(share: share, secureInput: link.secureInputActive)
       }
     }.frame(width: 292)
   }

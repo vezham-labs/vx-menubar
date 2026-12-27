@@ -5,7 +5,10 @@ import UniformTypeIdentifiers
 
 struct ShareCard: View {
   @ObservedObject var share: LinkShare
+  let secureInput: Bool
   @State private var targeted = false
+
+  private var canDrop: Bool { !secureInput && share.ready }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
@@ -35,7 +38,7 @@ struct ShareCard: View {
             Button("Cancel", action: share.cancel)
           }
         case .received:
-          if let item = share.receivedItem { SharedDrag(item: item) }
+          if !secureInput, let item = share.receivedItem { SharedDrag(item: item) }
           actions(offer.kind == .file ? "Save…" : "Copy", cancel: "Discard", action: share.useItem)
         default:
           Button("Done", action: share.cancel)
@@ -47,16 +50,25 @@ struct ShareCard: View {
             share.prepare { try await SharedItem.clipboard() }
           }
         }
-        .disabled(!share.ready)
-        Text(targeted ? "Release to review" : "Or drop one file, image or text here.").supporting()
+        .disabled(!canDrop)
+        if canDrop {
+          Text(targeted ? "Release to review" : "Or drop one file, image or text here.")
+            .supporting()
+        }
+      }
+      if secureInput
+        && (share.phase == .idle || share.phase == .pending || share.phase == .received)
+      {
+        Text("Secure Input is on for this Mac. Finish secure entry to continue.").supporting()
       }
       if !share.message.isEmpty { Text(share.message).supporting() }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .buttonStyle(.glass).controlSize(.small)
     .panelCard()
-    .onDrop(of: [UTType.fileURL, .plainText, .image], isTargeted: $targeted) { providers in
-      share.drop(providers)
+    .onDrop(of: canDrop ? [UTType.fileURL, .plainText, .image] : [], isTargeted: $targeted) {
+      providers in
+      canDrop && share.drop(providers)
     }
   }
 
@@ -65,7 +77,7 @@ struct ShareCard: View {
   {
     HStack {
       Button(cancel, action: share.cancel)
-      Button(label, action: action).buttonStyle(.glassProminent)
+      Button(label, action: action).buttonStyle(.glassProminent).disabled(secureInput)
     }.disabled(share.working)
   }
 

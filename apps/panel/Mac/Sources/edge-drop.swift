@@ -14,7 +14,9 @@ final class EdgeDrop {
   private var dragging = false
 
   func check(_ routes: [TrustedPeer]) {
-    if let destination, !routes.contains(destination) { close() }
+    if let destination, !routes.contains(destination) || share(destination.id)?.canPrepare != true {
+      close()
+    }
   }
 
   func move(to route: TrustedPeer?) {
@@ -30,7 +32,7 @@ final class EdgeDrop {
     pending = Task { @MainActor [weak self] in
       guard let self, !Task.isCancelled else { return }
       pending = nil
-      guard let share = share(route.id), share.ready, dragging,
+      guard let share = share(route.id), share.canPrepare, dragging,
         NSPasteboard(name: .drag).availableType(from: [.fileURL, .string, .png, .tiff]) != nil
       else { return }
       present(route, share: share)

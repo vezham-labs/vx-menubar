@@ -481,7 +481,9 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
       return item
     })
   #expect(sender.ready && reviews == 0 && receiver.offer == nil)
+  #expect(air.secureInputActive && !sender.canPrepare)
   secure = false
+  try await waitForLink { !air.secureInputActive && sender.canPrepare }
   try #require(sender.prepare(reviewAfterPicking: true) { item })
   try await waitForLink { sender.prepared != nil }
   #expect(reviews == 1)
@@ -746,6 +748,49 @@ func shareSaveRetryRetainsDataAfterCollisionOrCancellation(cancelled: Bool) asyn
   #expect(attempts == [enabled])
   second.session(lock, paused: false)
   #expect(attempts == [enabled, enabled])
+}
+
+@Test @MainActor func secureInputDuringFileSelectionSkipsReadAndPermitsRetry() async throws {
+  var secure = false
+  let share = LinkShare(
+    peer: "Air", allowed: { !secure }, send: { _ in Issue.record("No offer expected") },
+    attention: { _ in })
+  var selection: CheckedContinuation<URL, Never>?
+  share.prepareFile { await withCheckedContinuation { selection = $0 } }
+  try await waitForLink { selection != nil }
+  secure = true
+  let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  // vx-bot/NOTE: An attempted read of this nonexistent file would publish an error.
+  selection?.resume(returning: missing)
+  try await waitForLink { share.ready }
+  #expect(share.message.isEmpty && share.prepared == nil && !share.canPrepare)
+  secure = false
+  #expect(share.canPrepare)
+  try #require(share.prepare { SharedItem(kind: .text, name: "Retry.txt", data: Data([1])) })
+  try await waitForLink { share.prepared != nil }
+  secure = true
+  share.offerPrepared()
+  #expect(share.prepared != nil && share.offer == nil)
+  share.cancel()
+  #expect(share.ready && !share.canPrepare)
+}
+
+@Test @MainActor func secureInputRemovesTheCurrentDropTargetWithoutDisconnecting() {
+  let mac = TrustedPeer(id: UUID(), name: "Mini", receiving: false, enabled: true)
+  var secure = false
+  let share = LinkShare(peer: mac.name, allowed: { !secure }, send: { _ in }, attention: { _ in })
+  let drop = EdgeDrop()
+  drop.share = { id in id == mac.id ? share : nil }
+  drop.move(to: mac)
+  drop.check([mac])
+  #expect(drop.destination == mac)
+  secure = true
+  drop.check([mac])
+  #expect(drop.destination == nil)
+  secure = false
+  #expect(share.canPrepare)
+  share.disconnect()
+  #expect(!share.canPrepare)
 }
 
 @Test @MainActor func disconnectedOrLockedShareRefusesDrop() {

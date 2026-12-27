@@ -21,6 +21,9 @@ final class LinkShare: ObservableObject {
   @Published private(set) var message = ""
   var offer: TransferOffer? { transfer.offer }
   var ready: Bool { phase == .idle && prepared == nil && !working }
+  // vx-bot/NOTE: Idle is also used for expiry and reconnect. A blocked share
+  // stays idle without advertising itself as a drop destination.
+  var canPrepare: Bool { connected && ready && allowed() }
   var receivedItem: SharedItem? {
     guard let data = transfer.received, let offer else { return nil }
     return SharedItem(kind: offer.kind, name: offer.name, data: data)
@@ -94,7 +97,7 @@ final class LinkShare: ObservableObject {
   func prepare(
     reviewAfterPicking: Bool = false, _ load: @escaping @MainActor () async throws -> SharedItem
   ) -> Bool {
-    guard connected, ready, allowed() else { return false }
+    guard canPrepare else { return false }
     perform { [self] in
       let item = try await load()
       guard !Task.isCancelled, connected, allowed() else { return }
@@ -136,14 +139,21 @@ final class LinkShare: ObservableObject {
   }
 
   func chooseFile() {
-    prepare(reviewAfterPicking: true) {
+    prepareFile {
       let dialog = NSOpenPanel()
       dialog.allowsMultipleSelection = false
       dialog.canChooseDirectories = false
       dialog.resolvesAliases = false
       dialog.prompt = "Choose"
-      let url = try await Self.present(dialog)
-      try Task.checkCancellation()
+      return try await Self.present(dialog)
+    }
+  }
+
+  func prepareFile(_ select: @escaping @MainActor () async throws -> URL) {
+    prepare(reviewAfterPicking: true) { [self] in
+      let url = try await select()
+      // vx-bot/NOTE: Secure Input can start while the picker is open.
+      guard !Task.isCancelled, connected, allowed() else { throw CancellationError() }
       return try await SharedItem.load(file: url)
     }
   }
