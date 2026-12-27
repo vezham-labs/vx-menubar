@@ -193,6 +193,16 @@ An earlier uninstrumented Air pass reached all eight destinations but captured n
 
 In the final two runs, the receiver reused a staged frame on seven Air turns and all eight Dell turns. No white pages, wrong counters or stale counters appeared in 783 sampled images. Both recordings failed the strict refresh check, with 392 intervals over budget at 60 Hz on the Air and 722 at 144 Hz on the Dell. System load varied. These are generated local replays and cannot establish gap-free presentation, physical trackpad behavior or the performance of an installed wireless update.
 
+##### Air update and wireless input on 27 December 2026
+
+Apple accepted the Developer ID build from `8a28caec`. The archive passed the distribution check, including Gatekeeper and the stapled ticket, before installation on the receiving Air. The new app has the previous designated requirement and CDHash `ef98c44a3ad8174fde8864d3dc15c07a583a6b0d`. The saved VEZHAM-1021 sender reconnected automatically. The mini was offline. Both saved routes and both enabled Preview options were unchanged.
+
+Screen Sharing supplied generated input to the second Air. Background event delivery did not reliably start a handoff. With the sender viewer active, the installed receiver logged entry and return. Recentring the viewer late sent a large movement back toward the return edge. The measured run recentered immediately after the crossing, moved into a disposable window and restored focus to that window for scrolling.
+
+The window accepted only scroll events attributed to the installed Panel process. Both axes delivered +55 and −71 points, including −16 points of momentum on both negative sweeps. All four sequences retained their begin, movement and end boundaries. The window received 19 events for 38 generated events. The intermediate samples differed in every sequence. This path includes Screen Sharing and cannot isolate where coalescing occurred.
+
+A separate minute of sampling the established Wi-Fi socket yielded 60 smoothed TCP round-trip estimates. The median was 28.3 ms and the range was 8.3–54.4 ms. These include idle intervals and do not measure input-to-display latency. Secure Input stayed active on the receiver, so keyboard, media and transfer actions remained protected.
+
 ##### Scroll phases on 27 December 2026
 
 A native local window compared the production decoder, receiver and AppKit on the Air. Four generated sequences contained 38 events. With individual 16 ms waits all 38 reached the window unchanged. With all events decoded from one read, the receiver posted 18 events and AppKit received those 18. With individual reads posted in bursts, the receiver posted 38 and AppKit delivered 18. All three paths preserved phase boundaries and signed distances. Sample count alone cannot identify a broken phase.
