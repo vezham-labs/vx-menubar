@@ -991,6 +991,25 @@ In the three display-synchronized Metal runs, 339 of 736 missing nominal refresh
 
 Preview returned to Continuous Scroll and its original bounds. Both saved connections stayed active. The runs used generated packets and a temporary receiver. Physical trackpad input, the installed input tap and Universal Control were outside these recordings.
 
+##### Rapid return swipes on 28 December 2026
+
+A small pointer movement during lift could discard the previous cover just before a quick return. The Air reproduced this with a generated Two Pages PDF. Four stationary round trips showed no counter error. With a two-point shift, all four returns showed 24 over pages 22–23. A separate run of the original code under load stopped early after a return landed on 20 instead of 22. We excluded that partial run from the comparison.
+
+When the next swipe qualifies, Panel now keeps the existing cover in place before starting its layout check. Reuse requires the same process, window bounds and selection. A changed point must be inside the window, within the existing five-point lift tolerance, and checked against the live window before reuse. A reservation is bounded at 250 ms from completion of the previous write. An abandoned probe restores the original 95 ms deadline. The **200 ms cutoff after lift** still gates each new page request.
+
+We alternated horizontal and vertical pairs of generated scroll sequences with momentum. Each pair requested 22 → 24 and an immediate return to 22. Both opt-ins were enabled only in a temporary receiver on the Air. VEZHAM-1021 sent the wireless packets over temporary authenticated LinkKit connections. The receiver applied the small pointer offset locally.
+
+| Test                                          | Return pairs | Visible images | Counter errors | White pages |
+| --------------------------------------------- | -----------: | -------------: | -------------: | ----------: |
+| Original, two points, local repeat            |            4 |            102 |              4 |           0 |
+| Initial change, two or five points, local     |           12 |            269 |              0 |           0 |
+| Initial change, two points, wireless          |           12 |            304 |              1 |           0 |
+| Synchronous reservation, two points, wireless |           12 |            291 |              0 |           0 |
+
+In the initial wireless run the last packet of a return arrived before dismissal, but the layout task ran too late to reserve the cover. After moving the reservation to input delivery, all 24 native page actions succeeded. The receiver reached the page request 8.5–146.2 ms after processing lift. This excludes network and display delays.
+
+Preview alone showed both correct destinations for all 12 pairs and 19 mismatched counter images. Each mismatch had a correct combined image at the identical display timestamp. On ten rapid reversals one cover stayed visible through both actions, so the intermediate spread was never sampled in the combined view. On the other two it was visible. All three recordings still had gaps at 60 Hz. Shorter flashes between samples remain possible. These tests did not exercise a physical trackpad or the installed input tap. The test restored Preview’s mode and bounds and left both saved connections active.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.

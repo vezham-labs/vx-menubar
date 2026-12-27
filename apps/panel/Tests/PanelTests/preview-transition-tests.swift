@@ -27,6 +27,62 @@ import Testing
     #expect(!reusable(-1))
   }
 
+  @Test func aQuickReturnRequiresTheSameWindowAndOnlyLiftJitter() {
+    let frame = CGRect(x: 100, y: 100, width: 900, height: 600)
+    let held = Target(pid: 12, frame: frame, point: CGPoint(x: 104, y: 200))
+    func shifted(_ dx: CGFloat, _ dy: CGFloat = 0) -> Target {
+      Target(pid: 12, frame: frame, point: CGPoint(x: 104 + dx, y: 200 + dy))
+    }
+    #expect(held.covers(held))
+    #expect(held.covers(shifted(2)))
+    #expect(held.covers(shifted(3, 4)))
+    #expect(!held.covers(shifted(3, 4.1)))
+    #expect(!held.covers(shifted(-5)))
+    #expect(!held.covers(Target(pid: 13, frame: frame, point: held.point)))
+    #expect(!held.covers(Target(pid: 12, frame: frame.offsetBy(dx: 1, dy: 0), point: held.point)))
+    #expect(!held.covers(Target(pid: 12, frame: frame, point: held.point, selection: 23)))
+  }
+
+  @Test func aPendingReturnCannotKeepExtendingThePreviousTurn() {
+    let completion = ContinuousClock.now
+    var settlement = PreviewTransition.Settlement(completed: completion)
+    #expect(settlement.deadline == completion + .milliseconds(95))
+    for _ in 0..<2 {
+      settlement.reserved = true
+      #expect(settlement.deadline == completion + .milliseconds(250))
+      settlement.reserved = false
+      #expect(settlement.deadline == completion + .milliseconds(95))
+    }
+  }
+
+  @Test(arguments: [199, 200])
+  func aShiftedReturnStillUsesItsOwnFirstLift(_ age: Int) async {
+    let fixture = Fixture()
+    fixture.ready = true
+    let pages = fixture.pages
+    pages.refreshPreview(canReceive: true)
+    await pages.checking?.value
+    await fixture.turn()
+    fixture.time += .milliseconds(30)
+    fixture.transition.settling = fixture.target
+    fixture.point.x += 2
+    pages.moved(to: fixture.point)
+    #expect(fixture.transition.cancellations == 0)
+    fixture.delayLayout = true
+    fixture.post(.began)
+    fixture.post(.ended, 95)
+    // No suspension between the qualifying packet and the reservation.
+    #expect(fixture.transition.reserved)
+    while fixture.layoutGate == nil { await Task.yield() }
+    fixture.time += .milliseconds(age)
+    fixture.layoutGate?.resume()
+    await pages.pending?.value
+    #expect(fixture.selected == (age < 200 ? [.next, .previous] : [.next]))
+    #expect(fixture.transition.presented.count == (age < 200 ? 2 : 1))
+    #expect(!fixture.transition.reserved && !fixture.transition.staged)
+    pages.cancel()
+  }
+
   @Test func standbySizesOnlyAnEmptyHiddenWindow() {
     _ = NSApplication.shared
     let panel = NSPanel(
@@ -423,6 +479,13 @@ import Testing
     var duringPreload: (() -> Void)?
     var preloads = [Target]()
     var staged = false
+    var settling: Target?
+    var reserved = false
+    func reserveCover(pid: pid_t, at point: CGPoint) -> Bool {
+      guard let settling else { return false }
+      reserved = settling.covers(Target(pid: pid, frame: settling.frame, point: point))
+      return reserved
+    }
     var readyAttempts = 0
     var awaitingImage = false
     func stageReady(pid: pid_t, at point: CGPoint) -> PreviewTransition.Stage {
@@ -439,12 +502,16 @@ import Testing
       await Task.yield()
       action?()
     }
-    func discardPreload() { staged = false }
+    func discardPreload() {
+      reserved = false
+      staged = false
+    }
     var lookups = [CGPoint]()
     func locate(pid: pid_t, at point: CGPoint) { lookups.append(point) }
     func prepare(_ target: Target) { prepared.append(target) }
     func present(_ target: Target, wait: Duration, afterLift: Bool) async -> Int? {
       frameWaits.append(PreviewTransition.frameWait(wait, afterLift: afterLift))
+      reserved = false
       presented.append(target)
       let action = duringCapture
       duringCapture = nil
@@ -462,6 +529,7 @@ import Testing
     }
     func cancel() {
       staged = false
+      reserved = false
       cancellations += 1
     }
   }

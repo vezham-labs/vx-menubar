@@ -139,6 +139,7 @@ protocol PreviewTransitioning: AnyObject {
   var isEnabled: Bool { get }
   func locate(pid: pid_t, at point: CGPoint)
   func prepare(_ target: PreviewTransition.Target)
+  func reserveCover(pid: pid_t, at point: CGPoint) -> Bool
   func stageReady(pid: pid_t, at point: CGPoint) -> PreviewTransition.Stage
   func preload(_ target: PreviewTransition.Target) async
   func discardPreload()
@@ -163,6 +164,17 @@ final class PreviewTransition: PreviewTransitioning {
     let frame: CGRect
     let point: CGPoint
     var selection: Int?
+
+    // A small mouse delta on finger lift does not end a swipe. Apply the
+    // same limit when a return swipe reaches a still-visible cover.
+    static func near(_ anchor: CGPoint, _ point: CGPoint) -> Bool {
+      hypot(point.x - anchor.x, point.y - anchor.y) <= 5
+    }
+
+    func covers(_ other: Target) -> Bool {
+      pid == other.pid && frame == other.frame && selection == other.selection
+        && frame.contains(other.point) && Self.near(point, other.point)
+    }
   }
 
   struct Layout {
@@ -247,6 +259,7 @@ final class PreviewTransition: PreviewTransitioning {
   private var settle: Task<Void, Never>?
   private var generation = 0
   private var preloaded = false
+  private var settlement: Settlement?
   private var verified: ContinuousClock.Instant?
   private var firstRefresh: ContinuousClock.Instant?
   private static let checkInterval = Duration.milliseconds(45)
@@ -255,6 +268,17 @@ final class PreviewTransition: PreviewTransitioning {
   private var preparing: Target?
   private var preparingNotBefore: UInt64 = 0
   private static let settlingMS = 95
+
+  // Both limits start at the last completed write. Reserving or releasing
+  // the same cover again must never move either deadline forward.
+  @MainActor struct Settlement {
+    let completed: ContinuousClock.Instant
+    var reserved = false
+
+    var deadline: ContinuousClock.Instant {
+      completed + (reserved ? preloadLifetime : .milliseconds(settlingMS))
+    }
+  }
 
   private lazy var panel: NSPanel = {
     let w = NSPanel(
@@ -570,6 +594,21 @@ final class PreviewTransition: PreviewTransitioning {
   // previously verified window under this pointer can supply an image.
   enum Stage { case unavailable, pending, staged }
 
+  // A dismissal may already be queued ahead of the layout task. Reserve
+  // only a completed, visible cover. No pixels are requested or displayed.
+  // The watchdog continues to check ownership and present rechecks the point.
+  func reserveCover(pid: pid_t, at point: CGPoint) -> Bool {
+    guard let showing, settlement != nil, settle != nil, panel.isVisible,
+      showing.covers(Target(pid: pid, frame: showing.frame, point: point)),
+      Self.enabled, PreviewPage.active == pid
+    else { return false }
+    if settlement?.reserved != true {
+      settlement?.reserved = true
+      scheduleDismissal(generation)
+    }
+    return true
+  }
+
   func stageReady(pid: pid_t, at point: CGPoint) -> Stage {
     guard Self.enabled, showing == nil else { return .unavailable }
     guard let feed else {
@@ -592,6 +631,7 @@ final class PreviewTransition: PreviewTransitioning {
   // Let an eligible stream that is already starting use the next two
   // capture intervals while the fingers move. Never start a second stream.
   func preload(_ target: Target) async {
+    if showing?.frame == target.frame, reserveCover(pid: target.pid, at: target.point) { return }
     guard showing == nil, feed != nil || preparing != nil,
       let serial = await present(target, wait: .milliseconds(67), afterLift: false)
     else { return }
@@ -600,7 +640,14 @@ final class PreviewTransition: PreviewTransitioning {
   }
 
   func discardPreload() {
-    if preloaded { dismiss() }
+    if preloaded {
+      dismiss()
+    } else if settlement?.reserved == true, settle != nil {
+      // A pan, cancellation or failed probe still owes the previous
+      // turn its original settling time, without extending that interval.
+      settlement?.reserved = false
+      scheduleDismissal(generation)
+    }
   }
 
   // vx-bot/NOTE: After lift, reserve time for the synchronous WindowServer
@@ -616,12 +663,13 @@ final class PreviewTransition: PreviewTransitioning {
     // pages before acting. The watchdog still checks the cover every 45 ms.
     let start = ContinuousClock.now
     let deadline = start + max(.zero, wait)
-    if showing == target, settle != nil, panel.isVisible, let feed,
+    if let held = showing, held.covers(target), settle != nil, panel.isVisible, let feed,
       PreviewPage.active == target.pid,
-      canReuseCheck() || stillInFront(target, id: feed.window)
+      (held.point == target.point && canReuseCheck()) || stillInFront(target, id: feed.window)
     {
       settle?.cancel()
       settle = nil
+      settlement = nil
       preloaded = false
       return await submitted(generation, by: deadline)
     }
@@ -803,6 +851,7 @@ final class PreviewTransition: PreviewTransitioning {
     {
       armExpiry(for: target, id: feed.window)
     }
+    settlement = Settlement(completed: .now)
     scheduleDismissal(serial)
   }
 
@@ -810,9 +859,9 @@ final class PreviewTransition: PreviewTransitioning {
     settle?.cancel()
     // The early hold can span an in-flight layout probe. This bounds
     // unused pixels only. The release deadline still belongs to Contact.
-    let delay: Duration = preloaded ? Self.preloadLifetime : .milliseconds(Self.settlingMS)
+    let end = settlement?.deadline ?? (.now + Self.preloadLifetime)
     settle = Task { [weak self] in
-      do { try await Task.sleep(for: delay) } catch { return }
+      do { try await Task.sleep(until: end, clock: .continuous) } catch { return }
       // The timer can finish sleeping while AppKit is busy. A turn may
       // have claimed this same window before the timer regains the main actor.
       guard !Task.isCancelled, self?.generation == serial else { return }
@@ -922,6 +971,7 @@ final class PreviewTransition: PreviewTransitioning {
     watchdog = nil
     settle?.cancel()
     settle = nil
+    settlement = nil
     guard showing != nil else { return }
     showing = nil
     panel.orderOut(nil)

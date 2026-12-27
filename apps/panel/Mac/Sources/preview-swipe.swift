@@ -498,6 +498,12 @@ final class PreviewPageTurn {
     guard item.route == nil, !item.warming, canStage(item),
       queue.first === item
     else { return }
+    // Claim a settling cover before yielding to the layout task. The
+    // existing timer can otherwise fire between this packet and the task.
+    if !item.background, keepReady(), transition.reserveCover(pid: item.pid, at: item.point) {
+      item.triedPreload = true
+      return
+    }
     item.warming = true
     Task { [weak self, weak item] in
       // Give queued input and a completed layout precedence over a
@@ -762,7 +768,7 @@ final class PreviewPageTurn {
   func moved(to point: CGPoint) {
     // vx-bot/NOTE: Lifting the second finger can produce a final mouse delta.
     if let anchor = contact?.point {
-      guard hypot(point.x - anchor.x, point.y - anchor.y) > 5 else { return }
+      guard !PreviewTransition.Target.near(anchor, point) else { return }
       // Once a contact has settled, moving between swipes must not lose
       // a prepared frame. An in-flight turn still cancels on movement.
       if nextCheck != nil, pending == nil, queue.isEmpty,
