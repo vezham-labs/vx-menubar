@@ -1209,11 +1209,32 @@ A MacBook Air and Mac mini exchanged encrypted LinkKit movement messages over th
 
 The automatic trial allowed peer-to-peer connections and still used the LAN. Scoping the Bonjour service to a discovered AWDL interface carried traffic on `awdl0` on both Macs, verified with Network.framework transfer reports. The direct runs had fewer long delays but the single slowest round trip. These figures measure message delivery and echo. They exclude the trackpad, screen presentation and Universal Control.
 
-The option starts off. For an opted-in pair, Link stops browsing after it finds the saved service on a direct interface or after three seconds. If discovery finds no candidate, Link uses the LAN. A direct handshake has four seconds to complete. If the direct connection fails or drops, the next retry uses the LAN. An established LAN connection stays in place until reconnection. The receiver advertises over both routes while enabled. [Apple’s guidance on peer-to-peer Wi-Fi](https://developer.apple.com/documentation/technotes/tn3213-moving-from-multipeer-connectivity-to-network-framework) explains the effect on other Wi-Fi traffic.
+The option starts off. For an opted-in pair, Link looks for the saved service on a direct interface for up to three seconds. If it finds the service, it keeps the browser alive until the connection authenticates or the attempt ends. Only the first result can start a connection. If discovery finds no candidate, Link uses the LAN. A direct handshake has four seconds to complete. If the direct connection fails or drops, the next retry uses the LAN. An established LAN connection stays in place until reconnection. The receiver advertises over both routes while enabled. [Apple’s guidance on peer-to-peer Wi-Fi](https://developer.apple.com/documentation/technotes/tn3213-moving-from-multipeer-connectivity-to-network-framework) explains the effect on other Wi-Fi traffic.
 
 With the signed Panel app running on both Macs, the mini recorded 10 of 10 generated right-edge entries on each route. The direct connection used `awdl0` on both Macs before the test and the same socket afterward on the Air. We timed the first outward Quartz move on the Air to the first matching pointer position on the mini. The LAN block ran first. Estimated median and maximum times were 8.2 and 267.9 ms on LAN, then 6.6 and 143.6 ms direct. The first entry was the slowest in both blocks. When the mini relaunched with direct Wi-Fi off, the Air reconnected over LAN with its input handler active and no manual retry.
 
 Clock offsets were estimated from separate timestamp exchanges bracketing the blocks, interpolating between midpoints of the possible offsets. The clock uncertainty at each check was up to ±2.6 ms before pointer polling and scheduling delays. The median difference is too small to resolve with this setup. This is a handoff check with generated input, separate from the message benchmark above.
+
+#### Discovery and transfer checks with VEZHAM-1021 on 27 December 2026
+
+We tested the two Airs using temporary native endpoints and fresh pairing codes. The installed apps kept their saved connections. In four instrumented attempts per variant, ending discovery at the first direct match left the connection preparing on `awdl0` until timeout (0/4 connected). Keeping the browser through authentication connected 4/4 times. In separate trials, requiring the interface again or increasing the handshake timeout to eleven seconds each failed to connect. The four-second handshake limit stays in place.
+
+We then linked the probe against the Nx-built LinkKit from `b67089d0` and ran direct, router, router, direct. Both endpoints confirmed the direct interface for both direct trials. Router trials used the peer’s local Wi-Fi address. We timed echoes on the sending Mac’s continuous clock at a target interval of 15 ms. Samples began immediately after connection. The second block ended when the transfers finished. All times are round trips in milliseconds.
+
+| Route    | Block           | Echoes | Median |    p95 |    Max |
+| -------- | --------------- | -----: | -----: | -----: | -----: |
+| Direct 1 | Before transfer |    260 |  33.58 | 628.12 | 858.36 |
+| Direct 1 | During transfer |     35 |   8.91 | 124.39 | 160.24 |
+| Router 1 | Before transfer |    260 |  20.56 | 194.53 | 256.37 |
+| Router 1 | During transfer |     66 |  20.20 | 228.40 | 289.16 |
+| Router 2 | Before transfer |    260 |  18.73 | 199.08 | 262.10 |
+| Router 2 | During transfer |     93 |  55.74 | 236.89 | 300.28 |
+| Direct 2 | Before transfer |    260 |   6.40 | 629.19 | 853.99 |
+| Direct 2 | During transfer |     35 |   7.89 | 122.75 | 145.22 |
+
+Each run verified an ordered sequence of 33 generated messages including pointer movement, drag, keyboard, scroll and momentum on both axes. The receiver accepted only the expected fixtures. It verified the 34-byte UTF-8 message, 262,147-byte file and empty file byte for byte. All four runs reached the final acknowledgement. The probe exercised the channel and transfer protocol. It never posted input, read a clipboard or opened a document.
+
+Startup delays still matter. In four longer trials we compared stopping discovery at authentication with leaving it running. Both policies produced long first-block delays and later spikes. Link stops discovery at authentication. Keep router Wi-Fi as the default. The saved route was unchanged. These results do not measure physical gesture latency or Universal Control.
 
 #### Installed Air to mini route comparison on 27 December 2026
 
