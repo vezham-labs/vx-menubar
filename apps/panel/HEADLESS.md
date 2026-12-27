@@ -30,6 +30,21 @@ Both Macs ran the installed `90658b61` build. The controller observed Bonjour pa
 
 The Wi-Fi lease preceded desktop login by about two minutes. Rex displayed the earlier FileVault challenge. The controller did not record a Panel approval in this run. Treat the expected post-login Rex password sign-in as a separate step from Wi-Fi and Link recovery. The test did not cycle power to the router or exercise the later discovery fix in `5f8b2cd1`.
 
+### Delayed controller and manual fallback on `ae1289b9`, 27 December 2026
+
+The Air and mini ran the same notarized build. The Air observed the mini’s Bonjour announcements independently of Panel. The router stayed online with its existing configuration. Two checks found the mini idle before the normal restart request at 22:01:00 local time. The only delay was on the Air.
+
+| Elapsed | Observation                                                                                                                                                                               |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2 s     | Remote Login and Screen Sharing disappeared.                                                                                                                                              |
+| 28–29 s | Remote Login reappeared, followed by IPv6 and IPv4. Panel was still closed on the Air.                                                                                                    |
+| 60 s    | The controller reopened Panel after a measured 60.035-second wait.                                                                                                                        |
+| 65 s    | The mini advertised Screen Sharing.                                                                                                                                                       |
+| 72–75 s | Scoped IPv6 replied on Wi-Fi. The IPv4 greeting timed out.                                                                                                                                |
+| 90–91 s | With Link still waiting, **Open Screen Sharing** verified the saved mini over IPv6 and opened Apple’s Screen Sharing app. The Air had an established IPv6 connection to the login screen. |
+
+The Screen Sharing connection was initiated manually through Link. No automatic Panel FileVault approval was observed. Delaying the controller exercises discovery after the first announcements. Losing the access point during boot remains a separate test.
+
 ## Acceptance checks
 
 1. Pair two Macs. Compare both fingerprints. Change an offer, disconnect, or let it expire. Saving must require confirmation of a current identity. Check that a changed pin stops the connection.
@@ -37,6 +52,7 @@ The Wi-Fi lease preceded desktop login by about two minutes. Rex displayed the e
 3. With other SSH clients disconnected, restart an idle headless Mac. Approve once with Touch ID. Repeat with the controlling Mac’s password. Check Standard, Apple’s remembered login and manual lock-screen login. Record hardware, OS versions, time to the screen and any additional prompts.
 4. Let an approval expire. Choose Retry and check for a new challenge. If the banner is absent, test Sign In Once. Cancel during approval and verify that no saved password is sent. Wait for the two-minute desktop deadline with Screen Sharing unavailable.
 5. Check Wi-Fi loss and recovery, changed IPv4, scoped IPv6, stale addresses and two independently configured peers. Sleep, lock and pause must not trigger a password prompt. A reboot with no pre-login network needs local intervention.
+6. With Link waiting for an enabled Mac, select **Open Screen Sharing** under **Headless Access**. Cancel any active connection attempt first. A healthy, verified route should open the native viewer directly. With only Screen Sharing responding, check that **Open Screen Sharing App…** passes no destination. A changed identity must block the handoff. Confirm the saved credentials and the automatic connection preference stay unchanged.
 
 ### Opt-in enrollment test
 
