@@ -256,6 +256,31 @@ The transition appeared on all 32 turns. All 3,049 sampled images matched the vi
 
 In a separate Air test with no early contact or standby frame, discovery of the window took 149–261 ms across eight turns. Reusing the window description still left the first image too late. Skipping the cold image wait also left four turns with counter flicker. Neither experiment changed the app’s capture policy.
 
+##### First use of the Preview window on 27 December 2026
+
+A generated 10 → 12 swipe missed even though the frame was ready before lift. Preview's transition finished preparing after 205 ms and the receiver correctly discarded the turn. In `d3980753`, the opt-in standby stream now creates and sizes its empty AppKit window after capture starts. It stays hidden until presentation validates the image and current owner. The 200 ms cutoff and the time reserved for presentation are unchanged.
+
+On the Air, a separate test rotated three strategies across 36 presentations of the same fitted test document. Each presentation used a fresh window and the same active stream. Median time from request to return was 56.4 ms on demand, 33.7 ms after sizing the hidden window and 35.8 ms with an additional forced flush. Each group had 12 trials. Preparing the hidden window cost a median 5.7 ms before the request. The first on-demand trial was also the first window in that process and took 275 ms. This experiment measures presentation cost alone.
+
+For the wireless check, Screen Sharing supplied generated scrolls to VEZHAM-1021. Panel `8a28caec` received them on the Air over the saved Link connection. A temporary observer accepted only scrolls from that process inside a blank test pad. A separate local receiver passed those deltas, phases and momentum to the Preview code at a fixed point in a disposable PDF. This tested delivery over Link and the patched receiver in sequence. The installed app still runs `8a28caec`.
+
+Each recording alternated 22–23 and 24–25 in both directions on both axes. Split turns used 39 points before lift and 41 on lift. The other turns used 95 points on lift. Trials 5–8 added 16 points of momentum. An early contact preceded movement by 895–999 ms. The first 10 → 12 swipe in each process was outside the recorded sequence.
+
+| Receiver and input       | First swipe | Recorded turns landed | Images | Mismatches | Changes with gaps |
+| ------------------------ | ----------- | --------------------: | -----: | ---------: | ----------------: |
+| `5118bfdc`, split        | Landed      |                   8/8 |    324 |          0 |               7/8 |
+| `5118bfdc`, lift         | Missed      |                   8/8 |    326 |          0 |               7/8 |
+| `d3980753`, split        | Landed      |                   8/8 |    319 |          0 |               8/8 |
+| `d3980753`, lift         | Landed      |                   8/8 |    319 |          0 |               8/8 |
+| `5118bfdc`, extra checks | Missed      |                   4/5 |    200 |          0 |               3/4 |
+| `d3980753`, extra checks | Landed      |                   8/8 |    319 |          4 |               8/8 |
+
+In the four standard runs, the median time from the local receiver handling lift to the first Accessibility page request was 80.9 ms before the change and 70.7 ms afterward. This excludes the sender, network, observer overhead and Preview rendering. Load varied across runs. The small sample cannot establish a change in wireless latency.
+
+The stress runs added synchronous focus and geometry checks to every delivered event. The earlier run stopped on the first miss. In the patched run, the transition request arrived 115 and 138 ms after lift on turns 5 and 6. The receiver preserved the remaining time for the page action. The forward turn showed 22, 25 and 25 over a spread starting at 24. The return showed 24 over a spread starting at 22. These four images account for every sampled mismatch. No sampled page patch went white. Every recording failed the 60 Hz coverage check. Physical trackpad input, shorter flashes and the patched installed path remain unverified.
+
+Each run restored Continuous Scroll and closed the fixture. The test restored the viewer size, disconnected the test viewer and verified the saved routes. Secure Input on the Air continued to pause keyboard sharing.
+
 ##### Zoomed panning control
 
 The receiving Air zoomed the test PDF from a page width of 424.5 to 779.2 points. Four generated pans requested −95 and +95 points vertically, then −95 and +95 horizontally. A temporary read-only observer saw Panel deliver all four begin, movement and end sequences at the test window. Fresh measurements of the same page after each pan gave 0, +95, 0 and +95 points. Direct replay of the same three-event bursts in Preview on the Air, without the sender or wireless transport, produced the identical sequence. Both runs kept the same page number, restored the original page width and returned to Continuous Scroll.
