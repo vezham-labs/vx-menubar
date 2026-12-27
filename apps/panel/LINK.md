@@ -724,6 +724,12 @@ For each probe, the receiver timestamp fell between the Air’s request and resp
 
 When Screen Sharing itself drove the opposite direction, the receiver also observed compensating movements. The virtual pointer could reach the edge without pushing beyond it. Pausing and resuming just that pair released the handoff. After the reverse tests we restored the original sender and receiver switches, the inactive lower-right assignment, the mini’s full right edge and the local device picker. Both saved connections returned.
 
+##### Installed transfer from the Air to VEZHAM-1021 on 28 December 2026
+
+With the original input routes restored, we used **Send File** in the same two installed apps. The receiver showed the generated filename, the sending Mac and the matching size. Declining the offer produced **Transfer cancelled** on the sender. We dismissed that result and offered the same file again without reconnecting.
+
+Accepting the second offer delivered 77,824 bytes across ten chunks, including a 4 KiB final chunk. Panel showed **Ready on this Mac** on the receiver and **Delivered** on the sender. The protocol checks the digest before the final acknowledgement. We discarded the verified copy in memory. Neither test used the clipboard or saved the file on the receiver. The tests cover the two menu flows over the saved connection. They do not exercise dragging into Finder or writing to disk.
+
 ##### Universal Control comparison on 26 December 2026
 
 The receiving Air had all three Universal Control settings on. Initially the other Air appeared only in the mirroring section. After temporarily enabling its main Universal Control switch, it appeared under **Link keyboard and mouse to** and in Arrange to the right of the Dell. Panel’s temporary sender permission had already been revoked.
