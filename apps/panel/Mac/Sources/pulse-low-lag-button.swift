@@ -3,13 +3,14 @@ import SwiftUI
 struct PulseLowLagButton: View {
   @ObservedObject var lag: PulseLowLag
   let linked: Bool
-  @State private var confirming = false
+  @State private var confirmation: PulseLowLag.Request?
 
   var body: some View {
     Button {
       switch lag.phase {
-      case .off: confirming = lag.canStart(linked: linked)
-      case .retry: confirming = true
+      case .off:
+        if lag.canStart(linked: linked) { confirmation = .pause }
+      case .retry: confirmation = .restore
       case .requesting, .active: lag.stop()
       case .stopping, .restoring: break
       }
@@ -20,14 +21,18 @@ struct PulseLowLagButton: View {
     .buttonStyle(.glass).controlSize(.mini)
     .disabled(lag.phase == .stopping || lag.phase == .restoring)
     .help("Temporarily pause peer-to-peer Wi-Fi to check for lag")
+    .onChange(of: lag.phase) { confirmation = nil }
     .alert(
-      lag.phase == .retry ? "Restore AWDL?" : "Try Low Lag for 15 minutes?",
-      isPresented: $confirming
-    ) {
+      confirmation == .restore ? "Restore AWDL?" : "Try Low Lag for 15 minutes?",
+      isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
+      presenting: confirmation
+    ) { request in
       Button("Cancel", role: .cancel) {}
-      Button(lag.phase == .retry ? "Restore" : "Pause AWDL") { lag.confirm(linked: linked) }
-    } message: {
-      if lag.phase == .retry {
+      Button(request == .restore ? "Restore" : "Pause AWDL") {
+        lag.confirm(request, linked: linked)
+      }
+    } message: { request in
+      if request == .restore {
         Text(
           "Panel couldn’t confirm whether peer-to-peer Wi-Fi is on. Restore asks for administrator approval to enable it. Cancel if another app needs it off."
         )

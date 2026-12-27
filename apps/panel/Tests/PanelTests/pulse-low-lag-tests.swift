@@ -32,7 +32,7 @@ import Testing
 
     func activate(defaults: UserDefaults? = nil) -> PulseLowLag {
       let lag = controller(defaults: defaults)
-      lag.confirm(linked: false)
+      lag.confirm(.pause, linked: false)
       awdl = false
       lag.check()
       return lag
@@ -43,27 +43,50 @@ import Testing
     let system = System()
     let lag = system.controller()
     #expect(lag.canStart(linked: false))
-    lag.confirm(linked: true)
+    lag.confirm(.pause, linked: true)
     system.wifi = false
-    lag.confirm(linked: false)
+    lag.confirm(.pause, linked: false)
     system.wifi = true
     system.awdl = nil
-    lag.confirm(linked: false)
+    lag.confirm(.pause, linked: false)
     system.awdl = false
-    lag.confirm(linked: false)
+    lag.confirm(.pause, linked: false)
     #expect(system.requests.isEmpty)
     #expect(lag.phase == .off)
+  }
+
+  @Test func aStaleConfirmationCannotReverseTheRequestedOperation() {
+    let system = System()
+    let lag = system.activate()
+    lag.stop()
+    system.session.result = .retry
+    lag.check()
+    #expect(lag.phase == .retry)
+
+    lag.confirm(.pause, linked: false)
+    #expect(lag.phase == .retry && system.requests == [false])
+
+    lag.confirm(.restore, linked: false)
+    #expect(lag.phase == .restoring)
+    system.awdl = true
+    system.session.result = .restored
+    lag.check()
+    #expect(lag.phase == .off)
+
+    lag.confirm(.restore, linked: false)
+    #expect(lag.phase == .off && system.requests == [false, true])
+    lag.shutdown()
   }
 
   @Test func cancellationAndApprovalRefusalAreNotActiveSessions() {
     let system = System()
     let lag = system.controller()
-    lag.confirm(linked: false)
+    lag.confirm(.pause, linked: false)
     #expect(lag.phase == .requesting)
     system.session.result = .declined
     lag.check()
     #expect(lag.phase == .off)
-    lag.confirm(linked: false)
+    lag.confirm(.pause, linked: false)
     lag.stop()
     #expect(system.session.released)
     lag.shutdown()
@@ -73,7 +96,7 @@ import Testing
     for reply: Data? in [nil, Data(), Data("unknown".utf8)] {
       let system = System()
       let lag = system.controller()
-      lag.confirm(linked: false)
+      lag.confirm(.pause, linked: false)
       system.awdl = false
       system.session.result = PulseWatchdog.decodeResult(reply)
       lag.check()
@@ -90,10 +113,10 @@ import Testing
     let system = System()
     system.awdl = false
     let lag = system.controller(defaults: defaults)
-    lag.confirm(linked: false)
+    lag.confirm(.pause, linked: false)
     #expect(lag.phase == .off && system.requests.isEmpty)
     system.awdl = true
-    lag.confirm(linked: false)
+    lag.confirm(.pause, linked: false)
     system.awdl = false
     lag.check()
     system.session.result = PulseWatchdog.decodeResult(Data("declined\n".utf8))
@@ -110,13 +133,13 @@ import Testing
     defer { defaults.removePersistentDomain(forName: name) }
     let system = System()
     let lag = system.controller(defaults: defaults)
-    lag.confirm(linked: false)
+    lag.confirm(.pause, linked: false)
     system.awdl = false
     lag.shutdown()
     let reopened = system.controller(defaults: defaults)
     #expect(reopened.phase == .retry && reopened.needsRecoveryControl)
     #expect(system.requests == [false])
-    reopened.confirm(linked: true)
+    reopened.confirm(.restore, linked: true)
     #expect(system.requests == [false, true])
     system.session.result = .declined
     reopened.check()
@@ -140,7 +163,7 @@ import Testing
     if restoring { system.activate(defaults: defaults).shutdown() }
     let lag = system.controller(defaults: defaults)
     system.failToOpen = true
-    lag.confirm(linked: false)
+    lag.confirm(restoring ? .restore : .pause, linked: false)
     #expect(lag.phase == (restoring ? .retry : .off))
     #expect(lag.message != nil)
     lag.shutdown()
@@ -163,7 +186,7 @@ import Testing
       system.session.result = .restored
       lag.check()
       #expect(lag.phase == .retry)
-      lag.confirm(linked: false)
+      lag.confirm(.restore, linked: false)
       #expect(lag.phase == .restoring)
       system.session.result = .restored
       lag.check()
@@ -213,7 +236,7 @@ import Testing
     lag.check()
     #expect(lag.phase == .retry)
     #expect(system.requests == [false])
-    lag.confirm(linked: true)
+    lag.confirm(.restore, linked: true)
     #expect(system.requests == [false, true])
     system.awdl = true
     system.session.result = .restored
@@ -249,7 +272,7 @@ import Testing
     lag.stop()
     system.session.result = .retry
     lag.check()
-    lag.confirm(linked: true)
+    lag.confirm(.restore, linked: true)
     let stalled = system.session
     system.now += .seconds(89)
     lag.check()
@@ -266,7 +289,7 @@ import Testing
     #expect(reopened.phase == .retry && reopened.needsRecoveryControl)
     #expect(system.requests == [false, true])
     system.awdl = true
-    reopened.confirm(linked: true)
+    reopened.confirm(.restore, linked: true)
     #expect(reopened.phase == .off && !reopened.needsRecoveryControl)
     system.awdl = false
     #expect(system.controller(defaults: defaults).phase == .off)
@@ -278,10 +301,10 @@ import Testing
     let system = System()
     let lag = system.controller()
     lag.linkChanged(true)
-    lag.confirm(linked: false)
+    lag.confirm(.pause, linked: false)
     #expect(system.requests.isEmpty)
     lag.linkChanged(false)
-    lag.confirm(linked: false)
+    lag.confirm(.pause, linked: false)
     #expect(lag.phase == .requesting)
     lag.linkChanged(true)
     #expect(lag.phase == .stopping && system.session.released)
@@ -299,7 +322,7 @@ import Testing
     lag.message = nil
     #expect(lag.needsRecoveryControl)
     system.awdl = true
-    lag.confirm(linked: false)
+    lag.confirm(.restore, linked: false)
     #expect(!lag.needsRecoveryControl)
     lag.shutdown()
   }

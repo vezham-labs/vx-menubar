@@ -25,6 +25,7 @@ struct PulseLowLagScriptTests {
     clock_tick() {
       ticks=$((ticks+1))
       if [ "$ticks" -gt 905 ]; then exit 2; fi
+      if [ "$SCENARIO" = stalled ]; then SECONDS=901; fi
       case "$SCENARIO" in
         ignoredPause|failedConfirmation|invalidConfirmation|reactivated)
           printf 'tick %s\n' "$ticks" >&3
@@ -104,6 +105,10 @@ struct PulseLowLagScriptTests {
   @Test(arguments: ["failedConfirmation", "invalidConfirmation"])
   func aPauseWithoutAConfirmedDownStateRestoresImmediately(_ scenario: String) throws {
     #expect(try run(scenario) == ["down", "up at 0", "restored"])
+  }
+
+  @Test func elapsedDeadlineRestoresEvenWhenTheLeaseSurvivesAStall() throws {
+    #expect(try run("stalled") == ["down", "up at 1", "restored"])
   }
 
   @Test func restoresOnLeaseLossTimeoutAndPartialFailure() throws {

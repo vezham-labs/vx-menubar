@@ -4,6 +4,7 @@ import Combine
 @MainActor
 final class PulseLowLag: ObservableObject {
   enum Phase { case off, requesting, active, stopping, retry, restoring }
+  enum Request { case pause, restore }
 
   @Published private(set) var phase = Phase.off
   @Published var message: String?
@@ -76,9 +77,11 @@ final class PulseLowLag: ObservableObject {
     return false
   }
 
-  func confirm(linked: Bool) {
-    let retry = phase == .retry
-    guard retry || canStart(linked: linked) else { return }
+  func confirm(_ request: Request, linked: Bool) {
+    // vx-bot/NOTE: The menu and dashboard share a session. A stale alert
+    // in either window cannot authorize the opposite operation.
+    let retry = request == .restore
+    guard phase == (retry ? .retry : .off), retry || canStart(linked: linked) else { return }
     if retry { message = nil }
     if retry && awdl() == true {
       defaults?.removeObject(forKey: Self.recoveryKey)

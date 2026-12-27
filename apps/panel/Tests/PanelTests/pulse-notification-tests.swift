@@ -22,7 +22,7 @@ struct PulseNotificationTests {
           change = changed
           return NSObject()
         }, open: { _ in session })
-      lag.confirm(linked: false)
+      lag.confirm(.pause, linked: false)
       if active { up = false }
       lag.check()
       #expect(lag.phase == (active ? .active : .requesting))
@@ -44,7 +44,7 @@ struct PulseNotificationTests {
         Issue.record("Attempted Low Lag with no Wi-Fi monitor")
         return Session()
       })
-    lag.confirm(linked: false)
+    lag.confirm(.pause, linked: false)
     #expect(lag.phase == .off && lag.message != nil)
     lag.shutdown()
   }

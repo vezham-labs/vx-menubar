@@ -159,10 +159,11 @@ final class PulseWatchdog: PulseLidSession {
       trap 'exit 0' HUP INT TERM
       alive || { printf declined; exit 0; }
       trap restore EXIT
+      SECONDS=0
       /sbin/ifconfig awdl0 down || exit 0
       interface_is down || exit 0
       remaining=900
-      while alive && [ "$remaining" -gt 0 ]; do
+      while alive && [ "$remaining" -gt 0 ] && [ "$SECONDS" -lt 900 ]; do
         /bin/sleep 1 || break
         remaining=$((remaining - 1))
         if [ "$remaining" -eq 899 ] || [ $((remaining % 10)) -eq 0 ]; then
