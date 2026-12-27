@@ -632,6 +632,9 @@ final class PreviewPageTurn {
           // threshold throughout the write. A failed Show ends this contact.
           item.requested = desired
           guard await show(desired, desired == nil ? nil : item.lift) else { break }
+          defer {
+            if token == nil, let target, !Task.isCancelled { transition.finishUncovered(target) }
+          }
           // An explicit retreat or cancellation during this Show belongs to
           // the same write. Allow one undo within the native render timeout.
           // Never extend the deadline for a new turn or superseded contact.
@@ -712,12 +715,23 @@ final class PreviewPageTurn {
   private func anticipate(at point: CGPoint, after delay: Duration) {
     guard transition.isEnabled, pending == nil else { return }
     dwell?.cancel()
+    // Renew at contact before a queued expiry can discard the window.
+    // A pointer rest still waits for its dwell, and neither path prepares
+    // pixels before the asynchronous layout check.
+    let contactPID = delay == .zero ? active() : nil
+    if let contactPID { transition.locate(pid: contactPID, at: point) }
     dwell = Task { [weak self] in
-      do { try await Task.sleep(for: delay) } catch { return }
-      guard let self, !Task.isCancelled, let pid = self.active(), self.pending == nil else {
-        return
+      if delay > .zero {
+        do { try await Task.sleep(for: delay) } catch { return }
       }
-      self.transition.locate(pid: pid, at: point)
+      guard let self, !Task.isCancelled, let pid = self.active(), self.pending == nil,
+        self.transition.isEnabled
+      else { return }
+      if delay == .zero {
+        guard contactPID == pid else { return }
+      } else {
+        self.transition.locate(pid: pid, at: point)
+      }
       // Verify the actual contact point and carry the selected page into
       // capture setup. A gesture still resolves its own fresh navigation.
       guard let target = await self.fittedWindow(pid, point),

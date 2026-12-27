@@ -95,6 +95,7 @@ protocol PreviewTransitioning: AnyObject {
   func discardPreload()
   func present(_ target: PreviewTransition.Target, wait: Duration, afterLift: Bool) async -> Int?
   func finish(_ token: Int)
+  func finishUncovered(_ target: PreviewTransition.Target)
   func leavePreview()
   func cancel()
 }
@@ -461,10 +462,20 @@ final class PreviewTransition: PreviewTransitioning {
           self.leavePreview()
           return
         }
-        if ContinuousClock.now >= end || !Self.enabled || !Self.matches(t, id: id)
-          || (self.showing == nil && Self.top(t) != id)
-        {
+        guard Self.enabled, Self.matches(t, id: id),
+          self.showing != nil || Self.top(t) == id
+        else {
           self.cancel()
+          return
+        }
+        if ContinuousClock.now >= end {
+          // Expiry always clears pixels and stops capture. A still-eligible
+          // window can reuse just its filter on a new verified contact.
+          if self.showing == nil, UserDefaults.standard.bool(forKey: Self.readyKey) {
+            self.leavePreview()
+          } else {
+            self.cancel()
+          }
           return
         }
       }
@@ -663,6 +674,23 @@ final class PreviewTransition: PreviewTransitioning {
     guard front == panel.windowNumber, let first = NSScreen.screens.first else { return false }
     let point = CGPoint(x: target.point.x, y: first.frame.maxY - target.point.y)
     return NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: panel.windowNumber) == id
+  }
+
+  // A native page turn can beat the first still. It has no hold to
+  // dismiss, but that earlier selection must not cover the next swipe.
+  func finishUncovered(_ target: Target) {
+    guard showing == nil else { return }
+    if preparing?.pid == target.pid, preparing?.frame == target.frame {
+      preparing?.selection = nil
+    }
+    guard let feed, feed.pid == target.pid, feed.frame == target.frame else { return }
+    refresh?.cancel()
+    refresh = nil
+    feed.frames.discard(stop: false)
+    if Self.enabled, UserDefaults.standard.bool(forKey: Self.readyKey) {
+      armExpiry(for: target, id: feed.window)
+      refreshIfIdle(target)
+    }
   }
 
   func finish(_ serial: Int) {

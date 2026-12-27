@@ -249,6 +249,8 @@ import Testing
       return token
     }
     func finish(_ token: Int) { finished.append(token) }
+    var uncovered = [Target]()
+    func finishUncovered(_ target: Target) { uncovered.append(target) }
     var departures = 0
     func leavePreview() {
       departures += 1
@@ -358,6 +360,59 @@ import Testing
       #expect(checked)
       #expect(fixture.selected == (age < 200 ? [.next] : []))
       #expect(fixture.transition.finished == [7])
+    }
+  }
+
+  @Test func earlyContactRenewsBeforeYieldingButDoesNotPrepareSynchronously() async {
+    let fixture = Fixture()
+    fixture.ready = true
+    fixture.post(.mayBegin)
+    #expect(fixture.transition.lookups == [fixture.point])
+    #expect(fixture.transition.prepared.isEmpty && fixture.probes == 0)
+    // A lock or pause may arrive before the layout check runs.
+    fixture.pages.cancel()
+    await Task.yield()
+    #expect(fixture.transition.prepared.isEmpty && fixture.probes == 0)
+
+    for enabled in [false, true] {
+      let inactive = Fixture()
+      inactive.transition.isEnabled = enabled
+      if enabled { inactive.pid = nil }
+      inactive.post(.mayBegin)
+      await inactive.pages.dwell?.value
+      #expect(inactive.transition.lookups.isEmpty && inactive.transition.prepared.isEmpty)
+    }
+  }
+
+  @Test func aContactDoesNotFollowFocusToADifferentProcess() async {
+    let fixture = Fixture()
+    fixture.post(.mayBegin)
+    fixture.pid = 23
+    await fixture.pages.dwell?.value
+    #expect(fixture.transition.lookups == [fixture.point])
+    #expect(fixture.probes == 0 && fixture.transition.prepared.isEmpty)
+  }
+
+  @Test func anUncoveredTurnInvalidatesOnlyItsOwnWindowAfterWriting() async {
+    enum Scenario: CaseIterable { case bare, held, expired, background, pan }
+    for scenario in Scenario.allCases {
+      let fixture = Fixture()
+      fixture.ready = true
+      if scenario != .held { fixture.transition.token = nil }
+      if scenario == .background { fixture.pid = nil }
+      if scenario == .pan { fixture.pan = true }
+      if scenario == .expired {
+        fixture.transition.duringCapture = { fixture.time += .milliseconds(200) }
+      }
+      fixture.beforeWrite = { [weak fixture] _ in
+        #expect(fixture?.transition.uncovered.isEmpty == true)
+        return true
+      }
+      await fixture.turn()
+      #expect(fixture.transition.uncovered == (scenario == .bare ? [fixture.target] : []))
+      #expect(fixture.transition.finished == (scenario == .held ? [7] : []))
+      let written = scenario != .expired && scenario != .pan
+      #expect(fixture.selected == (written ? [.next] : []))
     }
   }
 
