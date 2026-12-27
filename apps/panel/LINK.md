@@ -452,6 +452,16 @@ In a **separate local test**, the Air replayed the same recorded Link packets in
 
 Only the first turn on each display showed a mismatch. Secure Input prevented background frame preparation and no hold was observed on either first turn. The 200 ms cutoff stayed in place. The replay used a generated timing marker, display timestamps and the same 60 Hz coverage target for both screens. Both recordings failed coverage, with gaps around six of eight counter changes on each display. Idle callbacks contributed timing only. We restored Continuous Scroll and closed the generated PDF and the mini’s disposable test windows.
 
+##### Air to mini checks after restarting the Air on 27 December 2026
+
+Both Macs ran the installed `90658b61` build. Secure Input was off on both after the restart. The earlier owner could not be confirmed. The Air still used the full right edge for the mini.
+
+- **Keyboard.** The Air generated X down and up, then repeated the pair with Shift set. A disposable AppKit window on the mini verified the source process, key code, modifier and order of all four events. The local test window received none. The pointer returned to the Air.
+- **Media keys.** Generated volume keys moved the mini’s output from 3.41% to 9.66% and back, with mute off throughout. Brightness moved from 100% to 93.75% and back. The mini used software dimming. Physical keys and hardware monitor brightness remain separate checks.
+- **File transfer.** The Air sent an 18,800-byte generated file through **Send File…**. With the mini’s menu already open on **This Mac**, the menu bar indicated a transfer. Reopening Panel showed the incoming offer. After acceptance, the mini reported **Ready on this Mac** and the Air reported **Delivered**. We discarded the received item before saving and returned both pickers to **This Mac**. Screen Sharing operated the mini’s review controls only.
+
+The uncached Panel, LinkKit and DisplayKit test targets passed. The live transfer checked delivery through the final acknowledgement. Saving, name collisions and clipboard handling were covered by local tests.
+
 ##### Reconnection and startup frame recovery on 27 December 2026
 
 The installed Air and VEZHAM-1021 kept the same established Wi-Fi socket across 60 one-second samples after the interruption. Traffic increased in both directions. The Air recorded no new TCP retransmissions and 82 duplicate received bytes. The median of the smoothed round-trip estimates was 47.9 ms, with a range of 24.7–63.5 ms. These socket samples include idle time. Secure Input remained active, so the check did not include typing or sending files.
