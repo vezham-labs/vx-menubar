@@ -281,6 +281,43 @@ func lateMomentumCannotReopenAnEndedStream() {
   #expect(deliveredScroll([begin, end, ScrollPacket(x: 0, y: 0, momentum: 2)]) == [begin, end])
 }
 
+@MainActor @Test(arguments: [true, false])
+func newPanClosesPriorMomentumWithoutLosingItsOwnLift(tentative: Bool) {
+  let coast = ScrollPacket(x: 0, y: -9, momentum: 1)
+  let tail = ScrollPacket(x: -3, y: -5, momentum: 2)
+  let stop = ScrollPacket(x: 0, y: 0, momentum: 3)
+  let possible = ScrollPacket(x: 0, y: 0, phase: 128)
+  let begin = ScrollPacket(x: 2, y: 0, phase: 1)
+  let change = ScrollPacket(x: 15, y: 0, phase: 2)
+  let lift = ScrollPacket(x: 0, y: 0, phase: 4)
+  let cancel = ScrollPacket(x: 0, y: 0, phase: 8)
+  let prior = tentative ? [coast, tail, possible] : [coast, tail]
+  let expected = prior + [stop, begin, change]
+  #expect(deliveredScroll(prior + [begin, stop, change, lift]) == expected + [lift])
+  #expect(deliveredScroll(prior + [begin, stop, change]) == expected + [cancel])
+  #expect(deliveredScroll(prior + [begin, change, lift]) == expected + [lift])
+  let late = ScrollPacket(x: -3, y: -5)
+  let next = [change, lift, coast, tail, stop]
+  #expect(
+    deliveredScroll(prior + [begin, tail, stop] + next) == prior + [stop, begin, late] + next)
+}
+
+@MainActor @Test
+func tentativeContactAndMomentumCanFinishIndependently() {
+  let coast = ScrollPacket(x: 1, y: 0, momentum: 1)
+  let possible = ScrollPacket(x: 0, y: 0, phase: 128)
+  let tail = ScrollPacket(x: 1, y: 0, momentum: 2)
+  let stop = ScrollPacket(x: 0, y: 0, momentum: 3)
+  let cancel = ScrollPacket(x: 0, y: 0, phase: 8)
+  let overlap = [coast, possible, tail]
+  let pan = [ScrollPacket(x: 0, y: 1, phase: 1), ScrollPacket(x: 0, y: 0, phase: 4)]
+  let normal = overlap + [stop] + pan
+  #expect(deliveredScroll(normal) == normal)
+  #expect(deliveredScroll(overlap + [cancel, stop]) == overlap + [cancel, stop])
+  #expect(deliveredScroll(overlap + [stop, cancel]) == overlap + [stop, cancel])
+  #expect(deliveredScroll(overlap) == overlap + [stop, cancel])
+}
+
 @Test func abuttingDisplaysKeepBothDirectionsLocal() throws {
   let left = CGRect(x: -1200, y: 0, width: 1200, height: 901)
   let right = CGRect(x: 0, y: 0, width: 1440, height: 901)

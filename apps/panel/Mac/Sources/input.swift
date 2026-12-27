@@ -328,7 +328,8 @@ final class RemotePointer {
   private(set) var active = false
   private var cursor = RemoteCursor()
   private var keyboard = RemoteKeys()
-  private var lastPhasedScroll: ScrollPacket?
+  private var lastContact: ScrollPacket?
+  private var lastMomentum: ScrollPacket?
   private let gestures: NativeGestureReceiver
   private let source = CGEventSource(stateID: .privateState)
   private let bounds: () -> CGRect
@@ -439,19 +440,33 @@ final class RemotePointer {
     // Preview may buffer, reorder or consume a contact. Timestamp events
     // in delivery order and interrupt only streams that reached macOS.
     let forward = { [weak self] (packet: ScrollPacket) in
-      guard let self, self.active, let sample = packet.following(self.lastPhasedScroll),
-        let event = sample.event(source: self.source)
-      else { return }
-      if sample.phase != 0 || sample.momentum != 0 { self.lastPhasedScroll = sample }
-      event.location = point
-      event.flags = flags
-      self.post(event)
+      guard let self, self.active else { return }
+      // vx-bot/NOTE: A tentative contact can coexist with momentum. Close the
+      // old coast only on a confirmed pan and keep its late tail off the new contact.
+      if packet.phase == Int64(CGScrollPhase.began.rawValue),
+        let end = self.lastMomentum?.interruption
+      {
+        self.postScroll(end, at: point, flags: flags)
+      }
+      let previous =
+        packet.momentum == 0 ? self.lastContact ?? self.lastMomentum : self.lastMomentum
+      guard let sample = packet.following(previous) else { return }
+      self.postScroll(sample, at: point, flags: flags)
     }
     if cursor.buttons.isEmpty && flags.isEmpty {
       gestures.scroll(packet, at: point, forward: forward)
     } else {
       forward(packet)
     }
+  }
+
+  private func postScroll(_ sample: ScrollPacket, at point: CGPoint, flags: CGEventFlags) {
+    guard let event = sample.event(source: source) else { return }
+    if sample.phase != 0 { lastContact = sample }
+    if sample.momentum != 0 { lastMomentum = sample }
+    event.location = point
+    event.flags = flags
+    post(event)
   }
 
   func gesture(_ packet: NativeGesture) {
@@ -485,8 +500,10 @@ final class RemotePointer {
   func release() {
     guard active else { return }
     gestures.cancel(at: cursor.point)
-    if let end = lastPhasedScroll?.interruption { scroll(end) }
-    lastPhasedScroll = nil
+    if let end = lastMomentum?.interruption { scroll(end) }
+    if let cancel = lastContact?.interruption { scroll(cancel) }
+    lastMomentum = nil
+    lastContact = nil
     for press in cursor.buttons.reversed() {
       button(press.right, down: false, count: press.count)
     }
