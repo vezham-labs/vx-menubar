@@ -1183,6 +1183,20 @@ With the signed Panel app running on both Macs, the mini recorded 10 of 10 gener
 
 Clock offsets were estimated from separate timestamp exchanges bracketing the blocks, interpolating between midpoints of the possible offsets. The clock uncertainty at each check was up to ±2.6 ms before pointer polling and scheduling delays. The median difference is too small to resolve with this setup. This is a handoff check with generated input, separate from the message benchmark above.
 
+#### Installed Air to mini route comparison on 27 December 2026
+
+Both Macs ran the same notarized Panel build (`90658b61`). We sampled the mini’s established Panel socket on the Air with `nettop` once a second. We tested direct Wi-Fi first, then turned off **Try direct Wi-Fi** for the mini on the Air and verified the new interface. Each route had one idle run and one run that included a single generated right-edge crossing, movement and return. Panel reported control of the mini and a return to the connected state on both routes.
+
+| Route and run               | Samples | Median (ms) | Max (ms) | Retransmitted bytes |
+| --------------------------- | ------: | ----------: | -------: | ------------------: |
+| Direct (`awdl0`), idle      |      24 |      183.64 |   258.47 |                   0 |
+| Local network (`en0`), idle |      24 |       11.11 |    39.34 |                 164 |
+| Direct, with handoff        |      30 |      207.72 |   252.78 |                   0 |
+| Local network, with handoff |      30 |       54.25 |   277.28 |                 164 |
+| Local network, follow-up    |      60 |       36.58 |    88.88 |                 328 |
+
+Times summarize the TCP stack’s smoothed round-trip estimates over each entire run. Retransmission counts are the change between the first and last sample. The local network had lower medians and the highest single estimate. We kept it for this pair. The observations cover one network and one order of testing. They cannot establish a general route preference, physical input latency or frame presentation time. Secure Input paused keyboard sharing throughout the checks.
+
 #### AWDL latency after pauses
 
 We tested two ways to reduce occasional long delays with the saved pair set to direct Wi-Fi. The separate encrypted echo probe verified `awdl0` on both ends. No message in the probe controlled the other Mac.
