@@ -12,6 +12,7 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
   private var stillPage: Int?
   private var selection: Int?
   private var accepting = true
+  private var retriedStartup = false
   private var since: UInt64 = 0
 
   func stream(
@@ -52,10 +53,17 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
 
   var needsFrame: Bool { lock.withLock { accepting && latest == nil && still == nil } }
 
-  // A watchdog or a failed refresh can leave a previously active stream
-  // reporting only idle samples. Never reuse an image from a prior hold.
-  var needsRecovery: Bool {
-    lock.withLock { accepting && since != 0 && latest == nil && still == nil }
+  // vx-bot/NOTE: A failed startup still may leave a live stream with only
+  // idle updates. The next verified standby poll can retry once per stream,
+  // even before a turn or selection change has invalidated any pixels.
+  func claimRecovery() -> Bool {
+    lock.withLock {
+      guard accepting, latest == nil, still == nil else { return false }
+      if since != 0 { return true }
+      guard selection != nil, !retriedStartup else { return false }
+      retriedStartup = true
+      return true
+    }
   }
 
   // A selection can change without moving the fitted spread, for example
@@ -348,7 +356,9 @@ final class PreviewTransition: PreviewTransitioning {
     if let feed, feed.window == id, feed.pid == t.pid, feed.frame == t.frame {
       armExpiry(for: t, id: id)
       feed.frames.checkSelection(t.selection)
-      if setup == nil, refresh == nil, feed.frames.needsRecovery {
+      if setup == nil, refresh == nil, UserDefaults.standard.bool(forKey: Self.readyKey),
+        feed.frames.claimRecovery()
+      {
         refreshIfIdle(t)
       }
       return
@@ -782,7 +792,9 @@ final class PreviewTransition: PreviewTransitioning {
     guard let feed, feed.frames.needsFrame, UserDefaults.standard.bool(forKey: Self.readyKey)
     else { return }
     let serial = generation
-    refresh = Task.immediate { [weak self] in
+    // Store the handle before capture can finish. An immediate failure must
+    // not overwrite the cleanup with a completed task that blocks recovery.
+    refresh = Task { [weak self] in
       defer {
         if self?.generation == serial, !Task.isCancelled { self?.refresh = nil }
       }
@@ -792,14 +804,12 @@ final class PreviewTransition: PreviewTransitioning {
           && Self.enabled && UserDefaults.standard.bool(forKey: Self.readyKey)
           && Self.top(target) == feed.window && Self.matches(target, id: feed.window)
       }
+      guard eligible() else { return }
       let current: Target
       if starting {
-        // Task.immediate starts in the same main-actor turn that verified
-        // this window. Avoid another blocking lookup before capture.
         current = target
       } else {
-        await Task.yield()
-        guard eligible(), let fitted = await PreviewPage.fittedWindow(pid: target.pid),
+        guard let fitted = await PreviewPage.fittedWindow(pid: target.pid),
           fitted.frame == target.frame, eligible()
         else { return }
         current = fitted

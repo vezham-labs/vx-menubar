@@ -98,6 +98,29 @@ import Testing
     #expect(fixture.transition.finished == [7])
   }
 
+  @Test func idleStartupCanRecoverOnceWithoutASelectionChange() throws {
+    let frames = PreviewFrames()
+    #expect(!frames.claimRecovery())
+    frames.checkSelection(22)
+    #expect(frames.claimRecovery())
+    frames.checkSelection(22)
+    #expect(!frames.claimRecovery())
+
+    let context = try #require(
+      CGContext(
+        data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let image = try #require(context.makeImage())
+    frames.supplyIfEmpty(image, page: 22, requestedAt: mach_absolute_time())
+    #expect(frames.image() === image)
+    #expect(!frames.claimRecovery())
+    frames.checkSelection(24)
+    #expect(frames.image() == nil && frames.claimRecovery())
+    frames.discard(stop: true)
+    #expect(!frames.claimRecovery())
+  }
+
   @Test func refreshOnlyFillsAnEmptyLiveSlot() throws {
     let frames = PreviewFrames()
     let context = try #require(
@@ -108,23 +131,23 @@ import Testing
     let first = try #require(context.makeImage())
     context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
     let second = try #require(context.makeImage())
-    #expect(frames.needsFrame && !frames.needsRecovery)
+    #expect(frames.needsFrame && !frames.claimRecovery())
     frames.supplyIfEmpty(first, requestedAt: mach_absolute_time())
     frames.supplyIfEmpty(second, requestedAt: mach_absolute_time())
     #expect(frames.image() === first)
     #expect(!frames.needsFrame)
     frames.discard(stop: false)
-    #expect(frames.needsFrame && frames.needsRecovery && frames.image() == nil)
+    #expect(frames.needsFrame && frames.claimRecovery() && frames.image() == nil)
     frames.supplyIfEmpty(second, page: 26, requestedAt: mach_absolute_time())
     frames.checkSelection(26)
-    #expect(frames.image() === second && !frames.needsRecovery)
+    #expect(frames.image() === second && !frames.claimRecovery())
     frames.checkSelection(27)
-    #expect(frames.image() == nil && frames.needsRecovery)
+    #expect(frames.image() == nil && frames.claimRecovery())
     frames.supplyIfEmpty(first, page: 27, requestedAt: mach_absolute_time())
     #expect(frames.image() === first)
     frames.discard(stop: true)
     frames.supplyIfEmpty(first, requestedAt: mach_absolute_time())
-    #expect(!frames.needsFrame && !frames.needsRecovery && frames.image() == nil)
+    #expect(!frames.needsFrame && !frames.claimRecovery() && frames.image() == nil)
   }
 
   @Test(arguments: [false, true])
@@ -146,9 +169,9 @@ import Testing
     }
     frames.checkSelection(22)
     frames.supplyIfEmpty(stale, page: 22, requestedAt: started)
-    #expect(frames.image() == nil && frames.needsRecovery)
+    #expect(frames.image() == nil && frames.claimRecovery())
     frames.supplyIfEmpty(current, page: 22, requestedAt: mach_absolute_time())
-    #expect(frames.image() === current && !frames.needsRecovery)
+    #expect(frames.image() === current && !frames.claimRecovery())
   }
 
   @Test func aDelayedStartupStillCannotRestoreThePreviousCounter() throws {
@@ -188,22 +211,23 @@ import Testing
     let frames = PreviewFrames()
     frames.checkSelection(22)
     frames.checkSelection(22)
-    #expect(!frames.needsRecovery)
+    #expect(frames.claimRecovery())
+    #expect(!frames.claimRecovery())
     if stillArrived { frames.supplyIfEmpty(image, page: 22, requestedAt: mach_absolute_time()) }
     frames.checkSelection(24)
     frames.supplyIfEmpty(image, page: 22, requestedAt: mach_absolute_time())
-    #expect(frames.needsRecovery && frames.image() == nil)
+    #expect(frames.claimRecovery() && frames.image() == nil)
     frames.supplyIfEmpty(image, page: 24, requestedAt: mach_absolute_time())
     frames.checkSelection(24)
     frames.supplyIfEmpty(image, page: 22, requestedAt: mach_absolute_time())
-    #expect(frames.image() === image && !frames.needsRecovery)
+    #expect(frames.image() === image && !frames.claimRecovery())
     frames.discard(stop: false)
     frames.supplyIfEmpty(image, page: 26, requestedAt: mach_absolute_time())
     frames.checkSelection(26)
-    #expect(frames.image() === image && !frames.needsRecovery)
+    #expect(frames.image() === image && !frames.claimRecovery())
     frames.discard(stop: true)
     frames.checkSelection(26)
-    #expect(!frames.needsRecovery && frames.image() == nil)
+    #expect(!frames.claimRecovery() && frames.image() == nil)
   }
 
   @Test func aNewWindowCanUseAFreshStillBeforeTheStreamStarts() throws {
@@ -222,11 +246,11 @@ import Testing
     resumed.checkSelection(19)
     #expect(resumed.image() === still)
     resumed.checkSelection(17)
-    #expect(resumed.image() == nil && resumed.needsRecovery)
+    #expect(resumed.image() == nil && resumed.claimRecovery())
     let untagged = PreviewFrames()
     untagged.checkSelection(19)
     untagged.supplyIfEmpty(still, requestedAt: mach_absolute_time())
-    #expect(untagged.image() == nil && untagged.needsRecovery)
+    #expect(untagged.image() == nil && untagged.claimRecovery())
   }
 
   @Test func startupStillExcludesChildWindowsAndUsesOnlyTheFittedRegion() throws {
