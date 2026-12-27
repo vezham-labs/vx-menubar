@@ -1,4 +1,5 @@
 import AppKit
+import CoreMedia
 import QuartzCore
 @preconcurrency import ScreenCaptureKit
 import VideoToolbox
@@ -43,12 +44,21 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
     latest = nil
     still = nil
     stillPage = nil
-    since = mach_absolute_time()
+    since = max(since, mach_absolute_time())
   }
 
-  func discard(stop: Bool) {
+  var refillDelay: Duration {
+    lock.withLock {
+      let now = mach_absolute_time()
+      guard since > now else { return .zero }
+      return .seconds(CMClockMakeHostTimeFromSystemUnits(since - now).seconds)
+    }
+  }
+
+  func discard(stop: Bool, notBefore: UInt64 = 0) {
     lock.withLock {
       invalidateLocked()
+      since = max(since, notBefore)
       // The next complete frame can belong to the new spread before
       // the first post-turn selection check runs.
       selection = nil
@@ -243,6 +253,8 @@ final class PreviewTransition: PreviewTransitioning {
   private static let preloadLifetime = Duration.milliseconds(250)
   private var showing: Target?
   private var preparing: Target?
+  private var preparingNotBefore: UInt64 = 0
+  private static let settlingMS = 95
 
   private lazy var panel: NSPanel = {
     let w = NSPanel(
@@ -415,6 +427,7 @@ final class PreviewTransition: PreviewTransitioning {
       }
     }
     preparing = t
+    preparingNotBefore = 0
     setup = Task { [weak self] in
       guard let self else { return }
       defer {
@@ -458,6 +471,9 @@ final class PreviewTransition: PreviewTransitioning {
       config.pixelFormat = kCVPixelFormatType_32BGRA
       let output = PreviewFrames()
       let initial = self.preparing ?? t
+      if self.preparingNotBefore != 0 {
+        output.discard(stop: false, notBefore: self.preparingNotBefore)
+      }
       output.checkSelection(initial.selection)
       let stream = SCStream(filter: filter, configuration: config, delegate: nil)
       do {
@@ -758,13 +774,19 @@ final class PreviewTransition: PreviewTransitioning {
   // dismiss, but that earlier selection must not cover the next swipe.
   func finishUncovered(_ target: Target) {
     guard showing == nil else { return }
+    // The uncovered counter can still be changing when Show returns.
+    // Apply the same settling interval to capture timestamps as a visible
+    // cover would. Never delay the page action or extend the lift deadline.
+    let interval = CMTime(value: Int64(Self.settlingMS), timescale: 1_000)
+    let boundary = mach_absolute_time() + CMClockConvertHostTimeToSystemUnits(interval)
     if preparing?.pid == target.pid, preparing?.frame == target.frame {
       preparing?.selection = nil
+      preparingNotBefore = boundary
     }
     guard let feed, feed.pid == target.pid, feed.frame == target.frame else { return }
     refresh?.cancel()
     refresh = nil
-    feed.frames.discard(stop: false)
+    feed.frames.discard(stop: false, notBefore: boundary)
     if Self.enabled, UserDefaults.standard.bool(forKey: Self.readyKey) {
       armExpiry(for: target, id: feed.window)
       refreshIfIdle(target)
@@ -788,7 +810,7 @@ final class PreviewTransition: PreviewTransitioning {
     settle?.cancel()
     // The early hold can span an in-flight layout probe. This bounds
     // unused pixels only. The release deadline still belongs to Contact.
-    let delay: Duration = preloaded ? Self.preloadLifetime : .milliseconds(95)
+    let delay: Duration = preloaded ? Self.preloadLifetime : .milliseconds(Self.settlingMS)
     settle = Task { [weak self] in
       do { try await Task.sleep(for: delay) } catch { return }
       // The timer can finish sleeping while AppKit is busy. A turn may
@@ -824,6 +846,10 @@ final class PreviewTransition: PreviewTransitioning {
           && self?.feed?.stream === feed.stream && feed.frames.needsFrame
           && Self.enabled && UserDefaults.standard.bool(forKey: Self.readyKey)
           && Self.top(target) == feed.window && Self.matches(target, id: feed.window)
+      }
+      let delay = feed.frames.refillDelay
+      if delay > .zero {
+        do { try await Task.sleep(for: delay) } catch { return }
       }
       guard eligible() else { return }
       let current: Target

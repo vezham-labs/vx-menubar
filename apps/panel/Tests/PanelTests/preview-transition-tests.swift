@@ -1,4 +1,5 @@
 import AppKit
+import CoreMedia
 import LinkKit
 import ScreenCaptureKit
 import Testing
@@ -123,6 +124,37 @@ import Testing
       return nil
     }
     #expect(usedSettled)
+  }
+
+  @Test func anUncoveredTurnRejectsEarlyFramesAndStillsAcrossASelectionChange() throws {
+    let frames = PreviewFrames()
+    let stream = try #require(pixel())
+    let context = try #require(
+      CGContext(
+        data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let still = try #require(context.makeImage())
+    let boundary =
+      mach_absolute_time()
+      + CMClockConvertHostTimeToSystemUnits(
+        CMTime(value: 60, timescale: 1))
+    #expect(frames.refillDelay == .zero)
+    frames.discard(stop: false, notBefore: boundary)
+    frames.checkSelection(25)
+    frames.checkSelection(24)
+    #expect(frames.refillDelay > .zero)
+    frames.receive(stream, at: boundary - 1)
+    frames.supplyIfEmpty(still, page: 24, requestedAt: boundary - 1)
+    #expect(frames.needsFrame && frames.image() == nil)
+
+    frames.receive(stream, at: boundary)
+    #expect(!frames.needsFrame)
+    frames.discard(stop: false, notBefore: boundary + 1)
+    frames.supplyIfEmpty(still, page: 24, requestedAt: boundary)
+    #expect(frames.needsFrame)
+    frames.supplyIfEmpty(still, page: 24, requestedAt: boundary + 1)
+    #expect(frames.image() === still)
   }
 
   @Test func frameConversionRetriesOnlyTheNextLiveSurface() throws {

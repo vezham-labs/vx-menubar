@@ -949,6 +949,24 @@ An initial rapid-reversal recording stopped each leg 162 ms after the receiver r
 
 The Air initiated two temporary LinkKit connections to VEZHAM-1021 over Wi-Fi. VEZHAM-1021 sent both horizontal and vertical scrolls with momentum. Preview alone showed 22 mismatched counter samples during these 16 turns. The table counts the combined view only. Both wireless runs kept Preview in focus. Neither recording achieved continuous 60 Hz coverage. Shorter flashes between samples remain possible. The test used the receiver sources, excluded physical input and the installed event tap, and restored the original Preview view and bounds.
 
+##### Return swipes after an uncovered page turn on 28 December 2026
+
+When a first swipe has no image ready, Preview can turn the spread before its counter settles. With a stalled stream, the first intermediate image then appeared on the next swipe. The receiver now applies the existing 95 ms settling interval to the capture timestamp of the next reusable frame and the request time of a still. This also applies when the stream is starting. A selection change cannot shorten the interval. The page action proceeds immediately and the 200 ms lift cutoff still applies.
+
+The Air showed a generated PDF in Two Pages mode. In each stress run we withheld the cover on the four forward turns from 22 to 24. We let the cache receive the first stream update after each forward turn and withheld subsequent stream updates for 1.5 seconds. An independent recorder continued sampling the visible window and any cover. We measured the following return turns separately. The forced first turns can still show Preview’s own counter change.
+
+| Receiver and input                     | Turns | Images | Incorrect counter images | Affected turns |
+| -------------------------------------- | ----: | -----: | -----------------------: | -------------: |
+| Previous, local return after a stall   |     8 |    237 |                       39 |              7 |
+| Updated, local return after a stall    |     8 |    257 |                        0 |              0 |
+| Updated, ordinary local swipes         |     8 |    253 |                        0 |              0 |
+| Updated, wireless return after a stall |     8 |    215 |                        0 |              0 |
+| Updated, ordinary wireless swipes      |     8 |    214 |                        0 |              0 |
+
+VEZHAM-1021 generated both horizontal and vertical scroll sequences with momentum over temporary wireless LinkKit connections. All 24 measured turns reached the intended spread. The eight intentionally uncovered forward turns showed 19 mismatched counter images across 213 samples. The returning counter never showed the intermediate 25. No white page was observed. The original reference crops failed to match the first three wireless recordings after a toolbar shift. We excluded those recordings and repeated the three runs with references collected in the same Preview session, using the same thresholds.
+
+The updated wireless recordings had gaps across 22 of 24 spread changes at 60 Hz. They cannot exclude flashes between samples. These tests used the receiver sources and generated input. They did not exercise physical fingers or the installed app’s input tap. Preview returned to Continuous Scroll at its original bounds. Both saved Panel connections remained active.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.
