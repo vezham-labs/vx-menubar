@@ -781,6 +781,10 @@ The first five fields identify a turn. Give each reversal or cancellation leg a 
 
 For a fixed refresh rate, append `--refresh-hz 60` (or the measured rate) after all other options. Include a `Frame status` column. Start each turn at zero with a `complete` image. Use ScreenCaptureKit’s display timestamps for every update. Write `idle` only when ScreenCaptureKit explicitly reports an unchanged display. Leave all image measurements empty on that row. Only complete images advance the crop index. Never infer idle rows or repeat pixels to fill a gap.
 
+The checker reports how many nominal refreshes were missing inside gaps that fit a whole number of refresh intervals within 0.25 ms. It counts irregular gaps separately. For each gap it compares the measurements at the two endpoints, including the exact title crop and page colors when supplied. A separate count covers gaps with an explicitly idle endpoint. Matching measurements cannot establish what happened between samples. Every gap still fails the check.
+
+On 27 December 2026 we rechecked the three complete wireless recordings from the delayed frame comparison. The original delayed run had 268 gaps with matching endpoints and 22 with different measurements. The revised delayed run had 275 and 8, and the ordinary run had 278 and 8. All three lacked 348 nominal refreshes apiece at 60 Hz. No interval ended or started with an idle sample. Both revised runs still lacked coverage across every observed counter change.
+
 For the eight alternating turns, run the following from the repository root. Set the rate to the measured refresh rate for the display. Check a common 60 Hz budget separately when comparing screens.
 
 ```sh

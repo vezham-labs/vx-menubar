@@ -1,6 +1,44 @@
 import Foundation
 import TabularData
 
+struct Measurements: Equatable {
+  let page: Int
+  let leftWhite: Double
+  let rightWhite: Double
+  let leftRed: Double?
+  let rightRed: Double?
+  let titlePixels: [UInt8]?
+}
+
+struct GapDiagnostics {
+  var missingTicks = 0
+  var offCadence = 0
+  var matching = 0
+  var differing = 0
+
+  mutating func record(interval: Double, rate: Double) {
+    // vx-bot/NOTE: Count nominal refreshes only when the interval fits
+    // the requested cadence. An irregular interval still fails verification.
+    let period = 1000 / rate
+    let periods = (interval / period).rounded()
+    guard let count = Int(exactly: periods), count >= 2,
+      abs(interval - periods * period) <= 0.25, count - 1 <= Int.max - missingTicks
+    else {
+      offCadence += 1
+      return
+    }
+    missingTicks += count - 1
+  }
+
+  mutating func compare(_ previous: Measurements, _ current: Measurements) {
+    if previous == current {
+      matching += 1
+    } else {
+      differing += 1
+    }
+  }
+}
+
 // Check an annotated capture offline. Each undo leg has its own trial or gesture.
 struct Turn {
   let start: Int
@@ -10,6 +48,7 @@ struct Turn {
   var reached = false
   var elapsed = -1.0
   var lastUpdate = -1.0
+  var lastMeasurements: Measurements?
   var gapSinceImage = false
   var gapAtCounterChange = false
   var counterErrors = 0
@@ -197,7 +236,8 @@ struct TitleCrops {
     return best < 1 && second - best > 1 ? winner : nil
   }
 
-  mutating func read(trial: String, frame: Int, annotated: String?) -> Int {
+  mutating func read(trial: String, frame: Int, annotated: String?) -> (page: Int, pixels: [UInt8])
+  {
     guard let number = Int(trial), number >= 0, String(number) == trial else {
       invalid("Bad trial identifier")
     }
@@ -211,7 +251,7 @@ struct TitleCrops {
       invalid("Annotated title disagrees with \(name)")
     }
     counts[result.group] += 1
-    return result.page
+    return (result.page, sample.pixels)
   }
 
   func report() {
@@ -274,6 +314,7 @@ var lastTrial: Int?
 var idleCount = 0
 var longestInterval = 0.0
 var gaps = 0
+var diagnostics = GapDiagnostics()
 for (index, row) in frames.rows.enumerated() {
   let key = keys.compactMap { row[$0] as? String }
   func number(_ field: String) -> Double? { (row[field] as? String).flatMap(Double.init) }
@@ -292,6 +333,7 @@ for (index, row) in frames.rows.enumerated() {
     lastTrial = trial
   }
   var turn = turns[key] ?? Turn(start: start, target: target)
+  var followsGap = false
   if let refreshRate {
     guard let status = row["Frame status"] as? String,
       turn.start == start, turn.target == target, ms > turn.lastUpdate,
@@ -303,6 +345,8 @@ for (index, row) in frames.rows.enumerated() {
       // Allow submillisecond timestamp jitter, never a second refresh.
       if interval > 1000 / refreshRate + 0.25 {
         gaps += 1
+        diagnostics.record(interval: interval, rate: refreshRate)
+        followsGap = true
         turn.gapSinceImage = true
       }
     }
@@ -313,6 +357,7 @@ for (index, row) in frames.rows.enumerated() {
         invalid("Idle refresh must follow an image and contain no pixels at row \(index + 2)")
       }
       idleCount += 1
+      turn.lastMeasurements = nil
       turns[key] = turn
       continue
     }
@@ -324,21 +369,32 @@ for (index, row) in frames.rows.enumerated() {
 
   let measured = titles?.read(
     trial: key[3], frame: turn.frameCount, annotated: row["Title match"] as? String)
-  guard let label = measured ?? page("Title match"), label > 0 else {
+  guard let label = measured?.page ?? page("Title match"), label > 0 else {
     invalid("Unrecognized title at row \(index + 2)")
   }
   guard turn.start == start, turn.target == target, ms > turn.elapsed,
     turn.last != nil || label == start
   else { invalid("Inconsistent turn or missing starting frame at row \(index + 2)") }
   largestGap = max(largestGap, ms - max(0, turn.elapsed))
+  let leftRed = checkSync ? number("Left red mean") : nil
+  let rightRed = checkSync ? number("Right red mean") : nil
   if checkSync {
     guard start >= 2, target >= 2, abs(target - start) == 2,
-      let leftRed = number("Left red mean"), let rightRed = number("Right red mean"),
+      let leftRed, let rightRed,
       (0...255).contains(leftRed), (0...255).contains(rightRed)
     else { invalid("Expected adjacent two-page spreads and RGB measurements at row \(index + 2)") }
     if max(left, right) < 80 {
       turn.checkSpread(left: leftRed, right: rightRed, page: label, time: ms)
     }
+  }
+  if refreshRate != nil {
+    let current = Measurements(
+      page: label, leftWhite: left, rightWhite: right, leftRed: leftRed, rightRed: rightRed,
+      titlePixels: measured?.pixels)
+    if followsGap, let previous = turn.lastMeasurements {
+      diagnostics.compare(previous, current)
+    }
+    turn.lastMeasurements = current
   }
   turn.observe(page: label, white: max(left, right) >= 80, time: ms)
   turns[key] = turn
@@ -452,5 +508,15 @@ for display in groups.keys.sorted() {
     if stale.count + ahead + mixed + wrongSides + missed > 0 { failed = true }
   }
 }
-if gaps > 0 { invalid("Refresh timeline has \(gaps) gaps") }
+if gaps > 0 {
+  let idleEndpoints = gaps - diagnostics.matching - diagnostics.differing
+  print(
+    "Missing nominal refreshes in aligned gaps — \(diagnostics.missingTicks). "
+      + "Gaps outside the requested cadence — \(diagnostics.offCadence).")
+  print(
+    "Measurements at gap endpoints — \(diagnostics.matching) matching, "
+      + "\(diagnostics.differing) differing, \(idleEndpoints) with an idle endpoint. "
+      + "Matching measurements cannot rule out changes during a gap.")
+  invalid("Refresh timeline has \(gaps) gaps")
+}
 exit(failed ? 1 : 0)
