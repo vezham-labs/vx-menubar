@@ -773,7 +773,6 @@ final class PreviewTransition: PreviewTransitioning {
 
   func finish(_ serial: Int) {
     guard generation == serial else { return }
-    feed?.frames.discard(stop: false)
     // A slow page action consumes part of the standby interval. Start
     // counting idle time at completion so the next poll can refill the
     // empty slot. The cover still has its original dismissal deadline.
@@ -798,7 +797,12 @@ final class PreviewTransition: PreviewTransitioning {
       guard let self else { return }
       let finished = self.preloaded ? nil : self.showing
       self.dismiss()
-      if let finished { self.refreshIfIdle(finished) }
+      if let finished {
+        // Preview can still draw the previous counter after Show returns.
+        // Reject every frame from the covered interval, even a late callback.
+        self.feed?.frames.discard(stop: false)
+        self.refreshIfIdle(finished)
+      }
     }
   }
 

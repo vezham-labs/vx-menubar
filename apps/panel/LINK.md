@@ -932,6 +932,23 @@ A temporary receiver on the Air recorded when it displayed the transition, reque
 
 The previous single visibility check ran after dismissal on 14 local turns. Timing the actual display and dismissal showed that those requests did have a cover. The timestamps establish the AppKit call order. They do not prove when a physical display showed the window. All recordings failed the continuous 60 Hz check. The earlier counter flash remains unconfirmed on the revised path. Neither this replay nor the synthetic test measures a physical trackpad or the installed sender’s event tap.
 
+##### Counter frames after a completed turn on 28 December 2026
+
+Preview can report that Show finished while its title still shows the wrong page. In one local recording, Panel’s window stream sampled two mismatches 12 and 18 ms after their respective turns completed. The cover hid them. The previous cache reset at completion made these intermediate images eligible for reuse if later callbacks stalled. Panel now resets the cache when it dismisses a completed cover. It rejects late samples from the covered interval. A preloaded cover with no turn keeps its original behavior. The 95 ms settling delay and 200 ms lift cutoff are unchanged.
+
+We compared the underlying Preview stream with a separate recording of Preview and the cover on the Air’s built-in display. All runs used generated packets and a generated PDF alternating between 22–23 and 24–25. The stall simulation delivered the first frame after completion and withheld later updates from the cache for the remainder of 300 ms. The measurement stream kept observing Preview. Four incorrect cached images in the original run each preceded a visible mismatch on the next turn.
+
+| Visible result                               | Turns landed | Images | Images with a counter issue | White images | Spread changes with a 60 Hz gap |
+| -------------------------------------------- | -----------: | -----: | --------------------------: | -----------: | ------------------------------: |
+| Original reset, simulated stall              |          8/8 |    193 |                          17 |            0 |                             8/8 |
+| Revised reset, simulated stall               |          8/8 |    193 |                           0 |            0 |                             8/8 |
+| Revised reset, local packets without a stall |          8/8 |    211 |                           0 |            0 |                             8/8 |
+| Revised reset, wireless without a stall      |        16/16 |    474 |                           0 |            0 |                           12/16 |
+
+An initial rapid-reversal recording stopped each leg 162 ms after the receiver returned. It missed the final image on five turns. Keeping both recorders running between legs captured all eight destinations. There were no mismatches or white flashes in the 116 visible images, but the next turn came too soon to verify 200 ms of settled output. With a longer pause all eight turns met that check. All 143 visible images matched. Six changes in the longer run spanned refresh gaps.
+
+The Air initiated two temporary LinkKit connections to VEZHAM-1021 over Wi-Fi. VEZHAM-1021 sent both horizontal and vertical scrolls with momentum. Preview alone showed 22 mismatched counter samples during these 16 turns. The table counts the combined view only. Both wireless runs kept Preview in focus. Neither recording achieved continuous 60 Hz coverage. Shorter flashes between samples remain possible. The test used the receiver sources, excluded physical input and the installed event tap, and restored the original Preview view and bounds.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.

@@ -98,16 +98,37 @@ import Testing
     #expect(fixture.transition.finished == [7])
   }
 
-  @Test func frameConversionRetriesOnlyTheNextLiveSurface() throws {
-    func pixel() throws -> CVPixelBuffer {
-      var buffer: CVPixelBuffer?
-      let status = CVPixelBufferCreate(
-        nil, 2, 2, kCVPixelFormatType_32BGRA, nil, &buffer)
-      try #require(status == kCVReturnSuccess)
-      return try #require(buffer)
+  private func pixel() -> CVPixelBuffer? {
+    var buffer: CVPixelBuffer?
+    let status = CVPixelBufferCreate(nil, 2, 2, kCVPixelFormatType_32BGRA, nil, &buffer)
+    return status == kCVReturnSuccess ? buffer : nil
+  }
+
+  @Test func aLateFrameFromTheCoveredIntervalCannotSeedTheNextTurn() throws {
+    let frames = PreviewFrames()
+    let partial = try #require(pixel())
+    let settled = try #require(pixel())
+    let covered = mach_absolute_time()
+    frames.receive(partial, at: covered)
+    #expect(!frames.needsFrame)
+
+    frames.discard(stop: false)
+    frames.receive(partial, at: covered)
+    #expect(frames.needsFrame && frames.claimRecovery())
+    frames.receive(settled, at: mach_absolute_time())
+    #expect(!frames.needsFrame)
+    var usedSettled = false
+    _ = frames.image { input in
+      usedSettled = input === settled
+      return nil
     }
-    let first = try pixel()
-    let next = try pixel()
+    #expect(usedSettled)
+  }
+
+  @Test func frameConversionRetriesOnlyTheNextLiveSurface() throws {
+    let first = try #require(pixel())
+    let next = try #require(pixel())
+
     let context = try #require(
       CGContext(
         data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
