@@ -419,6 +419,18 @@ final class PreviewTransition: PreviewTransitioning {
       if reuse != nil || initial.selection != nil {
         self.refreshIfIdle(initial, starting: true)
       }
+      // A verified startup still can arrive before startCapture returns.
+      // Size the empty window while both requests are in flight so the
+      // first swipe need not pay for the AppKit window on the lift path.
+      if initial.selection != nil {
+        Task { [weak self, weak stream] in
+          guard let self, let stream, self.feed?.stream === stream, self.showing == nil,
+            Self.enabled, UserDefaults.standard.bool(forKey: Self.readyKey),
+            PreviewPage.active == t.pid
+          else { return }
+          Self.prepareStandbyPanel(self.panel, frame: layout.window)
+        }
+      }
       if reuse != nil {
         // Give the still up to two capture intervals of priority. This
         // only defers stream startup, never the gesture or its deadline.
@@ -429,7 +441,7 @@ final class PreviewTransition: PreviewTransitioning {
         try await stream.startCapture()
         if Task.isCancelled || self.feed?.stream !== stream {
           try? await stream.stopCapture()
-        } else if self.showing == nil, Self.enabled,
+        } else if initial.selection == nil, self.showing == nil, Self.enabled,
           UserDefaults.standard.bool(forKey: Self.readyKey)
         {
           Self.prepareStandbyPanel(self.panel, frame: layout.window)
