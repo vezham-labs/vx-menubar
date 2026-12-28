@@ -179,7 +179,7 @@ Input sharing starts off. **Connected** means Panel’s network connection is up
 
 To share the other way, repeat with the roles reversed. Each Mac has its own outgoing edge. Display and sound permissions still follow the original pairing. To share the right edge between two Macs, choose **Upper right** for one and **Lower right** for the other. Each half maps to the other Mac’s full left edge for the return trip.
 
-While controlling another Mac, the brightness keys adjust its main display. Volume and mute follow its active audio output where supported. The **Media Keys** switch in the main menu controls local handling on this Mac.
+While controlling another Mac, the brightness keys adjust its main display. Hold Control with a brightness key to change contrast where supported. Volume and mute follow the receiving Mac’s active audio output. The receiver’s step settings apply to brightness, contrast and volume. Hold Option and Shift together on the sending keyboard to switch between regular and fine steps. The **Media Keys** switch in the main menu controls local handling on this Mac.
 
 Link forwards trackpad gestures without translating them into keyboard shortcuts. Try scrolling in both directions, pinching, rotating and swiping in apps that support those gestures. Switching Spaces, Mission Control and App Exposé are experimental. For interactive App Exposé, enable the [App Exposé gesture](https://support.apple.com/guide/mac-help/mchlp1226/mac) on the receiving Mac. If the Dock ignores the swipe, Panel attempts to open App Exposé on release. Panel leaves the Mac’s gesture settings unchanged. macOS can reserve gestures locally, and gesture handling may differ across macOS versions.
 

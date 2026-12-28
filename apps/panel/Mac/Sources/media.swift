@@ -21,24 +21,39 @@ extension Control {
   }
 }
 
-extension PanelModel {
-  func handleMedia(_ key: Int, pressed: Bool, remote: Bool) -> Bool {
-    let modifiers = remote ? NSEvent.ModifierFlags() : NSEvent.modifierFlags
-    let action: ShortcutAction
+struct MediaAdjustment {
+  let action: ShortcutAction
+  let reverseFine: Bool
+
+  init?(_ key: Int, modifiers: NSEvent.ModifierFlags) {
     switch key {
     case 2: action = modifiers.contains(.control) ? .contrastUp : .brightnessUp
     case 3: action = modifiers.contains(.control) ? .contrastDown : .brightnessDown
     case 0: action = .volumeUp
     case 1: action = .volumeDown
     case 7: action = .mute
-    default: return false
+    default: return nil
     }
+    reverseFine = modifiers.contains([.shift, .option])
+  }
+}
+
+extension ShortcutAction {
+  func step(fineBrightness: Bool, fineVolume: Bool, reverseFine: Bool) -> Double {
+    let fine = (isVolume ? fineVolume : fineBrightness) != reverseFine
+    return (increase ? 1.0 : -1.0) / (fine ? 64 : 16)
+  }
+}
+
+extension PanelModel {
+  func handleMedia(_ command: MediaAdjustment, pressed: Bool, remote: Bool) -> Bool {
+    let action = command.action
     if !remote && !(action.isVolume ? shortcuts.volumeKeys : shortcuts.brightnessKeys) {
       return false
     }
     return adjust(
       action, pressed: pressed, remote: remote, physicalKey: !remote,
-      reverseFine: modifiers.contains([.shift, .option]))
+      reverseFine: command.reverseFine)
   }
 
   func handleShortcut(_ action: ShortcutAction) {
@@ -66,10 +81,9 @@ extension PanelModel {
     _ action: ShortcutAction, pressed: Bool, remote: Bool, physicalKey: Bool, reverseFine: Bool
   ) -> Bool {
     let control = action.control
-    let fine =
-      !remote
-      && ((action.isVolume ? shortcuts.fineVolume : shortcuts.fineBrightness) != reverseFine)
-    let step = (action.increase ? 1.0 : -1.0) / (fine ? 64 : 16)
+    let step = action.step(
+      fineBrightness: shortcuts.fineBrightness, fineVolume: shortcuts.fineVolume,
+      reverseFine: reverseFine)
     let target = remote && action.isVolume ? KeyTarget.activeOutput : action.target(options)
     var targets: [Screen]
     if remote && !action.isVolume {

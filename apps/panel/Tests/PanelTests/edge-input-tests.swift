@@ -492,6 +492,70 @@ func tentativeContactAndMomentumCanFinishIndependently() {
   }
 }
 
+@Test @MainActor func linkedMediaUsesOnlyTheControllingKeyboard() {
+  let target = RemotePointer(bounds: { remoteArea }, post: { _ in })
+  let relay = InputRelay(target: target)
+  defer { relay.stop() }
+  var secure = false
+  relay.secureInput = { secure }
+  let peer = UUID()
+  relay.configure(routes: [], hosts: [peer], mediaKeys: false)
+  var commands = [MediaAdjustment]()
+  relay.media = { command, pressed, remote in
+    #expect(pressed && remote)
+    commands.append(command)
+    return true
+  }
+  func key(_ code: UInt16, _ down: Bool) {
+    relay.receive(.key(code, down, 0, false), from: peer)
+  }
+  func media(_ code: Int) { relay.receive(.media(code), from: peer) }
+  relay.receive(.enter(0.5, .full), from: peer)
+  relay.receive(.key(59, true, 0, false), from: UUID())
+  media(2)
+  key(59, true)
+  media(3)
+  key(56, true)
+  media(2)
+  key(61, true)
+  media(2)
+  media(1)
+  key(59, false)
+  media(3)
+  key(56, false)
+  media(0)
+  key(61, false)
+  media(7)
+  #expect(
+    commands.map(\.action) == [
+      .brightnessUp, .contrastDown, .contrastUp, .contrastUp,
+      .volumeDown, .brightnessDown, .volumeUp, .mute,
+    ])
+  #expect(commands.map(\.reverseFine) == [false, false, false, true, true, true, false, false])
+  let steps = commands.dropLast().map {
+    $0.action.step(fineBrightness: false, fineVolume: true, reverseFine: $0.reverseFine)
+  }
+  #expect(steps == [4, -4, 4, 1, -4, -1, 1].map { Double($0) / 64 })
+
+  // A lock or return can swallow the physical key-up events.
+  commands.removeAll()
+  key(62, true)
+  key(60, true)
+  key(58, true)
+  secure = true
+  media(2)
+  secure = false
+  media(2)
+  key(59, true)
+  key(56, true)
+  key(58, true)
+  relay.receive(.leave(0.5), from: peer)
+  relay.receive(.enter(0.5, .full), from: peer)
+  media(3)
+  #expect(commands.map(\.action) == [.brightnessUp, .brightnessDown])
+  #expect(commands.allSatisfy { !$0.reverseFine })
+}
+
 @Test func mediaKeysDecodeBrightnessAndVolumeWithoutShortcutMapping() throws {
   for code in [0, 1, 2, 3, 7] {
     let press = try #require(LinkMediaKey(data: (code << 16) | 0xA00))
@@ -519,10 +583,10 @@ func tentativeContactAndMomentumCanFinishIndependently() {
     #expect(id == peer)
     sent.append(message)
   }
-  var media = [Int]()
+  var media = [ShortcutAction]()
   relay.media = { key, down, remote in
     guard down && remote else { return false }
-    media.append(key)
+    media.append(key.action)
     return true
   }
   let source = NativeGestureSource()
@@ -543,7 +607,7 @@ func tentativeContactAndMomentumCanFinishIndependently() {
   relay.receive(.media(2), from: peer)
   relay.receive(.media(3), from: peer)
   relay.receive(.media(100), from: peer)
-  #expect(media == [2, 3])
+  #expect(media == [.brightnessUp, .brightnessDown])
   relay.receive(.key(12, true, 0, false), from: peer)
   relay.receive(.button(false, true, 1), from: peer)
   relay.receive(.scroll(ScrollPacket(x: 11, y: 0, phase: 1)), from: peer)
@@ -553,7 +617,7 @@ func tentativeContactAndMomentumCanFinishIndependently() {
   relay.receive(.gesture(gesture), from: peer)
   relay.receive(.media(7), from: peer)
   relay.stop()
-  #expect(media == [2, 3])
+  #expect(media == [.brightnessUp, .brightnessDown])
   #expect(gestures.count == 2)
   #expect(gestures.last.flatMap { NSEvent(cgEvent: $0) }?.phase == .cancelled)
   #expect(
@@ -579,10 +643,10 @@ func tentativeContactAndMomentumCanFinishIndependently() {
   let relay = InputRelay(target: target)
   let peer = UUID()
   var secure = false
-  var media = [Int]()
+  var media = [ShortcutAction]()
   relay.secureInput = { secure }
   relay.media = { key, _, _ in
-    media.append(key)
+    media.append(key.action)
     return true
   }
   relay.configure(routes: [], hosts: [peer], mediaKeys: false)
@@ -622,7 +686,7 @@ func tentativeContactAndMomentumCanFinishIndependently() {
   relay.receive(.key(12, false, 0, false), from: peer)
   relay.receive(.media(2), from: peer)
   #expect(events.map(\.type) == [.keyDown, .keyUp])
-  #expect(media == [2])
+  #expect(media == [.brightnessUp])
   relay.stop()
   #expect(relay.receiving == nil && !target.active)
 }

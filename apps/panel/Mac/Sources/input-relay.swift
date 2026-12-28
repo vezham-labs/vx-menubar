@@ -15,17 +15,14 @@ struct LinkMediaKey {
   // A held mute key toggles only once. Local routing still decides whether macOS owns it.
   var shouldAdjust: Bool { down && !(code == 7 && repeating) }
 
-  static func supported(_ code: Int) -> Bool {
-    switch code {
-    case 0, 1, 2, 3, 7: true
-    default: false
-    }
-  }
+  let adjustment: MediaAdjustment
 
-  init?(data: Int) {
+  init?(data: Int, modifiers: NSEvent.ModifierFlags = []) {
     code = (data >> 16) & 65_535
     let state = (data >> 8) & 255
-    guard Self.supported(code), state == 10 || state == 11 else { return nil }
+    guard state == 10 || state == 11, let adjustment = MediaAdjustment(code, modifiers: modifiers)
+    else { return nil }
+    self.adjustment = adjustment
     down = state == 10
     repeating = data & 1 != 0
   }
@@ -52,7 +49,7 @@ final class InputRelay {
   var secureInput: () -> Bool = { IsSecureEventInputEnabled() }
   private var securePeers = Set<UUID>()
   var pauseAll: () -> Void = {}
-  var media: (Int, Bool, Bool) -> Bool = { _, _, _ in false }
+  var media: (MediaAdjustment, Bool, Bool) -> Bool = { _, _, _ in false }
   var canMirror: () -> Bool = { false }
   var mirror: () -> Void = {}
 
@@ -302,7 +299,10 @@ final class InputRelay {
     case .gesture(let packet): target.gesture(packet)
     case .key(let code, let down, let flags, let repeated):
       target.key(code, down: down, mask: flags, repeating: repeated)
-    case .media(let code) where LinkMediaKey.supported(code): _ = media(code, true, true)
+    case .media(let code):
+      if let command = MediaAdjustment(code, modifiers: target.mediaModifiers) {
+        _ = media(command, true, true)
+      }
     default: break
     }
   }
@@ -348,7 +348,7 @@ final class InputRelay {
     if systemKey {
       guard let ns = NSEvent(cgEvent: event), ns.type == .systemDefined,
         ns.subtype.rawValue == NX_SUBTYPE_AUX_CONTROL_BUTTONS,
-        let key = LinkMediaKey(data: ns.data1)
+        let key = LinkMediaKey(data: ns.data1, modifiers: NSEvent.modifierFlags)
       else { return false }
       // vx-bot/NOTE: While controlling, the receiver owns brightness and sound.
       // The sender's Media Keys switch applies only to its local displays.
@@ -365,7 +365,7 @@ final class InputRelay {
         }
         return true
       }
-      return mediaKeys && media(key.code, key.shouldAdjust, false)
+      return mediaKeys && media(key.adjustment, key.shouldAdjust, false)
     }
     guard let id = controlling?.id else {
       if type == .leftMouseUp { edgeDrop.release() }

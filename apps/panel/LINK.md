@@ -14,6 +14,12 @@ Follow [Link your Macs](README.md#link-your-macs) on two signed copies of the sa
 | Recovery         | Disconnect during a drag with a modifier held. Verify release on both ends and automatic reconnection. Repeat with sleep, lock, relaunch and address changes. Paused peers stay paused.                       |
 | Emergency return | From a remote session press **Control–Option–Command–Delete**. Verify the local pointer returns and all links pause until resumed.                                                                            |
 
+## Linked media keys on 28 December 2026
+
+Link uses the sending keyboard’s held modifiers and the receiving Mac’s step sizes. Hold Control with a brightness key to adjust contrast where supported. Hold Option and Shift together to switch between regular and fine steps. Verify that releasing the keys, returning control or enabling Secure Input clears the modifiers.
+
+An encrypted loopback test used the compiled Panel receiver with a simulated display and no system event delivery. All 16 handoffs, 80 actions and 256 step calculations matched expectations for left and right modifiers. Physical media keys, wireless delivery of those combinations and the Dell still need a live check on this revision.
+
 ## Trackpad prototype
 
 Link uses [Quartz event serialization](https://developer.apple.com/documentation/coregraphics/cgeventcreatedata) for recognized gestures. The sender and receiver each check the gesture type. The receiver removes the sender’s target, applies local coordinates and timing, and ends active gestures when a session ends. Scrolling has a separate path for pixel deltas, phases and momentum. There is no gesture-to-keystroke mapping.

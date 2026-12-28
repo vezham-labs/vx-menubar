@@ -53,7 +53,7 @@ final class LinkModel: ObservableObject {
   var adjust: (String, Control, Double) -> Void = { _, _, _ in }
   var canMirror: () -> Bool = { false }
   var mirror: () -> Void = {}
-  var media: (Int, Bool, Bool) -> Bool = { _, _, _ in false }
+  var media: (MediaAdjustment, Bool, Bool) -> Bool = { _, _, _ in false }
   var recordingShortcut: () -> Bool = { false }
   let headless: HeadlessAccess
   private let secureInput: () -> Bool

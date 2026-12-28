@@ -511,6 +511,11 @@ final class RemotePointer {
     active = false
   }
 
+  // Only the linked sender's held keys may modify its media actions.
+  var mediaModifiers: NSEvent.ModifierFlags {
+    NSEvent.ModifierFlags(rawValue: UInt(keyboard.flags.rawValue))
+  }
+
   // End only previously accepted strokes. A drag or scroll can outlive keyboard access.
   func releaseKeyboard() {
     for stroke in keyboard.release() { send(stroke) }
