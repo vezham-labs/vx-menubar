@@ -13,7 +13,7 @@ private func encoded(_ messages: [Message]) throws -> Data {
   return bytes
 }
 
-@Test func onlyContactTerminatorsCarryTheSourceLiftAcrossReads() throws {
+@Test func onlyContactBoundariesCarrySourceTimesAcrossReads() throws {
   let samples: [ScrollPacket] = [
     .init(x: 0, y: 0, phase: 1), .init(x: 0, y: -30, phase: 2),
     .init(x: 0, y: -6, phase: 4), .init(x: 0, y: -4, momentum: 1),
@@ -21,9 +21,10 @@ private func encoded(_ messages: [Message]) throws -> Data {
   ]
   let tick: UInt64 = 9_007_199_254_740_993
   for (i, sample) in samples.enumerated() {
-    let timed = sample.recordingLift(at: tick)
+    let timed = sample.recordingContactTime(at: tick)
+    #expect(timed.beginTimestamp == (i == 0 ? tick : nil))
     #expect(timed.liftTimestamp == (i == 2 || i == 5 ? tick : nil))
-    #expect(sample.recordingLift(at: 0) == sample)
+    #expect(sample.recordingContactTime(at: 0) == sample)
     let bytes = try encoded([.scroll(timed)])
     let split = bytes.count / 2
     var buffer = FrameBuffer()

@@ -7,6 +7,7 @@ struct PreviewSwipe {
   enum Direction { case next, previous }
 
   private var start: ContinuousClock.Instant?
+  private var sourceStart: CGEventTimestamp?
   private var last: ContinuousClock.Instant?
   private var x = 0
   private var y = 0
@@ -59,6 +60,7 @@ struct PreviewSwipe {
     if packet.phase == Int64(CGScrollPhase.began.rawValue) {
       self = Self()
       start = now
+      sourceStart = packet.beginTimestamp
     } else {
       guard let last, trackingSpread || now - last < .seconds(1),
         packet.phase == Int64(CGScrollPhase.changed.rawValue)
@@ -83,7 +85,16 @@ struct PreviewSwipe {
     let along = verticalPaging ? travel.vertical : travel.horizontal
     let across = verticalPaging ? travel.horizontal : travel.vertical
     let distance = abs(delta)
-    let flick = distance >= 60 && now - (start ?? now) <= .milliseconds(140)
+    // Measure speed on the sender. Delivery can stretch a flick or batch a
+    // slow drag. The receiver still owns the deadline for acting after lift.
+    let limit = Duration.milliseconds(140)
+    let quick: Bool
+    if let sourceStart, let end = packet.liftTimestamp {
+      quick = end >= sourceStart && Duration.nanoseconds(end - sourceStart) <= limit
+    } else {
+      quick = now - (start ?? now) <= limit
+    }
+    let flick = distance >= 60 && quick
     guard distance >= 80 || flick, distance * 2 > across * 3, distance * 3 >= along * 2 else {
       return nil
     }
@@ -423,6 +434,7 @@ final class PreviewPageTurn {
         _ = contact.swipe.update(motion, now: time, trackingSpread: contact.trackingSpread)
         contact.lockAxisIfNeeded()
         step = ScrollPacket(x: 0, y: 0, phase: packet.phase)
+          .recordingContactTime(at: packet.liftTimestamp ?? 0)
       }
       let prior = contact.swipe
       contact.direction = contact.swipe.update(

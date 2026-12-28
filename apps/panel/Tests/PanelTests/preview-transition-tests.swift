@@ -636,6 +636,21 @@ import Testing
     }
   }
 
+  @Test(arguments: [0, 199, 200])
+  func delayedVerticalFlickIncludesLiftMotionWithoutExtendingItsDeadline(_ age: Int) async {
+    let fixture = Fixture()
+    let begin = ScrollPacket(x: 0, y: -42, phase: 1).recordingContactTime(at: 1_000_000_000)
+    let lift = ScrollPacket(x: 0, y: -21, phase: 4).recordingContactTime(at: 1_042_000_000)
+    let pages = fixture.pages
+    pages.observe(begin, at: fixture.point) { _ in Issue.record("Unexpected discrete swipe") }
+    await pages.pending?.value
+    fixture.time += .milliseconds(290)
+    pages.observe(lift, at: fixture.point) { _ in Issue.record("Unexpected discrete swipe") }
+    fixture.time += .milliseconds(age)
+    await pages.pending?.value
+    #expect(fixture.selected == (age < 200 ? [.next] : []))
+  }
+
   @Test(arguments: [199, 200, 228])
   func delayedDestinationUsesTheFirstLiftAtWriteTime(_ age: Int) async {
     for held in [true, false] {
@@ -1032,7 +1047,7 @@ import Testing
     func swipe(_ delta: Int, lift: CGEventTimestamp) async {
       relay.receive(.scroll(.init(x: 0, y: 0, phase: 1)), from: peer)
       relay.receive(.scroll(.init(x: 0, y: delta, phase: 2)), from: peer)
-      let end = ScrollPacket(x: 0, y: 0, phase: 4).recordingLift(at: lift)
+      let end = ScrollPacket(x: 0, y: 0, phase: 4).recordingContactTime(at: lift)
       relay.receive(.scroll(end), from: peer)
       await fixture.pages.pending?.value
     }

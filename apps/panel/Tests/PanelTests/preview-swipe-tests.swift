@@ -69,6 +69,26 @@ import Testing
     }
   }
 
+  @Test func shortFlickUsesContactTimeAcrossDelayedAndBatchedReads() {
+    let now = ContinuousClock.now
+    let tick: UInt64 = 9_007_199_254_740_993
+    for vertical in [false, true] {
+      for (end, delivery, turns): (UInt64, Int, Bool) in [
+        (tick + 42_000_000, 290, true), (tick + 140_000_000, 290, true),
+        (tick + 140_000_001, 12, false), (tick - 1, 12, false),
+        (UInt64.max, 12, false),
+      ] {
+        var swipe = PreviewSwipe()
+        let begin = packet(1, x: vertical ? 0 : -63, y: vertical ? -63 : 0)
+        _ = swipe.update(begin.recordingContactTime(at: tick), now: now)
+        let result = swipe.update(
+          packet(4).recordingContactTime(at: end), now: now + .milliseconds(delivery),
+          verticalPaging: vertical, trackingSpread: true)
+        #expect(result == (turns ? .next : nil))
+      }
+    }
+  }
+
   @Test func staleReleaseCannotCompleteASwipe() {
     var swipe = PreviewSwipe()
     let start = ContinuousClock.now
@@ -1432,10 +1452,10 @@ import Testing
           pages: pages, isPreview: { true }, deliver: { _ in discrete += 1 })
         receiver.scroll(.init(x: -98, y: 0, phase: 1), at: point)
         let end = ScrollPacket(x: 0, y: 0, phase: 4)
-        receiver.scroll(end.recordingLift(at: lift), at: point)
+        receiver.scroll(end.recordingContactTime(at: lift), at: point)
         if resolved { await pages.pending?.value }
         time += .milliseconds(arrival)
-        receiver.scroll(end.recordingLift(at: lift + 50_000_000), at: point)
+        receiver.scroll(end.recordingContactTime(at: lift + 50_000_000), at: point)
         receiver.receive(try nativeSwipe(4, at: lift + delta), at: point)
         await pages.pending?.value
         #expect(selections == (resolved || arrival < 200 ? 1 : 0))
