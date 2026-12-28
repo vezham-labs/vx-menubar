@@ -148,6 +148,95 @@ import Testing
     #expect(events.prefix(4).map(\.phase) == [.began, .changed, .changed, .ended])
   }
 
+  @Test func compressedClickFollowsBothSidesOfTheReversal() async throws {
+    var output = [CGEvent]()
+    var times = [ContinuousClock.Instant]()
+    func capture(_ event: CGEvent) {
+      times.append(.now)
+      output.append(event)
+    }
+    let receiver = NativeGestureReceiver(rotationInterval: .milliseconds(6), deliver: capture)
+    let pointer = RemotePointer(
+      gestures: receiver, bounds: { CGRect(x: 0, y: 0, width: 600, height: 400) },
+      post: capture)
+    pointer.enter(at: 0.5, from: .full)
+    defer { pointer.release() }
+    output.removeAll()
+    times.removeAll()
+    for gesture in try [packet(1), packet(2, -7), packet(2, 7), packet(4)] {
+      pointer.gesture(gesture)
+    }
+    pointer.button(false, down: true, count: 1)
+    pointer.button(false, down: false, count: 1)
+    let limit = ContinuousClock.now.advanced(by: .seconds(2))
+    while output.count < 6, ContinuousClock.now < limit {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(output.count == 6)
+    let events = output.compactMap { NSEvent(cgEvent: $0) }
+    #expect(events.prefix(4).map(\.rotation) == [0, -7, 7, 0])
+    #expect(events.suffix(2).map(\.type) == [.leftMouseDown, .leftMouseUp])
+    #expect(output[2].timestamp >= output[1].timestamp + 6_000_000)
+    #expect(times[4] >= times[3])
+    #expect(times[4] - times[1] >= .milliseconds(6))
+  }
+
+  @Test func pendingPressNeverFollowsAnEdgeReturnOrMovesWithADrag() async throws {
+    for leave in [false, true] {
+      var output = [CGEvent]()
+      let receiver = NativeGestureReceiver(rotationInterval: .milliseconds(6)) { output.append($0) }
+      let pointer = RemotePointer(
+        gestures: receiver, bounds: { CGRect(x: 0, y: 0, width: 600, height: 400) },
+        post: { output.append($0) })
+      pointer.enter(at: 0.5, from: .full)
+      output.removeAll()
+      for gesture in try [packet(1), packet(2, -7), packet(2, 7), packet(4)] {
+        pointer.gesture(gesture)
+      }
+      pointer.button(false, down: true, count: 1)
+      if leave {
+        pointer.release()
+        pointer.enter(at: 0.5, from: .full)
+      } else {
+        _ = pointer.move(30, 0)
+        pointer.button(false, down: false, count: 1)
+      }
+      try await Task.sleep(for: .milliseconds(50))
+      let mouse = output.filter { $0.type.rawValue < 10 }
+      if leave {
+        #expect(mouse.map(\.type) == [.mouseMoved])
+      } else {
+        #expect(mouse.map(\.type) == [.leftMouseDown, .leftMouseDragged, .leftMouseUp])
+        #expect(mouse.map { $0.location.x } == [12, 42, 42])
+      }
+      pointer.release()
+    }
+  }
+
+  @Test func releasingModifiersDropsOnlyAnUnsentModifiedClick() async throws {
+    for modified in [false, true] {
+      var output = [CGEvent]()
+      let receiver = NativeGestureReceiver(rotationInterval: .milliseconds(6)) { output.append($0) }
+      let pointer = RemotePointer(
+        gestures: receiver, bounds: { CGRect(x: 0, y: 0, width: 600, height: 400) },
+        post: { output.append($0) })
+      pointer.enter(at: 0.5, from: .full)
+      if modified { pointer.key(56, down: true, mask: 0, repeating: false) }
+      output.removeAll()
+      for gesture in try [packet(1), packet(2, -7), packet(2, 7), packet(4)] {
+        pointer.gesture(gesture)
+      }
+      pointer.button(false, down: true, count: 1)
+      pointer.releaseKeyboard()
+      pointer.button(false, down: false, count: 1)
+      try await Task.sleep(for: .milliseconds(60))
+      pointer.release()
+      let types = output.map(\.type).filter { $0.rawValue <= 12 }
+      #expect(types == (modified ? [.flagsChanged] : [.leftMouseDown, .leftMouseUp]))
+      #expect(pointer.mediaModifiers.isEmpty)
+    }
+  }
+
   @Test func edgeReturnDropsPendingMotionAndCancelsOnlyAnOpenRotation() async throws {
     for ended in [false, true] {
       var output = [CGEvent]()

@@ -214,12 +214,21 @@ final class NativeGestureReceiver {
     send(event, at: point)
   }
 
+  func deferButton(down: Bool, send: @escaping () -> Void) -> Bool {
+    guard active[.rotate] == nil else { return false }
+    return rotation.deferButton(down: down, send: send)
+  }
+
+  func finishPendingClick(discard: Bool = false) {
+    rotation.finishPendingClick(discard: discard)
+  }
+
   func finishRotation() {
     rotation.finish()
   }
 
   func cancel(at point: CGPoint) {
-    rotation.finish(discardMotion: active[.rotate] != nil || active[.magnify] != nil)
+    rotation.cancel(discardMotion: active[.rotate] != nil || active[.magnify] != nil)
     pages.cancel()
     timeout?.cancel()
     timeout = nil

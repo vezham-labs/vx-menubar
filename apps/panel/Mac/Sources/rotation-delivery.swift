@@ -17,6 +17,7 @@ final class RotationDelivery {
   private var previous = 0.0
   private var next = ContinuousClock.now
   private var pending: [Sample] = []
+  private var buttons: [() -> Void] = []
   private var timer: Task<Void, Never>?
 
   init(interval: Duration, deliver: @escaping (CGEvent) -> Void) {
@@ -25,6 +26,7 @@ final class RotationDelivery {
   }
 
   func receive(_ event: CGEvent, change: Double?, pinch: Bool = false) {
+    finishPendingClick()
     // vx-bot/NOTE: Allow room for the end and next begin in one read.
     // Bound both the number of delayed changes and the total events.
     let sample = Sample(event: event, delta: change, pinch: pinch)
@@ -57,6 +59,34 @@ final class RotationDelivery {
     return previous * delta < 0
   }
 
+  // vx-bot/NOTE: Flushing both sides of a reversal in the same dispatch
+  // lets AppKit merge them. Only a pending final change and end can hold
+  // a click. Reuse the scheduled delivery and never queue more than one pair.
+  func deferButton(down: Bool, send: @escaping () -> Void) -> Bool {
+    guard buttons.count == (down ? 0 : 1), pending.count == 2,
+      !pending[0].pinch, pending[0].delta != nil, !pending[1].pinch, pending[1].delta == nil,
+      next <= .now.advanced(by: .milliseconds(20))
+    else { return false }
+    buttons.append(send)
+    return true
+  }
+
+  func finishPendingClick(discard: Bool = false) {
+    guard !buttons.isEmpty else { return }
+    if discard {
+      buttons.removeAll()
+    } else {
+      finish()
+    }
+  }
+
+  private func sendButtons() {
+    guard !buttons.isEmpty else { return }
+    let waiting = buttons
+    buttons.removeAll()
+    for send in waiting { send() }
+  }
+
   private func drain() {
     guard timer == nil else { return }
     while let sample = pending.first {
@@ -72,6 +102,7 @@ final class RotationDelivery {
       }
       post(pending.removeFirst())
     }
+    sendButtons()
   }
 
   private func post(_ sample: Sample) {
@@ -101,6 +132,12 @@ final class RotationDelivery {
     }
   }
 
+  func cancel(discardMotion: Bool) {
+    // vx-bot/NOTE: Never start a queued press after lock or handoff.
+    buttons.removeAll()
+    finish(discardMotion: discardMotion)
+  }
+
   func finish(discardMotion: Bool = false) {
     timer?.cancel()
     timer = nil
@@ -111,5 +148,6 @@ final class RotationDelivery {
     }
     while !pending.isEmpty { post(pending.removeFirst()) }
     previous = 0
+    sendButtons()
   }
 }

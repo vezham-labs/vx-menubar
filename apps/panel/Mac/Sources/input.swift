@@ -390,6 +390,7 @@ final class RemotePointer {
 
   func move(_ x: Int, _ y: Int) -> Double? {
     guard active else { return nil }
+    gestures.finishPendingClick()
     let previous = cursor.point
     if let fraction = cursor.move(x, y, in: bounds()) {
       release()
@@ -408,8 +409,22 @@ final class RemotePointer {
   }
 
   func button(_ right: Bool, down: Bool, count: Int) {
-    guard active, let press = cursor.press(right: right, down: down, count: count) else { return }
+    guard active else { return }
+    if cursor.buttons.isEmpty,
+      gestures.deferButton(
+        down: down,
+        send: { [weak self] in
+          self?.sendButton(right, down: down, count: count)
+        })
+    {
+      return
+    }
     gestures.finishRotation()
+    sendButton(right, down: down, count: count)
+  }
+
+  private func sendButton(_ right: Bool, down: Bool, count: Int) {
+    guard active, let press = cursor.press(right: right, down: down, count: count) else { return }
     gestures.pages.cancel()
     mouse(
       right ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .leftMouseDown : .leftMouseUp),
@@ -501,6 +516,7 @@ final class RemotePointer {
   }
 
   func key(_ code: UInt16, down: Bool, mask: UInt64, repeating: Bool) {
+    gestures.finishPendingClick()
     guard active, let stroke = keyboard.change(code, down: down, mask: mask, repeating: repeating)
     else { return }
     gestures.finishRotation()
@@ -539,6 +555,9 @@ final class RemotePointer {
 
   // End only previously accepted strokes. A drag or scroll can outlive keyboard access.
   func releaseKeyboard() {
+    // vx-bot/NOTE: Secure Input releases held modifiers. Never replay a
+    // pending modified press into the new focus as a plain click.
+    if !keyboard.flags.isEmpty { gestures.finishPendingClick(discard: true) }
     for stroke in keyboard.release() { send(stroke) }
   }
 }
