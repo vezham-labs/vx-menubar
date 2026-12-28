@@ -92,13 +92,20 @@ func relaunchWhileLockedDefersSavedPeersUntilDesktopReturns(_ event: String) asy
   #expect(link.state == .receiving && link.peers.map(\.id) == [peer.id])
 }
 
-@Test @MainActor func twoMacsWithIndependentOutputs() async throws {
+@Test(arguments: [false, true]) @MainActor
+func twoMacsWithIndependentOutputs(miniStartsLocked: Bool) async throws {
   let suite = "link.outputs." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   let first = UUID()
   let second = UUID()
   var ports = [UUID: Channel]()
+  @MainActor final class Startup {
+    var unlocked = false
+    var miniAttempts = 0
+    var secondAttempts = 0
+  }
+  let startup = Startup()
   let keys = [first: Channel.makeCode(), second: Channel.makeCode()]
   func makeMac(_ ids: [UUID], receiving: Bool) throws -> LinkModel {
     let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
@@ -113,6 +120,8 @@ func relaunchWhileLockedDefersSavedPeersUntilDesktopReturns(_ event: String) asy
         ports[peer.id] = channel
         try channel.listen(code: key, port: .any, loopback: true, invitation: false)
       } else {
+        if peer.id == first { startup.miniAttempts += 1 }
+        if peer.id == second { startup.secondAttempts += 1 }
         guard let port = ports[peer.id]?.listeningPort else { throw CancellationError() }
         try channel.connect(host: "127.0.0.1", code: key, port: port)
       }
@@ -140,13 +149,21 @@ func relaunchWhileLockedDefersSavedPeersUntilDesktopReturns(_ event: String) asy
   let local = RemoteLevels(id: "panel", name: "Built-in", brightness: 0.7)
   secondMac.levels = { [local] }
   secondMac.adjust = { _, _, _ in Issue.record("Crossed devices") }
-  mini.start(desktopReady: { true })
+  mini.start(desktopReady: { !miniStartsLocked || startup.unlocked })
   secondMac.start(desktopReady: { true })
   try await waitForLink {
-    ports[first]?.listeningPort != nil && ports[second]?.listeningPort != nil
+    (miniStartsLocked || ports[first]?.listeningPort != nil) && ports[second]?.listeningPort != nil
   }
   air.start(desktopReady: { true })
+  if miniStartsLocked {
+    // vx-bot/NOTE: Let the first automatic retry fail before the receiver gets a desktop.
+    try await waitForLink { startup.miniAttempts >= 2 && air.remote[second] == [local] }
+    #expect(ports[first] == nil && air.online == [second] && air.remote[first] == nil)
+    startup.unlocked = true
+  }
   try await waitForLink { air.remote[first] == [dell, output] && air.remote[second] == [local] }
+  if miniStartsLocked { #expect(startup.miniAttempts >= 3) }
+  #expect(startup.secondAttempts == 1)
   #expect(air.online == [first, second])
   #expect(air.availableInput.isEmpty)
   let mac = try #require(air.peers.first)
