@@ -913,6 +913,58 @@ import Testing
     }
   }
 
+  @Test func receiverRenewsTheSelectedSpreadWhileWirelessInputIsIdle() async throws {
+    let fixture = Fixture()
+    fixture.ready = true
+    fixture.probeSelection = 21
+    let peer = UUID()
+    var extra = 0
+    let gestures = NativeGestureReceiver(
+      pages: fixture.pages, isPreview: { true }, deliver: { _ in extra += 1 })
+    let pointer = RemotePointer(
+      gestures: gestures, bounds: { CGRect(x: 0, y: 0, width: 900, height: 601) },
+      post: { if $0.type != .mouseMoved { Issue.record("Unexpected scroll") } })
+    let relay = InputRelay(target: pointer)
+    defer { relay.stop() }
+    relay.secureInput = { false }
+    relay.configure(routes: [], hosts: [peer], mediaKeys: false)
+    relay.receive(.enter(0.5, .full), from: peer, previewRequests: [peer])
+    await fixture.pages.checking?.value
+
+    func swipe(_ delta: Int, lift: CGEventTimestamp) async {
+      relay.receive(.scroll(.init(x: 0, y: 0, phase: 1)), from: peer)
+      relay.receive(.scroll(.init(x: 0, y: delta, phase: 2)), from: peer)
+      let end = ScrollPacket(x: 0, y: 0, phase: 4).recordingLift(at: lift)
+      relay.receive(.scroll(end), from: peer)
+      await fixture.pages.pending?.value
+    }
+    await swipe(95, lift: 1_000_000_000)
+    #expect(fixture.selected == [.previous])
+
+    // Only the normal 250 ms receiver poll runs between swipes. Go past
+    // the 1.6 s stream lifetime without a pointer move or tentative touch.
+    fixture.probeSelection = 19
+    for _ in 1...9 {
+      fixture.time += .milliseconds(250)
+      relay.refreshPreview(requests: [peer], localSecure: false)
+      await fixture.pages.checking?.value
+    }
+    #expect(fixture.transition.prepared.map(\.selection) == [21, 19, 19, 19, 19])
+    #expect(fixture.selected == [.previous])
+
+    let lift: CGEventTimestamp = 3_250_000_000
+    await swipe(-95, lift: lift)
+    fixture.time += .milliseconds(433)
+    let companion = makeTestGesture(kind: 16, phase: 1)
+    companion.timestamp = lift + 170_000_000
+    companion.setIntegerValueField(CGEventField(rawValue: 115)!, value: 2)
+    let packet = try #require(NativeGestureSource().capture(companion))
+    relay.receive(.gesture(packet), from: peer)
+    #expect(fixture.selected == [.previous, .next])
+    #expect(fixture.transition.finished == [7, 7])
+    #expect(fixture.transition.uncovered.isEmpty && extra == 0)
+  }
+
   @Test func standbyRechecksZoomAndNeverInterruptsAnActiveContact() async {
     let fixture = Fixture()
     fixture.ready = true

@@ -1187,6 +1187,25 @@ No late posts, ordering errors or incorrect media actions were recorded. These c
 
 Direct Wi-Fi had lower medians on this pair. Large delays also occurred without a transfer. The highest router sample was 773.69 ms before a transfer. These trials do not isolate a cause, measure physical input to display latency or establish a Universal Control comparison.
 
+##### Wireless input and delayed Preview companions on 28 December 2026
+
+We compiled the controller and receiver from `d3524287` into separate test processes. VEZHAM-1021 fed generated Quartz events to the controller's input filter. The Air ran the receiving input relay. Neither process installed an event tap, moved the system cursor or posted keys to other apps. The test supplied timestamps at the sender because a newly constructed scroll event can have a zero timestamp. The channel carried the lift time and gesture archive using the normal Link encoder. Network monitoring confirmed the interface for each run.
+
+The test combined both axes and directions with a fitted page, fitted spread and zoomed pan. Source intervals included 199,999,999 ns and 200,000,000 ns. We deliberately batched independent gestures and delayed matching companions. All 84 local, 84 router and 84 direct Wi-Fi cases passed. Each wireless run delivered all 504 scroll packets. Arrival times alone would have placed 49 router and 51 direct pairs on the wrong side of the cutoff. Each route also passed generated edge entry, motion, a drag, X and Escape down and up, and opposite-edge return. The receiver collected these events in memory.
+
+We then used Preview on the Air with a generated two-page spread, alternating 22 → 24 and 24 → 22 horizontally and vertically. The companion carried a source interval of 170 ms or 199,999,999 ns. It reached the receiver at least 200 ms after lift in 31 of 32 turns. All 32 reached the expected page without an extra navigation. Both transition options applied only in the test process. The buffer count belongs to the recorder's Metal marker.
+
+| Marker buffers | Interface | Correct turns | Captured images | Mismatched images | Changes with a 60 Hz gap |
+| -------------- | --------- | ------------: | --------------: | ----------------: | -----------------------: |
+| 2              | en0       |           8/8 |             311 |                 0 |                      1/8 |
+| 2              | awdl0     |           8/8 |             328 |                 0 |                      1/8 |
+| 3              | en0       |           8/8 |             278 |                 2 |                      8/8 |
+| 3              | awdl0     |           8/8 |             232 |                 0 |                      8/8 |
+
+No sampled page patch went white. In the third router turn with three buffers, both page patches changed first. The counter showed 22, then 25, then 24 over 83.3 ms. This is a visible mismatch independent of any gaps. All four runs had missing refreshes. Changing the marker did not establish continuous coverage.
+
+Those four runs requested standby on entry but omitted the [250 ms receiver poll](Mac/Sources/link-model.swift). A separate run repeated the readiness check and introduced 2.15 s pauses between turns. All seven completed turns acquired a transition token before the Air locked. The focus guard stopped the run and no complete recording was produced. A token alone cannot prove the counter was covered. The cause of the mismatch, uninterrupted capture and physical trackpad behavior remain open.
+
 ##### Live Preview on the unlocked Air on 28 December 2026
 
 VEZHAM-1021 sent generated horizontal and vertical scrolls with momentum to the Air’s test receiver compiled from `deaaea18`. The receiver used both Preview options for this process only. Each run alternated 22 → 24 and 24 → 22 four times in a generated 28-page Two Pages document. ScreenCaptureKit observed the counter and two page patches together. The native checker calibrated against pages 10 through 27.
