@@ -14,6 +14,7 @@ private final class MonitorSimulation: MonitorWriter {
 
   var expectedControl: Control? = .brightness
   var rejectedControl: Control?
+  var onRejection: (() -> Void)?
   var steps: [Step] = []
   var reject = false
   var table = GammaTable(red: [0, 1], green: [0, 1], blue: [0, 1])
@@ -26,7 +27,13 @@ private final class MonitorSimulation: MonitorWriter {
     } else {
       steps.append(.command(control, value))
     }
-    return !reject && control != rejectedControl
+    guard !reject && control != rejectedControl else {
+      let action = onRejection
+      onRejection = nil
+      action?()
+      return false
+    }
+    return true
   }
 
   func makeScreen(defaults: UserDefaults) throws -> Screen {
@@ -70,6 +77,48 @@ private final class MonitorSimulation: MonitorWriter {
 }
 
 extension PanelWindowTests {
+  @Test(arguments: [Control.mute, .volume, .brightness], [false, true])
+  func latestRequestSurvivesAnEarlierMonitorFailure(next: Control, failAgain: Bool) async throws {
+    _ = NSApplication.shared
+    let suite = "app.vezham.panel.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let monitor = MonitorSimulation()
+    monitor.expectedControl = nil
+    let screen = try monitor.makeScreen(defaults: defaults)
+    defer { screen.stop() }
+    screen.configure([
+      .brightness: Level(current: 80, maximum: 100),
+      .volume: Level(current: 100, maximum: 100),
+      .mute: Level(current: 2, maximum: 2),
+    ])
+    // vx-bot/NOTE: A new drag or mute arrives while the first DDC command awaits a reply.
+    let initial: Control = next == .brightness ? .brightness : .volume
+    monitor.rejectedControl = initial
+    monitor.onRejection = {
+      monitor.rejectedControl = failAgain ? next : nil
+      screen.change(next, next == .mute ? 1 : 0.5)
+    }
+    screen.change(initial, next == .brightness ? 0.625 : 0.25)
+    try await monitor.waitForWrites(screen)
+    if failAgain {
+      #expect(monitor.steps.count == 2)
+      #expect(screen.problem != nil)
+      #expect(screen.values[.brightness] == 0.9)
+      #expect(screen.values[.mute] == 0 && screen.values[.volume] == 1)
+      return
+    }
+    #expect(screen.problem == nil)
+    if next == .mute {
+      #expect(monitor.steps == [.command(.volume, 25), .command(.mute, 1), .command(.volume, 25)])
+      #expect(screen.values[.mute] == 1 && screen.values[.volume] == 0)
+    } else {
+      let raw: UInt16 = next == .brightness ? 0 : 50
+      #expect(monitor.steps == [.command(initial, 25), .command(next, raw)])
+      #expect(screen.values[next] == 0.5)
+    }
+  }
+
   @Test(arguments: [Control.brightness, .contrast, .volume])
   func displayMenusStayEnabledDuringSliderWrites(control: Control) async throws {
     _ = NSApplication.shared

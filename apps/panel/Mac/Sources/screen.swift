@@ -421,9 +421,16 @@ final class Screen: ObservableObject, Identifiable {
         from: position, to: target, boundary: isCombined ? scale.threshold : nil,
         smooth: smoothBrightness && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
       let start = ContinuousClock.now
+      let revision = brightnessRevision
       let success = await applyBrightness(step)
       guard !Task.isCancelled else { return }
       if !success {
+        // vx-bot/NOTE: Only roll back the request that failed. A newer drag starts at the confirmed level.
+        if revision != brightnessRevision {
+          position = appliedBrightness
+          problem = nil
+          continue
+        }
         values[.brightness] = appliedBrightness
         return
       }
@@ -507,7 +514,13 @@ final class Screen: ObservableObject, Identifiable {
           guard !Task.isCancelled else { return }
           if requested != sound { break }
           guard await writeControl(control, value) else {
-            if !Task.isCancelled { refreshSound() }
+            guard !Task.isCancelled else { return }
+            // vx-bot/NOTE: Recompute from confirmed levels if the user changed volume or mute mid-write.
+            if requested != sound {
+              problem = nil
+              break
+            }
+            refreshSound()
             return
           }
         }
