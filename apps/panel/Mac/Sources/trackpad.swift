@@ -92,6 +92,7 @@ struct NativeGestureSource {
 final class NativeGestureReceiver {
   private let deliver: (CGEvent) -> Void
   private let pinch: PinchDelivery
+  private let rotation: RotationDelivery
   let pages: PreviewPageTurn
   private var deadline = ContinuousClock.now
   private var dock: DockSwipe
@@ -101,13 +102,16 @@ final class NativeGestureReceiver {
   private var lastPoint = CGPoint.zero
 
   convenience init() {
-    self.init(pinchInterval: .milliseconds(16), deliver: { $0.post(tap: .cgSessionEventTap) })
+    self.init(pinchInterval: .milliseconds(16), rotationInterval: .milliseconds(16)) {
+      $0.post(tap: .cgSessionEventTap)
+    }
   }
 
   init(
     dock: DockSwipe = DockSwipe(),
     pages: PreviewPageTurn = PreviewPageTurn(),
     pinchInterval: Duration = .zero,
+    rotationInterval: Duration = .zero,
     isPreview: @escaping () -> Bool = {
       NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.Preview"
     },
@@ -117,6 +121,7 @@ final class NativeGestureReceiver {
     self.pages = pages
     self.isPreview = isPreview
     self.deliver = deliver
+    self.rotation = RotationDelivery(interval: rotationInterval, deliver: deliver)
     self.pinch = PinchDelivery(interval: pinchInterval, isPreview: isPreview, deliver: deliver)
   }
 
@@ -144,6 +149,7 @@ final class NativeGestureReceiver {
     event.flags = []
     let phase = event.getIntegerValueField(GestureStream.phase)
     if stream != .magnify { pinch.finish() }
+    if stream != .rotate || phase & 1 != 0 { rotation.finish() }
     if stream == .navigate {
       navigate(event, phase: phase, at: point)
       return true
@@ -201,7 +207,12 @@ final class NativeGestureReceiver {
     send(event, at: point)
   }
 
+  func finishRotation() {
+    rotation.finish()
+  }
+
   func cancel(at point: CGPoint) {
+    rotation.finish(discardMotion: active[.rotate] != nil)
     pages.cancel()
     timeout?.cancel()
     timeout = nil
@@ -223,11 +234,16 @@ final class NativeGestureReceiver {
       }
       return
     }
-    if GestureStream(event) == .magnify {
+    switch GestureStream(event) {
+    case .magnify:
       pinch.receive(event)
-      return
+    case .rotate:
+      let moving = event.getIntegerValueField(GestureStream.phase) == 2
+      rotation.receive(
+        event, change: moving ? event.getDoubleValueField(GestureStream.rotation) : nil)
+    default:
+      event.timestamp = DispatchTime.now().uptimeNanoseconds
+      deliver(event)
     }
-    event.timestamp = DispatchTime.now().uptimeNanoseconds
-    deliver(event)
   }
 }

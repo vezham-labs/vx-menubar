@@ -396,6 +396,7 @@ final class RemotePointer {
       return fraction
     }
     guard cursor.point != previous else { return nil }
+    gestures.finishRotation()
     gestures.pages.moved(to: cursor.point)
     let delta = CGPoint(x: cursor.point.x - previous.x, y: cursor.point.y - previous.y)
     if let press = cursor.buttons.last {
@@ -408,6 +409,7 @@ final class RemotePointer {
 
   func button(_ right: Bool, down: Bool, count: Int) {
     guard active, let press = cursor.press(right: right, down: down, count: count) else { return }
+    gestures.finishRotation()
     gestures.pages.cancel()
     mouse(
       right ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .leftMouseDown : .leftMouseUp),
@@ -445,6 +447,7 @@ final class RemotePointer {
 
   func scroll(_ packet: ScrollPacket) {
     guard active, packet.canForward else { return }
+    gestures.finishRotation()
     let point = cursor.point
     let flags = keyboard.flags
     // Preview may buffer, reorder or consume a contact. Timestamp events
@@ -500,6 +503,7 @@ final class RemotePointer {
   func key(_ code: UInt16, down: Bool, mask: UInt64, repeating: Bool) {
     guard active, let stroke = keyboard.change(code, down: down, mask: mask, repeating: repeating)
     else { return }
+    gestures.finishRotation()
     gestures.pages.cancel()
     send(stroke)
   }

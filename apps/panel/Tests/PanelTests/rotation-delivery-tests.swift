@@ -1,0 +1,102 @@
+import AppKit
+import LinkKit
+import Testing
+
+@testable import Panel
+
+@Suite @MainActor struct RotationDeliveryTests {
+  private func packet(_ phase: Int64, _ degrees: Double = 0) throws -> NativeGesture {
+    let e = makeTestGesture(kind: 5, phase: phase)
+    e.setDoubleValueField(CGEventField(rawValue: 114)!, value: degrees)
+    return try #require(NativeGestureSource().capture(e))
+  }
+
+  @Test func reversalsInOneReadSurviveUntilTheTerminalPhase() async throws {
+    for terminal: Int64 in [4, 8] {
+      var events = [CGEvent]()
+      let receiver = NativeGestureReceiver(rotationInterval: .milliseconds(8)) { events.append($0) }
+      for gesture in try [packet(1), packet(2, 5), packet(2, -5), packet(terminal)] {
+        #expect(receiver.receive(gesture, at: .zero))
+      }
+      let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+      while events.count < 4, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      try #require(events.count == 4)
+      let changes = events.compactMap { NSEvent(cgEvent: $0) }
+      #expect(
+        changes.map(\.phase) == [.began, .changed, .changed, terminal == 4 ? .ended : .cancelled])
+      #expect(changes.map(\.rotation) == [0, 5, -5, 0])
+      #expect(events[2].timestamp >= events[1].timestamp + 8_000_000)
+      #expect(events[2].timestamp >= events[0].timestamp + 24_000_000)
+      receiver.cancel(at: .zero)
+      #expect(events.count == 4)
+    }
+  }
+
+  @Test func onlyOppositeChangesWaitAndTheBacklogIsBounded() throws {
+    var output = [CGEvent]()
+    let receiver = NativeGestureReceiver(rotationInterval: .seconds(10)) { output.append($0) }
+    let angles: [Double] = [-6, -4, 0, 2, 3, -1, 5, -5, 4, -4, 8]
+    _ = receiver.receive(try packet(1), at: .zero)
+    for (i, angle) in angles.enumerated() {
+      _ = receiver.receive(try packet(2, angle), at: .zero)
+      if i < 3 { #expect(output.count == i + 2) }
+      if i == 3 { #expect(output.count == 4) }
+      #expect(output.count >= i + 2 - 4)
+    }
+    _ = receiver.receive(try packet(4), at: .zero)
+    receiver.finishRotation()
+    #expect(
+      output.compactMap { NSEvent(cgEvent: $0).map { Double($0.rotation) } } == [0] + angles + [0])
+  }
+
+  @Test func aClickDoesNotOvertakeAnAlreadyCompletedRotation() throws {
+    var output = [CGEvent]()
+    let receiver = NativeGestureReceiver(rotationInterval: .seconds(10)) { output.append($0) }
+    let pointer = RemotePointer(
+      gestures: receiver, bounds: { CGRect(x: 0, y: 0, width: 600, height: 400) },
+      post: { output.append($0) })
+    pointer.enter(at: 0.5, from: .full)
+    defer { pointer.release() }
+    output.removeAll()
+    for gesture in try [packet(1), packet(2, -7), packet(2, 7), packet(4)] {
+      pointer.gesture(gesture)
+    }
+    try #require(output.count == 2)
+    pointer.button(false, down: true, count: 1)
+    let events = output.compactMap { NSEvent(cgEvent: $0) }
+    #expect(events.map(\.type) == [.rotate, .rotate, .rotate, .rotate, .leftMouseDown])
+    #expect(events.prefix(4).map(\.phase) == [.began, .changed, .changed, .ended])
+  }
+
+  @Test func edgeReturnDropsPendingMotionAndCancelsOnlyAnOpenRotation() async throws {
+    for ended in [false, true] {
+      var output = [CGEvent]()
+      let receiver = NativeGestureReceiver(rotationInterval: .milliseconds(40)) {
+        output.append($0)
+      }
+      let pointer = RemotePointer(
+        gestures: receiver, bounds: { CGRect(x: 0, y: 0, width: 600, height: 400) },
+        post: { _ in })
+      pointer.enter(at: 0.5, from: .full)
+      for gesture in try [packet(1), packet(2, -3), packet(2, 3)] {
+        pointer.gesture(gesture)
+      }
+      if ended { pointer.gesture(try packet(4)) }
+      try #require(output.count == 2)
+      pointer.release()
+      pointer.enter(at: 0.5, from: .full)
+      try await Task.sleep(for: .milliseconds(165))
+      let events = output.compactMap { NSEvent(cgEvent: $0) }
+      if ended {
+        #expect(events.map(\.phase) == [.began, .changed, .changed, .ended])
+        #expect(events.map(\.rotation) == [0, -3, 3, 0])
+      } else {
+        #expect(events.map(\.phase) == [.began, .changed, .cancelled])
+        #expect(events.map(\.rotation) == [0, -3, 0])
+      }
+      pointer.release()
+    }
+  }
+}
