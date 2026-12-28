@@ -18,7 +18,7 @@ Follow [Link your Macs](README.md#link-your-macs) on two signed copies of the sa
 
 Link uses the sending keyboard’s held modifiers and the receiving Mac’s step sizes. Hold Control with a brightness key to adjust contrast where supported. Hold Option and Shift together to switch between regular and fine steps. Verify that releasing the keys, returning control or enabling Secure Input clears the modifiers.
 
-An encrypted loopback test used the compiled Panel receiver with a simulated display and no system event delivery. All 16 handoffs, 80 actions and 256 step calculations matched expectations for left and right modifiers. Physical media keys, wireless delivery of those combinations and the Dell still need a live check on this revision.
+An encrypted loopback test used the compiled Panel receiver with a simulated display and no system event delivery. All 16 handoffs, 80 actions and 256 step calculations matched expectations for left and right modifiers. The [wireless replay](#wireless-gesture-and-media-replay-on-28-december-2026) checked the combinations over Wi-Fi. Physical media keys and the Dell still need a live check on this revision.
 
 ## Trackpad prototype
 
@@ -1112,6 +1112,23 @@ We replayed the same 128 generated sequences through LinkKit’s frame decoder a
 | Incorrect page turn count                      |      0 |     0 |
 
 A second replay split pairs of pans, fitted page turns and spread turns at every packet boundary, including cancelled touches. All 2,232 event sequences matched. Two encrypted LinkKit endpoints on the Air then exercised 432 handoffs through the input relay with no event ordering or release errors. The receiver recorded events in memory using simulated Preview layouts. These checks do not measure screen presentation, wireless latency or physical trackpad input. The 200 ms deadline from first lift is unchanged.
+
+##### Wireless gesture and media replay on 28 December 2026
+
+VEZHAM-1021 sent the same 432 generated sequences over one encrypted LinkKit connection to the Air. The test used the compiled receiver from `deaaea18`. With the Air listening, two attempts reached TCP but did not complete Link setup. The first timed out during the eight-second handshake. With VEZHAM-1021 listening, the Air initiated the connection and received all trials. The Air’s TCP path used Wi-Fi (`en0`). We left firewall settings, permissions and saved pairing records unchanged. The isolated listener timeouts do not establish a failure of the installed apps.
+
+Each trial paired two gestures from zoomed pan, fitted page and two-page spread. The sender included both axes and directions, with or without an explicit momentum end and with or without a cancelled touch. It sent the sequence together or waited for an acknowledgement after packet three or seven. The receiver checked the order of scroll phases and page actions before handoff ended, then checked that releasing control posted nothing extra.
+
+| Check                                              |      Result |
+| -------------------------------------------------- | ----------: |
+| Completed handoffs                                 |     432/432 |
+| Scroll packets received                            | 6,264/6,264 |
+| Simulated page actions                             |     576/576 |
+| Wrong sequences or late scroll endings             |           0 |
+| Brightness, contrast, volume and mute actions      | 2,160/2,160 |
+| Step calculations across fine and regular settings | 6,912/6,912 |
+
+The Air was locked. Both test programs ran separately from the installed apps. The receiver used simulated Preview layouts and keyboard availability and recorded events in memory. No test input reached the desktop, monitor or audio output. This verifies wireless delivery and receiver decisions. Physical gestures, visible counters and hardware changes require an unlocked test.
 
 ##### Check a Two Pages capture
 
