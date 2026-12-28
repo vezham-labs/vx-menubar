@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import DisplayKit
 import Foundation
 import Network
@@ -103,14 +104,27 @@ private func waitForLink(
   #expect(dell.brightness == 0.55 && dell.contrast == 0.7 && dell.muted == false)
   #expect(dell.volume == 0.35 && output.volume == 0.4 && output.muted == true)
   #expect(air.remote[second] == [local])
-  output = output.changing(.volume, to: 0.25)
+  output = output.changing(.volume, to: 0.3)
   try await waitForLink { air.remote[first] == [dell, output] }
+
+  // Lock only the receiving mini. The second route must stay online through recovery.
+  let lock = Notification.Name("lock")
+  var otherDropped = false
+  let observation = air.$online.sink { if !$0.contains(second) { otherDropped = true } }
+  mini.session(lock, paused: true)
+  try await waitForLink { air.online == [second] && air.remote[first] == nil }
+  #expect(air.remote[second] == [local])
+  output = output.changing(.volume, to: 0.25)
+  mini.session(lock, paused: false)
+  try await waitForLink { air.online == [first, second] && air.remote[first] == [dell, output] }
+  observation.cancel()
+  #expect(!otherDropped)
+  #expect(air.remote[second] == [local])
   air.setEnabled(mac, false)
   #expect(air.online == [second])
   #expect(air.remote[first] == nil)
   air.setRemote(mac, dell, .brightness, 1)
   let sleep = Notification.Name("sleep")
-  let lock = Notification.Name("lock")
   air.session(lock, paused: true)
   air.session(sleep, paused: true)
   air.session(sleep, paused: false)
