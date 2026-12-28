@@ -448,8 +448,8 @@ final class Screen: ObservableObject, Identifiable {
     case .gamma, .shade: return dim(position)
     case .ddc:
       guard let level = levels[.brightness] else { return false }
-      let next = scale.levels(at: position)
-      let raw = level.scaled(next.hardware)
+      let next = level.brightness(at: position, scale: scale)
+      let raw = next.hardware
       if raw == level.current { return dim(next.software) }
       let prior = softwareLevel
       if prior < 1 && !dim(1) { return false }

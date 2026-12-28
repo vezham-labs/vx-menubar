@@ -129,4 +129,21 @@ public struct Level: Sendable, Equatable {
     let curved = pow(inverted ? 1 - clamped : clamped, curve)
     return minimum + UInt16((curved * Double(maximum - minimum)).rounded())
   }
+
+  public func brightness(at position: Double, scale: BrightnessScale) -> (
+    hardware: UInt16, software: Double
+  ) {
+    let output = scale.levels(at: position)
+    // vx-bot/REF: MonitorControl OtherDisplay.setDirectBrightness and convValueToDDC.
+    // Linear half steps depend on rounding the slider before subtracting the
+    // handoff. Power curves need Double to keep low raw steps reversible.
+    guard curve == 1, output.hardware > 0, output.hardware < 1 else {
+      return (scaled(output.hardware), output.software)
+    }
+    let boundary = Float(scale.threshold)
+    let fraction = min(1, (Float(position) - boundary) * (1 / (1 - boundary)))
+    let value = inverted ? 1 - fraction : fraction
+    let raw = Float(minimum) + value * Float(maximum - minimum)
+    return (UInt16(raw.rounded()), output.software)
+  }
 }

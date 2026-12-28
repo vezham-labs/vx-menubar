@@ -1,5 +1,6 @@
-import DisplayKit
 import Testing
+
+@testable import DisplayKit
 
 @Test func defaultBoundaryHasOneSharedEndpoint() {
   let scale = BrightnessScale()
@@ -53,5 +54,45 @@ func sliderIsMonotoneAndReversible(percent: Int) {
   #expect(scale.position(hardware: 0, software: 1) == 0)
   for invalid in [-5, 3, 41, 100] {
     #expect(BrightnessScale(percent: invalid) == BrightnessScale())
+  }
+}
+
+@Test func linearBacklightMatchesMonitorControlAtHalfSteps() {
+  let level = Level(current: 20, maximum: 100)
+  // vx-bot/REF: MonitorControl 7cfe645, linear 0–100 hardware writes.
+  let cases: [(Int, Double, UInt16)] = [
+    (0, 0.145, 15), (0, 0.265, 26), (0, 0.285, 29), (0, 0.295, 29),
+    (0, 0.525, 52), (0, 0.565, 57), (0, 0.575, 58), (0, 0.585, 58),
+    (25, 0.26875, 3), (25, 0.29125, 5), (50, 0.5325, 7), (75, 0.75125, 1),
+  ]
+  for (percent, position, expected) in cases {
+    let output = level.brightness(at: position, scale: BrightnessScale(percent: percent))
+    #expect(output.hardware == expected)
+    #expect(output.software == 1)
+  }
+}
+
+@Test(arguments: [0] + BrightnessScale.percentages)
+func backlightCommandsRespectCalibrationAndDimming(percent: Int) throws {
+  let scale = BrightnessScale(percent: percent)
+  var profile = DDCControlSettings()
+  profile.minimum = 10
+  profile.maximum = 265
+  for inverted in [false, true] {
+    profile.inverted = inverted
+    for curve in [0.25, 1, 4] {
+      profile.curve = curve
+      let level = try #require(
+        Level(current: 100, reportedMaximum: 265, control: .brightness, profile: profile))
+      for raw in UInt16(10)...265 {
+        let position = scale.position(hardware: level.replacing(current: raw).fraction, software: 1)
+        let output = level.brightness(at: position, scale: scale)
+        #expect(output.hardware == raw)
+        #expect(output.software == 1)
+      }
+      let below = level.brightness(at: scale.threshold / 2, scale: scale)
+      #expect(below.hardware == (inverted ? 265 : 10))
+      #expect(below.software == (percent == 0 ? 1 : 0.5))
+    }
   }
 }
