@@ -1139,7 +1139,15 @@ The Air was locked. Both test programs ran separately from the installed apps. T
 | VEZHAM-1021   | Router Wi-Fi (`en0`)  |  432/432 | Passed                     |
 | VEZHAM-1021   | Direct Wi-Fi (`awdl`) |  432/432 | Passed                     |
 
-Each successful Bonjour run matched every count in the table above. Together with the explicit-address run, 1,296 handoffs completed on three connections. The four other connection attempts failed before any input could be tested. The Air’s firewall reported that incoming connections were permitted for Panel and the temporary receiver. The cause remains unresolved. Recheck the listening role on an unlocked Air before drawing conclusions about the installed app.
+Each successful Bonjour run matched every count in the table above. Together with the explicit-address run, 1,296 handoffs completed on three connections. The four other connection attempts failed before any input could be tested. The firewall status query reported that incoming connections were permitted. The live decision log below explains why the first attempt could still stall.
+
+##### Incoming connections on the Air on 28 December 2026
+
+The application firewall requested a decision for the disposable `Rx` executable at 06:11:30. It received the answer at 13:37:08 after unlock. LinkKit had already discarded the unauthenticated connection after eight seconds. A fresh receiver on the unlocked Air reproduced the wait. The firewall prompted at 13:49:49.724, allowed that process at 13:49:54.244 and the server completed TLS at 13:49:55.169. The Air then received 432/432 handoffs over router Wi-Fi and 432/432 over direct Wi-Fi. The first test harness hit its own overall timeout during the reverse-direction run.
+
+Use the same approved executable for repeats. Before counting a run, verify the peer name through the saved session and refresh its current address. A separate stale test address caused the temporary package server to reject a download before Link started. For inbound stalls, compare the listening process and the time of the firewall decision with the TLS server connection time. An app status lookup alone can miss a pending prompt. Keep the firewall on and the handshake deadline intact.
+
+**Installed app.** Both Airs ran the notarized `deaaea18` build with the same code signature and their existing pairing. On this Air, macOS recognized the signed Panel process immediately. The installed app completed server handshakes at 13:52:09.175 and 13:52:56.821, the latter following the VEZHAM-1021 relaunch. Both an `en0` and an `awdl0` connection reached Established. The disposable helper’s wait did not recur in the installed app. These measurements concern connection setup, not input latency.
 
 ##### Check a Two Pages capture
 
