@@ -1225,6 +1225,16 @@ These are completed recordings. Two retests stopped on missed turns under load. 
 
 The three completed retests still had gaps during 39 of 48 counter changes. The longest interval between captured updates at a counter change was 50 ms. Explicit capture intervals, different marker buffer counts and moving the marker to its own process did not establish continuous coverage. Low Power Mode stayed on. No frames were interpolated. Physical trackpad input and the missing intervals remain unverified. We restored Preview's Continuous Scroll view, original window bounds and both Screen Sharing viewers.
 
+##### Timing the first missed turn on 28 December 2026
+
+We timed the receiver from `a1d4032e` in a separate process on the Air. VEZHAM-1021 sent the generated horizontal swipe over router Wi-Fi. Each of three runs stayed on page 22 instead of reaching 24. The harness stopped on the first miss, so none supplied a complete recording or reached the direct Wi-Fi leg. These failures are separate from the 48 completed turns above.
+
+- With the existing ordering, staging took 120.5 ms. Assigning the image and calling `displayIfNeeded()` took 0.9 ms. Ordering the window took 40.4 ms and the work after flushing took 46.5 ms.
+- A temporary variant checked the window stack just before flushing, then checked again if submission took a refresh interval. Its first run logged a 182.7 ms input callback before lift and a 67.1 ms callback after lift. It never reached staging. Callback times include the test harness and only time after lift counts toward the 200 ms cutoff.
+- We minimized the two small Screen Sharing viewers and repeated the variant. Staging took 175.9 ms, including 36.5 ms for the foreground lookup and 103.7 ms to order the window. The final check took 0.03 ms. A single fast check did not prevent the missed turn.
+
+An independent test alternated 20 presentations per method on the built-in display. With the same generated 2260 × 1516 image size and a verified test window, median setup took 6.70 ms with NSImageView and 6.14 ms with CALayer. That test excluded Preview and transport. We kept the existing renderer, post-flush validation and 200 ms cutoff. The next measurement should separate the cost of ordering the window from the time waiting for Preview's layout response under load.
+
 ##### Live Preview on the unlocked Air on 28 December 2026
 
 VEZHAM-1021 sent generated horizontal and vertical scrolls with momentum to the Air’s test receiver compiled from `deaaea18`. The receiver used both Preview options for this process only. Each run alternated 22 → 24 and 24 → 22 four times in a generated 28-page Two Pages document. ScreenCaptureKit observed the counter and two page patches together. The native checker calibrated against pages 10 through 27.
