@@ -15,6 +15,7 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
   private var accepting = true
   private var retriedStartup = false
   private var since: UInt64 = 0
+  private var latestTick: UInt64 = 0
 
   func stream(
     _ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer,
@@ -33,7 +34,10 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
 
   func receive(_ pixel: CVPixelBuffer?, at tick: UInt64) {
     lock.withLock {
-      guard accepting, tick >= since else { return }
+      // vx-bot/NOTE: A queued stream callback can predate a recovered still.
+      // Order both sources by capture time, including an invalidated surface.
+      guard accepting, tick >= since, tick >= latestTick else { return }
+      latestTick = tick
       still = nil
       stillPage = nil
       latest = pixel
@@ -100,12 +104,14 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
     lock.withLock {
       // A quick reversal can return to the same page while capture is in flight.
       // Apply the same invalidation boundary as the stream, even if the page matches.
-      guard accepting, requestedAt >= since, latest == nil, still == nil else { return }
+      guard accepting, requestedAt >= since, requestedAt >= latestTick, latest == nil, still == nil
+      else { return }
       if let selection, page != selection {
         // An untagged capture can lose the race to the first verified selection.
         if since == 0 { invalidateLocked() }
         return
       }
+      latestTick = requestedAt
       still = image
       stillPage = page
     }

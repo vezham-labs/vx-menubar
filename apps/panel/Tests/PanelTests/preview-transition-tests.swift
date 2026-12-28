@@ -238,6 +238,39 @@ import Testing
     #expect(frames.image() === still)
   }
 
+  @Test func delayedStreamCannotReplaceANewerCounterAfterStandbyRecovery() throws {
+    let context = try #require(
+      CGContext(
+        data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let still = try #require(context.makeImage())
+    let earlier = try #require(pixel())
+    let current = try #require(pixel())
+    let frames = PreviewFrames()
+    frames.checkSelection(24)
+    let request = mach_absolute_time()
+    frames.supplyIfEmpty(still, page: 24, requestedAt: request)
+    frames.receive(earlier, at: request - 1)
+    #expect(frames.image() === still)
+
+    frames.receive(current, at: request + 2)
+    frames.receive(earlier, at: request + 1)
+    var usedCurrent = false
+    _ = frames.image { input in
+      usedCurrent = input === current
+      return nil
+    }
+    #expect(usedCurrent)
+    frames.receive(nil, at: request + 3)
+    #expect(frames.needsFrame)
+    frames.receive(current, at: request + 2)
+    frames.supplyIfEmpty(still, page: 24, requestedAt: request + 1)
+    #expect(frames.needsFrame)
+    frames.supplyIfEmpty(still, page: 24, requestedAt: request + 4)
+    #expect(frames.image() === still)
+  }
+
   @Test func frameConversionRetriesOnlyTheNextLiveSurface() throws {
     let first = try #require(pixel())
     let next = try #require(pixel())
