@@ -596,22 +596,33 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   receiver.accept()
   try await waitForLink { receiver.phase == .received && sender.phase == .sent }
   #expect(receiver.receivedItem?.data == item.data)
+  let sent = try #require(sender.offer)
   receiver.cancel()
-  sender.cancel()
+  // vx-bot/NOTE: The other Mac can reply before the user dismisses Delivered.
+  #expect(sender.phase == .sent && sender.progress == 1)
   let note = SharedItem(kind: .text, name: "Note.txt", data: Data("Note".utf8))
   try #require(receiver.prepare { note })
   try await waitForLink { receiver.prepared != nil }
   receiver.offerPrepared()
   try await waitForLink { sender.phase == .pending }
+  let reply = try #require(sender.offer)
+  #expect(reply.name == note.name && air.attention == [id])
+  sender.receive(.ack(sent.id, sent.size))
+  #expect(sender.offer == reply && sender.phase == .pending && sender.progress == 0)
   sender.cancel()
   try await waitForLink { receiver.phase == .cancelled }
   #expect(sender.receivedItem == nil)
-  receiver.cancel()
+  // vx-bot/NOTE: A delayed cancellation cannot dismiss the next request.
   try #require(sender.prepare { item })
   try await waitForLink { sender.prepared != nil }
   #expect(reviews == 1)
   sender.offerPrepared()
   try await waitForLink { receiver.phase == .pending }
+  let retry = try #require(receiver.offer)
+  receiver.receive(.cancel(reply.id))
+  #expect(retry.name == item.name && retry.id != sent.id)
+  #expect(receiver.offer == retry && receiver.phase == .pending && mini.attention == [id])
+  #expect(receiver.receivedItem == nil && !receiver.canPublish())
   air.session(.init("screen-locked"), paused: true)
   try await waitForLink { mini.shares.isEmpty && air.shares.isEmpty }
   #expect(air.targetMac == nil && air.attention.isEmpty && mini.attention.isEmpty)
