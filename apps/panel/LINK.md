@@ -1149,6 +1149,45 @@ Use the same approved executable for repeats. Before counting a run, verify the 
 
 **Installed app.** Both Airs ran the notarized `deaaea18` build with the same code signature and their existing pairing. On this Air, macOS recognized the signed Panel process immediately. The installed app completed server handshakes at 13:52:09.175 and 13:52:56.821, the latter following the VEZHAM-1021 relaunch. Both an `en0` and an `awdl0` connection reached Established. The disposable helper’s wait did not recur in the installed app. These measurements concern connection setup, not input latency.
 
+##### Four wireless paths and transfer load on 28 December 2026
+
+After installation, the Air and VEZHAM-1021 repeated the generated replay with temporary LinkKit channels. The same approved receiver handled all runs. Giving the test harness time to finish all four connections did not change the eight-second handshake deadline or Preview’s 200 ms lift cutoff.
+
+| Listening Mac | Interface | Handoffs | Scroll packets | Page actions | Media actions | Step checks |
+| ------------- | --------- | -------: | -------------: | -----------: | ------------: | ----------: |
+| Air           | en0       |      432 |          6,264 |          576 |         2,160 |       6,912 |
+| Air           | awdl0     |      432 |          6,264 |          576 |         2,160 |       6,912 |
+| VEZHAM-1021   | en0       |      432 |          6,264 |          576 |         2,160 |       6,912 |
+| VEZHAM-1021   | awdl0     |      432 |          6,264 |          576 |         2,160 |       6,912 |
+
+No late posts, ordering errors or incorrect media actions were recorded. These counts come from an in-memory event sink. A separate loopback regression leaves a client waiting at the start of the handshake, observes the server close that attempt and verifies delivery from a new authenticated client on the original port.
+
+**Transfers.** The two Macs ran the current transfer code in temporary processes. Both directions passed all five cases over each interface. We declined one offer, accepted a 98,317-byte file, copied multilingual text and a PNG, and accepted an empty file. The checks covered a file promise, collision and retry, quarantined non-executable output, and expired drag providers. The tests used isolated pasteboards and generated files.
+
+**Timing under load.** The Air measured movement request to matching echo, including the wireless round trip. VEZHAM-1021 listened on a new connection for each row. Each trial began with 320 samples, followed by 480 before the transfer, as many as fit during delivery and 480 afterward. Each sent 34 bytes of text, a 393,217-byte file and an empty file alongside 33 generated input messages. All 5,802 echoes and all twelve transfers completed. Times are in milliseconds.
+
+| Route in run order | Before median / p95 | During samples | During median / p95 | After median / p95 |
+| ------------------ | ------------------: | -------------: | ------------------: | -----------------: |
+| Router             |      32.48 / 222.24 |            229 |      37.74 / 195.90 |     32.02 / 210.86 |
+| Direct             |       5.47 / 165.46 |             97 |      10.24 / 136.07 |      5.43 / 124.20 |
+| Direct             |       5.08 / 123.84 |             96 |       8.99 / 124.06 |      5.60 / 220.60 |
+| Router             |      43.09 / 549.63 |            260 |      46.36 / 310.17 |     76.06 / 301.27 |
+
+Direct Wi-Fi had lower medians on this pair. Large delays also occurred without a transfer. The highest router sample was 773.69 ms before a transfer. These trials do not isolate a cause, measure physical input to display latency or establish a Universal Control comparison.
+
+##### Live Preview on the unlocked Air on 28 December 2026
+
+VEZHAM-1021 sent generated horizontal and vertical scrolls with momentum to the Air’s test receiver compiled from `deaaea18`. The receiver used both Preview options for this process only. Each run alternated 22 → 24 and 24 → 22 four times in a generated 28-page Two Pages document. ScreenCaptureKit observed the counter and two page patches together. The native checker calibrated against pages 10 through 27.
+
+| Capture       | Path   | Correct destinations | Images | Counter changes with a gap |
+| ------------- | ------ | -------------------: | -----: | -------------------------: |
+| Single stream | Router |                  8/8 |    245 |                        7/8 |
+| Single stream | Direct |                  8/8 |    240 |                        8/8 |
+| Two streams   | Router |                  8/8 |    219 |                        8/8 |
+| Two streams   | Direct |                  8/8 |    199 |                        8/8 |
+
+For two streams we merged exact display timestamps, keeping an image over an idle update. No same-timestamp images disagreed. Those runs also changed the timing marker and requested a user-initiated, latency-critical activity. The second stream added only one unique image across both runs. None of the 903 distinct captured images showed a white patch, mixed pages, or a counter out of sync with the spread. All four runs failed strict 60 Hz coverage. Intervals of up to 66.67 ms remain unobserved. Low Power Mode stayed on. We restored Continuous Scroll, the thumbnail sidebar, Zoom to Fit and the original window bounds before closing the generated document.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.
