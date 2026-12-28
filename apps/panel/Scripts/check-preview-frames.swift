@@ -51,8 +51,8 @@ struct Turn {
   var cadenceDrift = 0.0
   var cadenceShortfall = false
   var lastMeasurements: Measurements?
-  var gapSinceImage = false
-  var gapAtCounterChange = false
+  var longestGapSinceImage = 0.0
+  var longestCounterGap = 0.0
   var counterErrors = 0
   var mismatches = 0
   var whiteFrames = 0
@@ -83,7 +83,7 @@ struct Turn {
         spreadTime = time
         if let lastOriginTime, lastOriginTime == elapsed {
           spreadChangeInterval = time - lastOriginTime
-          gapAtSpreadChange = gapSinceImage
+          gapAtSpreadChange = longestGapSinceImage > 0
           idleAtSpreadChange = idleSinceImage
         }
       } else {
@@ -115,8 +115,10 @@ struct Turn {
     }
     // Idle updates have timing but no readable label. Carry a missing
     // interval up to the next image even when the recorder resumes idle.
-    if let last, last != page, gapSinceImage { gapAtCounterChange = true }
-    gapSinceImage = false
+    if let last, last != page {
+      longestCounterGap = max(longestCounterGap, longestGapSinceImage)
+    }
+    longestGapSinceImage = 0
     idleSinceImage = false
     // vx-bot/NOTE: A stale label can follow a valid sequence. Count each image
     // once even if the same label is also a reversal or an unexpected number.
@@ -363,7 +365,7 @@ for (index, row) in frames.rows.enumerated() {
         gaps += 1
         diagnostics.record(interval: interval, rate: refreshRate)
         followsGap = true
-        turn.gapSinceImage = true
+        turn.longestGapSinceImage = max(turn.longestGapSinceImage, interval)
       } else {
         // vx-bot/NOTE: Small delays can add up to a whole refresh. Early
         // updates can offset jitter but cannot buy credit for a later pause.
@@ -471,7 +473,8 @@ if fullRun {
 titles?.report()
 let groups = Dictionary(grouping: turns, by: { $0.key[0] })
 let gap = largestGap.formatted(.number.precision(.fractionLength(1)))
-if refreshRate != nil {
+if let refreshRate {
+  print("Checked update intervals against \(refreshRate.formatted()) Hz.")
   let interval = longestInterval.formatted(.number.precision(.fractionLength(2)))
   print("\(idleCount) idle refreshes. Longest update interval \(interval) ms. Gaps: \(gaps).")
 }
@@ -491,8 +494,12 @@ for display in groups.keys.sorted() {
       + "\(blank) with white pages, \(unsettled) with a wrong final label.")
   print("Images with counter issues \(wrongFrames), white frames \(blankFrames).")
   if refreshRate != nil {
-    let affected = captures.filter { $0.gapAtCounterChange }.count
-    print("Turns with a gap between images showing different counters — \(affected).")
+    let counterGaps = captures.map(\.longestCounterGap).filter { $0 > 0 }
+    print("Turns with a gap between images showing different counters — \(counterGaps.count).")
+    if let longest = counterGaps.max() {
+      let ms = longest.formatted(.number.precision(.fractionLength(2)))
+      print("Longest gap between updates during a counter change — \(ms) ms.")
+    }
     if checkSync {
       let intervals = captures.compactMap(\.spreadChangeInterval)
       let missing = captures.filter { $0.gapAtSpreadChange }.count
@@ -506,7 +513,7 @@ for display in groups.keys.sorted() {
           + "\(missing) with a refresh gap. Longest image interval at change "
           + (longest.map { "\($0) ms." } ?? "unavailable."))
       print(
-        "First spread changes with images on adjacent refreshes — \(consecutive). "
+        "First spread changes with consecutive images within the requested interval — \(consecutive). "
           + "With intervening idle updates and no refresh gap — \(idleOnly).")
     }
   }
