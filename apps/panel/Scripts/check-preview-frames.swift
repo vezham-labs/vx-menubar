@@ -1,12 +1,21 @@
 import Foundation
 import TabularData
 
+struct PageColors: Equatable {
+  let left: Double
+  let right: Double
+
+  // The fixture's right page is brighter. A threshold alone accepts
+  // duplicated pages and swapped sides.
+  var ordered: Bool { (5...22).contains(right - left) }
+}
+
 struct Measurements: Equatable {
   let page: Int
   let leftWhite: Double
   let rightWhite: Double
-  let leftRed: Double?
-  let rightRed: Double?
+  let colors: PageColors?
+  let lower: PageColors?
   let titlePixels: [UInt8]?
 }
 
@@ -66,16 +75,26 @@ struct Turn {
   var stale = 0
   var ahead = 0
   var mixed = 0
+  var split = 0
   var wrongSides = 0
 
   // The generated PDF alternates dark and light spreads, starting with a dark 2–3.
-  mutating func checkSpread(left: Double, right: Double, page: Int, time: Double) -> Bool {
+  mutating func checkSpread(
+    _ colors: PageColors, lower: PageColors?, page: Int, time: Double
+  ) -> Bool {
+    // Averaging over both rows can make a partially repainted spread look
+    // complete. Count it separately from a wrong counter on an intact page.
+    if let lower,
+      (colors.left >= 128) != (lower.left >= 128)
+        || (colors.right >= 128) != (lower.right >= 128)
+    {
+      split += 1
+      return false
+    }
     let light = (target / 2).isMultiple(of: 2)
-    let leftReady = (left >= 128) == light
-    let rightReady = (right >= 128) == light
-    // Each right page in the generated test PDF has a brighter red channel.
-    // The 128 threshold alone accepts duplicated pages and swapped sides.
-    let correctOrder = (5...22).contains(right - left)
+    let leftReady = (colors.left >= 128) == light
+    let rightReady = (colors.right >= 128) == light
+    let correctOrder = colors.ordered && (lower?.ordered ?? true)
     // vx-bot/NOTE: The counter can change before or after the pages.
     // Only bracket the first destination with an adjacent, intact origin.
     if correctOrder, leftReady == rightReady, spreadTime == nil {
@@ -90,7 +109,6 @@ struct Turn {
         lastOriginTime = time
       }
     }
-    if page == target && labelTime == nil { labelTime = time }
     // vx-bot/NOTE: A stale or early title can also be a sequence error.
     // Count each readable spread once, independently of the error categories.
     if leftReady != rightReady {
@@ -109,8 +127,9 @@ struct Turn {
     let page = image.page
     let white = max(image.leftWhite, image.rightWhite) >= 80
     var mismatch = false
-    if !white, let left = image.leftRed, let right = image.rightRed {
-      mismatch = checkSpread(left: left, right: right, page: page, time: time)
+    if !white, let colors = image.colors {
+      if page == target && labelTime == nil { labelTime = time }
+      mismatch = checkSpread(colors, lower: image.lower, page: page, time: time)
       if mismatch { mismatches += 1 }
     }
     // Idle updates have timing but no readable label. Carry a missing
@@ -298,10 +317,11 @@ let fullRun = sequence || returns || alternating
 let trials = alternating ? 1..<9 : 0..<16
 let args = Array(arguments.dropLast(fullRun ? 1 : 0))
 let useCrops = args.count == 5 && args[3] == "--title-crops"
-let checkSync = (args.count == 3 || useCrops) && args[2] == "--check-spread-sync"
+let banded = (args.count == 3 || useCrops) && args[2] == "--check-spread-bands"
+let checkSync = banded || ((args.count == 3 || useCrops) && args[2] == "--check-spread-sync")
 guard fullRun ? useCrops && checkSync : args.count == 2 || checkSync else {
   print(
-    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync [--title-crops directory [--require-sequence | --require-returns | --require-alternating]]] [--refresh-hz rate]"
+    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync | --check-spread-bands [--title-crops directory [--require-sequence | --require-returns | --require-alternating]]] [--refresh-hz rate]"
   )
   exit(2)
 }
@@ -314,7 +334,10 @@ let keys = ["Display", "Scenario", "Version", "Trial", "Gesture"]
 let measures = [
   "Page at start", "Page expected", "Elapsed ms", "Title match", "Left white %", "Right white %",
 ]
-let colors = checkSync ? ["Left red mean", "Right red mean"] : []
+let colors =
+  banded
+  ? ["Upper left red mean", "Upper right red mean", "Lower left red mean", "Lower right red mean"]
+  : (checkSync ? ["Left red mean", "Right red mean"] : [])
 let fields = keys + measures + colors + (refreshRate == nil ? [] : ["Frame status"])
 let frames: DataFrame
 do {
@@ -404,17 +427,19 @@ for (index, row) in frames.rows.enumerated() {
     turn.last != nil || label == start
   else { invalid("Inconsistent turn or missing starting frame at row \(index + 2)") }
   largestGap = max(largestGap, ms - max(0, turn.elapsed))
-  let leftRed = checkSync ? number("Left red mean") : nil
-  let rightRed = checkSync ? number("Right red mean") : nil
-  if checkSync {
-    guard start >= 2, target >= 2, abs(target - start) == 2,
-      let leftRed, let rightRed,
-      (0...255).contains(leftRed), (0...255).contains(rightRed)
-    else { invalid("Expected adjacent two-page spreads and RGB measurements at row \(index + 2)") }
+  func measuredColors(at offset: Int) -> PageColors {
+    guard let left = number(colors[offset]), let right = number(colors[offset + 1]),
+      (0...255).contains(left), (0...255).contains(right)
+    else { invalid("Invalid page colors at row \(index + 2)") }
+    return PageColors(left: left, right: right)
+  }
+  if checkSync && (start < 2 || target < 2 || abs(target - start) != 2) {
+    invalid("Expected adjacent two-page spreads at row \(index + 2)")
   }
   let current = Measurements(
-    page: label, leftWhite: left, rightWhite: right, leftRed: leftRed, rightRed: rightRed,
-    titlePixels: measured?.pixels)
+    page: label, leftWhite: left, rightWhite: right,
+    colors: checkSync ? measuredColors(at: 0) : nil,
+    lower: banded ? measuredColors(at: 2) : nil, titlePixels: measured?.pixels)
   if refreshRate != nil {
     if followsGap, let previous = turn.lastMeasurements {
       diagnostics.compare(previous, current)
@@ -548,6 +573,13 @@ for display in groups.keys.sorted() {
       print(
         "Observed label lag in ms — median \(median.formatted(format)), max \(maximum.formatted(format))."
       )
+    }
+    if banded {
+      let split = captures.filter { $0.split > 0 }
+      let images = split.reduce(0) { $0 + $1.split }
+      print(
+        "Upper and lower page samples disagree in \(images) images across \(split.count) turns.")
+      if !split.isEmpty { failed = true }
     }
     if stale.count + ahead + mixed + wrongSides + missed > 0 { failed = true }
   }
