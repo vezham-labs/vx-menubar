@@ -8,18 +8,25 @@ import Testing
 private final class MonitorSimulation: MonitorWriter {
   enum Step: Equatable {
     case hardware(UInt16)
+    case command(Control, UInt16)
     case gamma(Float)
   }
 
-  var expectedControl = Control.brightness
+  var expectedControl: Control? = .brightness
+  var rejectedControl: Control?
   var steps: [Step] = []
   var reject = false
   var table = GammaTable(red: [0, 1], green: [0, 1], blue: [0, 1])
 
   func set(_ id: UInt32, control: Control, value: UInt16) async -> Bool {
-    #expect(id == kCGNullDirectDisplay && control == expectedControl)
-    steps.append(.hardware(value))
-    return !reject
+    #expect(id == kCGNullDirectDisplay)
+    if let expectedControl {
+      #expect(control == expectedControl)
+      steps.append(.hardware(value))
+    } else {
+      steps.append(.command(control, value))
+    }
+    return !reject && control != rejectedControl
   }
 
   func makeScreen(defaults: UserDefaults) throws -> Screen {
@@ -134,6 +141,66 @@ extension PanelWindowTests {
     } else {
       #expect(monitor.steps == [.hardware(1), .hardware(0), .hardware(1), .hardware(0)])
     }
+  }
+
+  @Test(arguments: [Control.volume, .mute])
+  func nativeMuteRecoversFailedWritesAndRestoresSavedVolume(rejected: Control) async throws {
+    _ = NSApplication.shared
+    let suite = "app.vezham.panel.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let monitor = MonitorSimulation()
+    monitor.expectedControl = nil
+    var levels: [Control: Level] = [
+      .brightness: Level(current: 28, maximum: 100),
+      .contrast: Level(current: 58, maximum: 100),
+      .volume: Level(current: 100, maximum: 100),
+      .mute: Level(current: 1, maximum: 2),
+    ]
+    let screen = try monitor.makeScreen(defaults: defaults)
+    screen.configure(levels)
+    try #require(screen.values[.volume] == 0 && screen.values[.mute] == 1)
+
+    monitor.rejectedControl = rejected
+    screen.change(.volume, 0.25)
+    try await monitor.waitForWrites(screen)
+    let volume = MonitorSimulation.Step.command(.volume, 25)
+    let unmute = MonitorSimulation.Step.command(.mute, 2)
+    #expect(monitor.steps == (rejected == .volume ? [volume] : [volume, unmute]))
+    #expect(screen.problem != nil)
+    #expect(screen.reading(.volume)?.current == (rejected == .volume ? 100 : 25))
+    #expect(screen.values[.volume] == 0 && screen.values[.mute] == 1)
+
+    monitor.steps = []
+    monitor.rejectedControl = nil
+    screen.change(.volume, 0.25)
+    try await monitor.waitForWrites(screen)
+    #expect(monitor.steps == (rejected == .volume ? [volume, unmute] : [unmute]))
+    #expect(screen.problem == nil)
+    #expect(screen.values[.volume] == 0.25 && screen.values[.mute] == 0)
+    screen.change(.mute, 1)
+    try await monitor.waitForWrites(screen)
+    screen.stop()
+
+    // vx-bot/NOTE: A monitor can reset to full volume without mute while Panel is closed.
+    monitor.steps = []
+    let relaunched = try monitor.makeScreen(defaults: defaults)
+    defer { relaunched.stop() }
+    levels[.mute] = Level(current: 2, maximum: 2)
+    relaunched.configure(levels)
+    relaunched.restoreLevels(includeVolume: false)
+    try await monitor.waitForWrites(relaunched)
+    #expect(monitor.steps.isEmpty && relaunched.values[.volume] == 1)
+    relaunched.restoreLevels(includeVolume: true)
+    try await monitor.waitForWrites(relaunched)
+    #expect(monitor.steps == [.command(.mute, 1), volume])
+    #expect(relaunched.values[.volume] == 0 && relaunched.values[.mute] == 1)
+    #expect(relaunched.reading(.volume)?.current == 25)
+
+    relaunched.change(.mute, 0)
+    try await monitor.waitForWrites(relaunched)
+    #expect(monitor.steps == [.command(.mute, 1), volume, unmute])
+    #expect(relaunched.values[.volume] == 0.25 && relaunched.values[.mute] == 0)
   }
 
   @Test(arguments: [false, true])
