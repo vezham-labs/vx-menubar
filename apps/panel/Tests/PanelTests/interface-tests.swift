@@ -61,7 +61,7 @@ import Testing
     try store.save(mini, secret: Channel.makeCode())
     let pool = Connections(store: store) { _, _, _ in }
     let link = LinkModel(defaults: defaults, storage: store, pool: pool, secureInput: { false })
-    link.start()
+    link.start(desktopReady: { true })
     defer { link.shutdown() }
     pool.status(mini.id, true)
     #expect(link.targetMac == nil)

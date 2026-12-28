@@ -32,6 +32,66 @@ private func waitForLink(
   try #require(predicate(), sourceLocation: sourceLocation)
 }
 
+@Test @MainActor func startupRequiresAnUnlockedConsoleDesktop() {
+  var snapshot: [String: Any] = [
+    kCGSessionOnConsoleKey as String: true, kCGSessionLoginDoneKey as String: true,
+  ]
+  #expect(!LinkModel.desktopAvailable(nil, loginWindowActive: false))
+  #expect(!LinkModel.desktopAvailable([:], loginWindowActive: false))
+  #expect(LinkModel.desktopAvailable(snapshot, loginWindowActive: false))
+  #expect(!LinkModel.desktopAvailable(snapshot, loginWindowActive: true))
+  snapshot["CGSSessionScreenIsLocked"] = true
+  #expect(!LinkModel.desktopAvailable(snapshot, loginWindowActive: false))
+  snapshot["CGSSessionScreenIsLocked"] = "unknown"
+  #expect(!LinkModel.desktopAvailable(snapshot, loginWindowActive: false))
+  snapshot["CGSSessionScreenIsLocked"] = false
+  #expect(LinkModel.desktopAvailable(snapshot, loginWindowActive: false))
+  snapshot[kCGSessionLoginDoneKey as String] = false
+  #expect(!LinkModel.desktopAvailable(snapshot, loginWindowActive: false))
+  snapshot[kCGSessionLoginDoneKey as String] = true
+  snapshot[kCGSessionOnConsoleKey as String] = false
+  #expect(!LinkModel.desktopAvailable(snapshot, loginWindowActive: false))
+}
+
+@Test(arguments: ["unlock", "sleep", "manual", "quit"]) @MainActor
+func relaunchWhileLockedDefersSavedPeersUntilDesktopReturns(_ event: String) async throws {
+  let suite = "link.relaunch." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+  let peer = TrustedPeer(id: UUID(), name: "Air", receiving: true, enabled: true)
+  try store.save(peer, secret: Channel.makeCode())
+  var attempts = 0
+  let pool = Connections(store: store) { _, _, _ in attempts += 1 }
+  let link = LinkModel(defaults: defaults, storage: store, pool: pool)
+  var checks = 0
+  defer { link.shutdown() }
+  link.start {
+    checks += 1
+    return checks > 1
+  }
+  link.retry(peer)
+  link.invite()
+  #expect(attempts == 0 && link.state == .idle && link.code.isEmpty)
+  let sleep = NSWorkspace.willSleepNotification
+  if event == "sleep" { link.session(sleep, paused: true) }
+  if event == "manual" { link.setPausedAll(true) }
+  if event == "quit" { link.shutdown() }
+  if event == "quit" {
+    try await Task.sleep(for: .milliseconds(1200))
+    #expect(attempts == 0 && checks == 1)
+    return
+  }
+  try await waitForLink { checks > 1 }
+  if event != "unlock" {
+    #expect(attempts == 0 && link.state == .idle)
+    if event == "sleep" { link.session(sleep, paused: false) }
+    if event == "manual" { link.setPausedAll(false) }
+  }
+  try await waitForLink { attempts == 1 }
+  #expect(link.state == .receiving && link.peers.map(\.id) == [peer.id])
+}
+
 @Test @MainActor func twoMacsWithIndependentOutputs() async throws {
   let suite = "link.outputs." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
@@ -80,12 +140,12 @@ private func waitForLink(
   let local = RemoteLevels(id: "panel", name: "Built-in", brightness: 0.7)
   secondMac.levels = { [local] }
   secondMac.adjust = { _, _, _ in Issue.record("Crossed devices") }
-  mini.start()
-  secondMac.start()
+  mini.start(desktopReady: { true })
+  secondMac.start(desktopReady: { true })
   try await waitForLink {
     ports[first]?.listeningPort != nil && ports[second]?.listeningPort != nil
   }
-  air.start()
+  air.start(desktopReady: { true })
   try await waitForLink { air.remote[first] == [dell, output] && air.remote[second] == [local] }
   #expect(air.online == [first, second])
   #expect(air.availableInput.isEmpty)
@@ -166,7 +226,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   let link = LinkModel(storage: store)
   var attempts = [Channel]()
   link.listen = { channel, _, _ in attempts.append(channel) }
-  link.start()
+  link.start(desktopReady: { true })
   defer { link.shutdown() }
   link.adding = true
   link.receiver = true
@@ -199,7 +259,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   let link = LinkModel(storage: store)
   var listener: Channel?
   link.listen = { channel, _, _ in listener = channel }
-  link.start()
+  link.start(desktopReady: { true })
   defer { link.shutdown() }
   link.receiver = true
   link.allowInput = true
@@ -293,7 +353,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   let pool = Connections(store: store) { _, _, _ in }
   var secure = true
   let link = LinkModel(defaults: defaults, storage: store, pool: pool, secureInput: { secure })
-  link.start()
+  link.start(desktopReady: { true })
   defer { link.shutdown() }
   pool.status(mac.id, true)
   #expect(link.menuStatus.state == .connected)
@@ -381,7 +441,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   let link = LinkModel(
     defaults: defaults, storage: store, pool: pool, secureInput: { secure },
     secureApp: { owner.report })
-  link.start()
+  link.start(desktopReady: { true })
   defer { link.shutdown() }
   pool.status(mac.id, true)
   pool.status(other.id, true)
@@ -452,7 +512,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   try store.save(mac, secret: Channel.makeCode())
   let pool = Connections(store: store) { _, _, _ in }
   let link = LinkModel(defaults: defaults, storage: store, pool: pool, secureInput: { false })
-  link.start()
+  link.start(desktopReady: { true })
   defer { link.shutdown() }
   pool.status(mac.id, true)
   pool.message(mac.id, .inputAllowed(true))
@@ -504,9 +564,9 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
     mini.shutdown()
     air.shutdown()
   }
-  mini.start()
+  mini.start(desktopReady: { true })
   try await waitForLink { listener?.listeningPort != nil }
-  air.start()
+  air.start(desktopReady: { true })
   try await waitForLink { mini.shares[id] != nil && air.shares[id] != nil }
   let sender = try #require(air.shares[id])
   let receiver = try #require(mini.shares[id])
@@ -804,11 +864,11 @@ func shareSaveRetryRetainsDataAfterCollisionOrCancellation(cancelled: Bool) asyn
   var attempts = [UUID]()
   let pool = Connections(store: store) { peer, _, _ in attempts.append(peer.id) }
   let first = LinkModel(defaults: defaults, storage: store, pool: pool)
-  first.start()
+  first.start(desktopReady: { true })
   first.setPausedAll(true)
   first.shutdown()
   let second = LinkModel(defaults: defaults, storage: store, pool: pool)
-  second.start()
+  second.start(desktopReady: { true })
   defer { second.shutdown() }
   #expect(second.pausedAll)
   #expect(attempts == [enabled])
@@ -944,7 +1004,7 @@ private final class DeferredDrop {
   var opened = [UUID: Int]()
   let pool = Connections(store: store) { mac, _, _ in opened[mac.id, default: 0] += 1 }
   let link = LinkModel(defaults: defaults, storage: store, pool: pool)
-  link.start()
+  link.start(desktopReady: { true })
   defer { link.shutdown() }
   #expect(link.directWiFi.isEmpty)
   link.setDirectWiFi(mini, enabled: true)
