@@ -30,6 +30,132 @@ private final class TestLinkTap: LinkInputTap {
 
 @MainActor
 struct InputInterruptionTests {
+  private final class ScrollTrace {
+    private var scroll = ScrollHandoff()
+    var time: UInt64 = 0
+    func returned() { scroll.returned() }
+
+    func route(
+      _ phase: CGScrollPhase? = nil, momentum: CGMomentumScrollPhase = .none,
+      remote: Bool = true
+    ) -> ScrollHandoff.Destination {
+      let packet = ScrollPacket(
+        x: 1, y: -2, phase: Int64(phase?.rawValue ?? 0), momentum: Int64(momentum.rawValue))
+      return scroll.destination(for: packet, at: time, remote: remote)
+    }
+  }
+
+  @Test func remoteLiftRetainsMomentumOnlyInsideTheOriginalDeadline() {
+    for delta: UInt64 in [199_999_999, 200_000_000, 200_000_001] {
+      let trace = ScrollTrace()
+      #expect(trace.route(.ended) == .remote)
+      trace.returned()
+      trace.time = 100_000_000
+      #expect(trace.route(.ended, remote: false) == .discard)
+      trace.time = delta
+      let owner = trace.route(momentum: .begin, remote: false)
+      #expect(owner == (delta < 200_000_000 ? .discard : .local))
+    }
+  }
+
+  @Test func crossingDuringALocalScrollKeepsItsCoastLocalUntilANewGesture() {
+    let trace = ScrollTrace()
+    #expect(trace.route(.began, remote: false) == .local)
+    #expect(trace.route(.changed) == .local)
+    #expect(trace.route(.ended) == .local)
+    #expect(trace.route(momentum: .begin) == .local)
+    #expect(trace.route() == .remote)
+    #expect(trace.route(.mayBegin) == .remote)
+    #expect(trace.route(momentum: .continuous) == .local)
+    #expect(trace.route(.cancelled) == .remote)
+    #expect(trace.route(momentum: .end) == .local)
+    #expect(trace.route(momentum: .begin) == .remote)
+  }
+
+  @Test func oldScrollCannotReachANewSessionOrSwallowANewContact() {
+    let trace = ScrollTrace()
+    #expect(trace.route(.began) == .remote)
+    trace.returned()
+    #expect(trace.route(.changed) == .discard)
+    #expect(trace.route(.ended) == .discard)
+    #expect(trace.route(momentum: .begin) == .discard)
+    trace.time = 500_000_000
+    #expect(trace.route(momentum: .continuous) == .discard)
+    #expect(trace.route(.began) == .remote)
+    #expect(trace.route(momentum: .end) == .discard)
+    #expect(trace.route(.changed) == .remote)
+    #expect(trace.route(.ended) == .remote)
+    #expect(trace.route(momentum: .begin) == .remote)
+  }
+
+  @Test func tentativeContactAndLateMomentumEndKeepTheirOwners() {
+    let trace = ScrollTrace()
+    #expect(trace.route(.began) == .remote)
+    #expect(trace.route(.ended) == .remote)
+    trace.returned()
+    trace.time = 16_666_666
+    #expect(trace.route(.mayBegin, remote: false) == .local)
+    #expect(trace.route(momentum: .begin, remote: false) == .discard)
+    #expect(trace.route(.cancelled, remote: false) == .local)
+    #expect(trace.route(momentum: .continuous, remote: false) == .discard)
+    #expect(trace.route(.began, remote: false) == .local)
+    #expect(trace.route(.ended, remote: false) == .local)
+    trace.time += 16_666_666
+    #expect(trace.route(momentum: .end, remote: false) == .discard)
+    #expect(trace.route(momentum: .begin) == .local)
+  }
+
+  @Test func returningHomeDoesNotScrollTheLocalAppWithRemoteMomentum() async throws {
+    let cursor = ControllerCursor()
+    cursor.foreground = { false }
+    cursor.hide = { .success }
+    cursor.show = { .success }
+    cursor.warp = { _ in .success }
+    let tap = TestLinkTap()
+    let relay = InputRelay(tap: tap, cursor: cursor)
+    relay.secureInput = { false }
+    var sent = [ScrollPacket]()
+    relay.send = { _, message in
+      if case .scroll(let packet) = message { sent.append(packet) }
+    }
+    var peer = TrustedPeer(id: UUID(), name: "Test", receiving: false, enabled: true)
+    peer.input = true
+    relay.configure(routes: [peer], hosts: [], mediaKeys: false)
+    defer { relay.stop() }
+
+    // Use the outer edge even when two displays share an interior seam.
+    let bounds = NSScreen.screens.compactMap { screen -> CGRect? in
+      guard
+        let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
+          as? CGDirectDisplayID
+      else { return nil }
+      return CGDisplayBounds(number)
+    }
+    let right = try #require(bounds.max { $0.maxX < $1.maxX })
+    let move = try #require(CGEvent(source: nil))
+    move.type = .mouseMoved
+    move.flags = []
+    move.location = CGPoint(x: right.maxX - 1, y: right.midY)
+    move.setIntegerValueField(.mouseEventDeltaX, value: 4)
+    try await Task.sleep(for: .milliseconds(520))
+    try #require(tap.filter(.mouseMoved, move) && relay.controlling?.id == peer.id)
+
+    func scroll(_ sample: ScrollPacket) throws -> Bool {
+      let event = try #require(sample.event(source: nil))
+      return tap.filter(.scrollWheel, event)
+    }
+    let coast = ScrollPacket(x: -10, y: 4, momentum: 1)
+    let change = ScrollPacket(x: -4, y: 2, momentum: 2)
+    let end = ScrollPacket(x: 0, y: 0, momentum: 3)
+    #expect(try scroll(coast))
+    relay.returnHome(peer.id, at: 0.5)
+    #expect(try scroll(change))
+    #expect(try scroll(end))
+    #expect(sent == [coast])
+    #expect(try !scroll(ScrollPacket(x: 0, y: 7)))
+    #expect(try !scroll(ScrollPacket(x: 0, y: 1, phase: 1)))
+  }
+
   @Test func timeoutReleasesRemoteStateBeforeRecoveryAndRespectsSecureInput() async {
     let tap = TestLinkTap()
     let id = UUID()

@@ -28,6 +28,74 @@ struct LinkMediaKey {
   }
 }
 
+// Contact and momentum can overlap. Keep each on its original Mac. On
+// return the receiver has already closed both streams, so consume their tails.
+struct ScrollHandoff {
+  enum Destination { case local, remote, discard }
+
+  private struct Stream {
+    var destination: Destination
+    var endedAt: CGEventTimestamp?
+
+    func recent(at time: CGEventTimestamp) -> Destination? {
+      guard let endedAt else { return destination }
+      guard time >= endedAt, Duration.nanoseconds(time - endedAt) < PreviewLift.cutoff
+      else { return nil }
+      return destination
+    }
+  }
+
+  private var contact: Stream?
+  private var coast: Stream?
+  private var pendingLift: Stream?
+
+  mutating func returned() {
+    if contact?.destination == .remote { contact?.destination = .discard }
+    if coast?.destination == .remote { coast?.destination = .discard }
+    if pendingLift?.destination == .remote { pendingLift?.destination = .discard }
+  }
+
+  mutating func destination(for packet: ScrollPacket, at time: CGEventTimestamp, remote: Bool)
+    -> Destination
+  {
+    let here: Destination = remote ? .remote : .local
+    if packet.momentum != 0 {
+      let begin = packet.momentum == Int64(CGMomentumScrollPhase.begin.rawValue)
+      let end = packet.momentum == Int64(CGMomentumScrollPhase.end.rawValue)
+      // An old end can arrive after the next lift. Deliver it to the old
+      // coast and leave the new lift available for its first momentum event.
+      let lifted = pendingLift?.recent(at: time)
+      if coast?.recent(at: time) == nil || (begin && coast?.endedAt != nil)
+        || (!end && lifted != nil)
+      {
+        coast = Stream(destination: lifted ?? here)
+        pendingLift = nil
+      }
+      if end && coast?.endedAt == nil { coast?.endedAt = time }
+      return coast?.destination ?? here
+    }
+
+    // Phase-free mouse wheels always follow the current pointer.
+    guard packet.phase != 0 else { return here }
+    let began = packet.phase == Int64(CGScrollPhase.began.rawValue)
+    if began || packet.phase == Int64(CGScrollPhase.mayBegin.rawValue)
+      || contact?.recent(at: time) == nil
+    {
+      contact = Stream(destination: here)
+      if began && coast?.endedAt == nil { coast?.endedAt = time }
+    }
+    let owner = contact?.destination ?? here
+    if packet.phase == Int64(CGScrollPhase.cancelled.rawValue) {
+      contact = nil
+    } else if packet.phase == Int64(CGScrollPhase.ended.rawValue), contact?.endedAt == nil {
+      contact?.endedAt = time
+      // A tentative touch may start and cancel before momentum arrives.
+      pendingLift = contact
+    }
+    return owner
+  }
+}
+
 @MainActor
 final class InputRelay {
   var send: (UUID, Message) -> Void = { _, _ in }
@@ -61,7 +129,8 @@ final class InputRelay {
   private(set) var pendingInterruption: Task<Void, Never>?
   private let target: RemotePointer
   private let trackpad = NativeGestureSource()
-  private let cursor = ControllerCursor()
+  private let cursor: ControllerCursor
+  private var scroll = ScrollHandoff()
   private var resign: AnyCancellable?
   private var routes = [TrustedPeer]()
   private var hosts = Set<UUID>()
@@ -73,7 +142,11 @@ final class InputRelay {
   private var localFraction = 0.5
   private var lastReturn = ContinuousClock.now
 
-  init(target: RemotePointer = RemotePointer(), tap: any LinkInputTap = EventTap()) {
+  init(
+    target: RemotePointer = RemotePointer(), tap: any LinkInputTap = EventTap(),
+    cursor: ControllerCursor = ControllerCursor()
+  ) {
+    self.cursor = cursor
     self.target = target
     self.tap = tap
     resign = NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)
@@ -155,6 +228,7 @@ final class InputRelay {
       }
     }
     edgeDrop.check(routes)
+    if routes.isEmpty { scroll = ScrollHandoff() }
     self.routes = routes
     self.mediaKeys = mediaKeys
     guard reinstall else { return }
@@ -237,6 +311,7 @@ final class InputRelay {
 
   private func restore(_ fraction: Double) {
     guard let controlling else { return }
+    scroll.returned()
     self.controlling = nil
     let point = controlling.edge.position(fraction, in: sourceBounds, inset: 28)
     if !cursor.release(at: point) {
@@ -342,6 +417,17 @@ final class InputRelay {
 
   private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
     if receiving != nil { return false }
+    if type == .scrollWheel {
+      let id = controlling?.id
+      guard let packet = RemotePointer.scrollPacket(event) else { return id != nil }
+      switch scroll.destination(for: packet, at: event.timestamp, remote: id != nil) {
+      case .local: return false
+      case .discard: return true
+      case .remote:
+        if let id { send(id, .scroll(packet.recordingContactTime(at: event.timestamp))) }
+        return true
+      }
+    }
     let systemKey = type.rawValue == NSEvent.EventType.systemDefined.rawValue
     let localSecure = secureInput()
     if systemKey || type == .keyDown || type == .keyUp || type == .flagsChanged {
@@ -436,10 +522,6 @@ final class InputRelay {
           type == .rightMouseDown || type == .rightMouseUp,
           type == .leftMouseDown || type == .rightMouseDown,
           Int(event.getIntegerValueField(.mouseEventClickState))))
-    case .scrollWheel:
-      if let packet = RemotePointer.scrollPacket(event) {
-        send(id, .scroll(packet.recordingContactTime(at: event.timestamp)))
-      }
     case .keyDown, .keyUp, .flagsChanged:
       if type == .keyDown && checkPauseShortcut(event) { return true }
       let key = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
