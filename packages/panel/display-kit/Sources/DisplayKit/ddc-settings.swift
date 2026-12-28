@@ -126,6 +126,7 @@ public struct Level: Sendable, Equatable {
   public func scaled(_ value: Double) -> UInt16 {
     guard value.isFinite else { return current }
     let clamped = max(0, min(1, value))
+    if curve == 1 { return linearCommand(Float(clamped)) }
     let curved = pow(inverted ? 1 - clamped : clamped, curve)
     return minimum + UInt16((curved * Double(maximum - minimum)).rounded())
   }
@@ -142,8 +143,13 @@ public struct Level: Sendable, Equatable {
     }
     let boundary = Float(scale.threshold)
     let fraction = min(1, (Float(position) - boundary) * (1 / (1 - boundary)))
+    return (linearCommand(fraction), output.software)
+  }
+
+  // vx-bot/REF: MonitorControl rounds linear DDC commands after applying the range in Float.
+  private func linearCommand(_ fraction: Float) -> UInt16 {
     let value = inverted ? 1 - fraction : fraction
     let raw = Float(minimum) + value * Float(maximum - minimum)
-    return (UInt16(raw.rounded()), output.software)
+    return UInt16(raw.rounded())
   }
 }

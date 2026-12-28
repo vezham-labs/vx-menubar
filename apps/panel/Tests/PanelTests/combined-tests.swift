@@ -143,6 +143,32 @@ extension PanelWindowTests {
     }
   }
 
+  @Test
+  func contrastPreservesMuteAndVolumeRoundsBeforeUnmuting() async throws {
+    _ = NSApplication.shared
+    let suite = "app.vezham.panel.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let monitor = MonitorSimulation()
+    monitor.expectedControl = nil
+    let screen = try monitor.makeScreen(defaults: defaults)
+    defer { screen.stop() }
+    screen.configure([
+      .brightness: Level(current: 28, maximum: 100),
+      .contrast: Level(current: 58, maximum: 100),
+      .volume: Level(current: 100, maximum: 100),
+      .mute: Level(current: 1, maximum: 2),
+    ])
+
+    screen.change(.contrast, 0.265)
+    try await monitor.waitForWrites(screen)
+    #expect(monitor.steps == [.command(.contrast, 26)])
+    #expect(screen.values[.mute] == 1)
+    screen.change(.volume, 0.145)
+    try await monitor.waitForWrites(screen)
+    #expect(monitor.steps == [.command(.contrast, 26), .command(.volume, 15), .command(.mute, 2)])
+  }
+
   @Test(arguments: [Control.volume, .mute])
   func nativeMuteRecoversFailedWritesAndRestoresSavedVolume(rejected: Control) async throws {
     _ = NSApplication.shared

@@ -155,6 +155,27 @@ private func singleControl(_ control: Control) -> DDCSettings {
   #expect(bus.writes == [0x13, 0x13, 0x6B, 0x6B])
 }
 
+@Test(arguments: [Control.contrast, .volume])
+func linearControlCommandsMatchMonitorControlAtHalfSteps(_ control: Control) throws {
+  // vx-bot/REF: MonitorControl 7cfe645 OtherDisplay.convValueToDDC with a linear curve.
+  var profile = DDCControlSettings()
+  let standard = try #require(
+    Level(current: 50, reportedMaximum: 100, control: control, profile: profile))
+  #expect(standard.scaled(0.145) == 15)
+  #expect(standard.scaled(0.265) == 26)
+  #expect(standard.scaled(0.285) == 29)
+
+  profile.inverted = true
+  profile.minimum = 10
+  profile.maximum = 90
+  let calibrated = try #require(
+    Level(current: 50, reportedMaximum: 100, control: control, profile: profile))
+  #expect(calibrated.scaled(0.64375) == 39)
+  #expect(calibrated.scaled(0.75625) == 29)
+  #expect(calibrated.scaled(-1) == 90)
+  #expect(calibrated.scaled(2) == 10)
+}
+
 @Test(arguments: [Control.brightness, .contrast, .volume])
 func calibratedCommandsRoundTripRawSteps(_ control: Control) throws {
   var profile = DDCControlSettings()
