@@ -63,6 +63,42 @@ import Testing
     if !pinch { #expect(events[6].timestamp >= events[5].timestamp + 8_000_000) }
   }
 
+  @Test(arguments: [-0.125, 0.125])
+  func followingRotationPreservesEachFlushedZoomFactor(_ second: Double) async throws {
+    var output = [CGEvent]()
+    let receiver = NativeGestureReceiver(
+      pinchInterval: .milliseconds(8), rotationInterval: .milliseconds(8), isPreview: { false },
+      deliver: { output.append($0) })
+    func pinch(_ phase: Int64, _ value: Double = 0) throws {
+      let event = makeTestGesture(kind: 8, phase: phase)
+      event.setDoubleValueField(CGEventField(rawValue: 113)!, value: value)
+      let gesture = try #require(NativeGestureSource().capture(event))
+      #expect(receiver.receive(gesture, at: .zero))
+    }
+    try pinch(1)
+    try await Task.sleep(for: .milliseconds(20))
+    try pinch(2, 0.125)
+    try pinch(2, second)
+    try pinch(4)
+    for gesture in try [packet(1), packet(2, 5), packet(2, -5), packet(4)] {
+      #expect(receiver.receive(gesture, at: .zero))
+    }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while output.count < 8, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(output.count == 8)
+    let events = output.compactMap { NSEvent(cgEvent: $0) }
+    #expect(events.prefix(4).map(\.phase) == [.began, .changed, .changed, .ended])
+    let factors = events.prefix(4).map { Double($0.magnification) }
+    #expect(factors == [0, 0.125, second, 0])
+    #expect(events.suffix(4).map(\.rotation) == [0, 5, -5, 0])
+    #expect(output[2].timestamp >= output[1].timestamp + 8_000_000)
+    #expect(output[3].timestamp >= output[2].timestamp + 8_000_000)
+    #expect(output[6].timestamp >= output[5].timestamp + 8_000_000)
+    #expect(output[6].timestamp >= output[4].timestamp + 16_000_000)
+  }
+
   @Test func exitDuringFollowingRotationCancelsOnlyTheNewMotion() throws {
     var events = [CGEvent]()
     let receiver = NativeGestureReceiver(rotationInterval: .seconds(10)) { events.append($0) }

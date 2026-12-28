@@ -3,11 +3,12 @@ import Dispatch
 
 @MainActor
 final class RotationDelivery {
-  // vx-bot/NOTE: AppKit adds adjacent rotation changes before dispatch. A Wi-Fi
-  // burst can therefore turn a reversal into a single zero-degree event.
+  // vx-bot/NOTE: AppKit adds adjacent changes before dispatch. This can erase
+  // a rotation reversal or turn two relative zoom factors into a sum.
   private struct Sample {
     let event: CGEvent
-    let angle: Double?
+    let delta: Double?
+    let pinch: Bool
   }
 
   private let interval: Duration
@@ -23,12 +24,21 @@ final class RotationDelivery {
     self.deliver = deliver
   }
 
-  func receive(_ event: CGEvent, change: Double?) {
+  func receive(_ event: CGEvent, change: Double?, pinch: Bool = false) {
     // vx-bot/NOTE: Allow room for the end and next begin in one read.
     // Bound both the number of delayed changes and the total events.
-    let sample = Sample(event: event, angle: change)
-    if pending.count >= 8 || (change != nil && pending.count(where: { $0.angle != nil }) >= 4) {
-      finish()
+    let sample = Sample(event: event, delta: change, pinch: pinch)
+    while pending.count >= 8 || (change != nil && pending.count(where: { $0.delta != nil }) >= 4) {
+      // vx-bot/NOTE: A third gesture can fill the queue. Make just enough
+      // room so its arrival doesn't collapse every earlier reversal.
+      timer?.cancel()
+      timer = nil
+      post(pending.removeFirst())
+    }
+    if !pinch, pending.first?.pinch == true, pending.last?.pinch == true {
+      // vx-bot/NOTE: The rotation forced an early pinch flush. Give AppKit
+      // two frames to consume the previous factor only at this boundary.
+      next = max(next, .now.advanced(by: interval * 2))
     }
     if pending.isEmpty && !needsSpacing(sample) {
       post(sample)
@@ -38,17 +48,13 @@ final class RotationDelivery {
     drain()
   }
 
-  func forwardPinch(_ event: CGEvent) {
-    if pending.isEmpty {
-      deliver(event)
-    } else {
-      receive(event, change: nil)
-    }
-  }
-
   private func needsSpacing(_ sample: Sample) -> Bool {
-    guard let angle = sample.angle else { return false }
-    return previous * angle < 0 && ContinuousClock.now < next
+    guard previous != 0, ContinuousClock.now < next else { return false }
+    // vx-bot/NOTE: When a rotation flushes a pinch, preserve both factors
+    // and give the queued end its own slot before the next gesture starts.
+    if sample.pinch { return sample.delta != nil || pending.count > 1 }
+    guard let delta = sample.delta else { return false }
+    return previous * delta < 0
   }
 
   private func drain() {
@@ -71,18 +77,24 @@ final class RotationDelivery {
   private func post(_ sample: Sample) {
     sample.event.timestamp = DispatchTime.now().uptimeNanoseconds
     deliver(sample.event)
-    if !started {
+    if !started && !sample.pinch {
       // vx-bot/NOTE: The first dispatch into a fresh AppKit process can take
       // several frames. Reserve that time once, only for an early reversal.
       started = true
       next = .now.advanced(by: interval * 3)
+    } else if !sample.pinch, sample.delta == nil, let motion = pending.first,
+      !motion.pinch, motion.delta != nil
+    {
+      // vx-bot/NOTE: AppKit may still be dispatching the previous pinch
+      // when the next rotation is already queued. Only its reversal waits.
+      next = max(next, .now.advanced(by: interval * 2))
     }
-    guard let angle = sample.angle else {
+    guard let delta = sample.delta else {
       previous = 0
       return
     }
-    if angle != 0 {
-      previous = angle
+    if delta != 0 {
+      previous = delta
       // vx-bot/NOTE: The first Quartz post can block. Start the interval
       // after handing off the change so that delay cannot consume it.
       next = max(next, .now.advanced(by: interval))
@@ -95,7 +107,7 @@ final class RotationDelivery {
     // vx-bot/NOTE: Drop only the active gesture's tail. Its predecessor
     // may have ended in the same network read and still needs both changes.
     if discardMotion {
-      while pending.last?.angle != nil { pending.removeLast() }
+      while pending.last?.delta != nil { pending.removeLast() }
     }
     while !pending.isEmpty { post(pending.removeFirst()) }
     previous = 0

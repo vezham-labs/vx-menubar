@@ -123,8 +123,11 @@ final class NativeGestureReceiver {
     self.deliver = deliver
     let rotation = RotationDelivery(interval: rotationInterval, deliver: deliver)
     self.rotation = rotation
-    self.pinch = PinchDelivery(
-      interval: pinchInterval, isPreview: isPreview, deliver: rotation.forwardPinch)
+    self.pinch = PinchDelivery(interval: pinchInterval, isPreview: isPreview) { event in
+      let moving = event.getIntegerValueField(GestureStream.phase) == 2
+      let delta = moving ? event.getDoubleValueField(GestureStream.zoom) : nil
+      rotation.receive(event, change: delta, pinch: true)
+    }
   }
 
   func scroll(
@@ -216,7 +219,7 @@ final class NativeGestureReceiver {
   }
 
   func cancel(at point: CGPoint) {
-    rotation.finish(discardMotion: active[.rotate] != nil)
+    rotation.finish(discardMotion: active[.rotate] != nil || active[.magnify] != nil)
     pages.cancel()
     timeout?.cancel()
     timeout = nil
