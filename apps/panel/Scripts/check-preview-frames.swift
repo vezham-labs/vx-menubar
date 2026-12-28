@@ -132,8 +132,12 @@ struct Turn {
   }
 }
 
-func invalid(_ reason: String) -> Never {
+func reportIncomplete(_ reason: String) {
   FileHandle.standardError.write(Data("Incomplete capture — \(reason)\n".utf8))
+}
+
+func invalid(_ reason: String) -> Never {
+  reportIncomplete(reason)
   exit(2)
 }
 
@@ -557,10 +561,12 @@ if gaps > 0 {
     "Measurements at gap endpoints — \(diagnostics.matching) matching, "
       + "\(diagnostics.differing) differing, \(idleEndpoints) with an idle endpoint. "
       + "Matching measurements cannot rule out changes during a gap.")
-  invalid("Refresh timeline has \(gaps) gaps")
+  reportIncomplete("Refresh timeline has \(gaps) gaps")
 }
 let shortfalls = turns.values.filter { $0.cadenceShortfall }.count
 if shortfalls > 0 {
-  invalid("Cumulative timing drift reached a nominal refresh in \(shortfalls) turn(s)")
+  reportIncomplete("Cumulative timing drift reached a nominal refresh in \(shortfalls) turn(s)")
 }
-exit(failed ? 1 : 0)
+// A missed refresh leaves part of the turn unknown. It cannot undo a visible failure.
+if failed { exit(1) }
+if gaps > 0 || shortfalls > 0 { exit(2) }
