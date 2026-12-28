@@ -1409,6 +1409,43 @@ import Testing
     }
   }
 
+  @Test(arguments: [149, 150, 199, 200])
+  func discreteSwipeSharesTheOriginalLiftDeadline(_ delay: Int) async throws {
+    let packet = try nativeSwipe(4)
+    let pan = [ScrollPacket(x: -100, y: 0, phase: 1), ScrollPacket(x: 0, y: 0, phase: 4)]
+    for fits in [false, true] {
+      for resolved in [false, true] {
+        var time = start
+        var selections = [PreviewSwipe.Direction?]()
+        var discrete = 0
+        var scrolls = [ScrollPacket]()
+        let pages = PreviewPageTurn(
+          now: { time }, active: { 12 }, previewAt: { _ in 12 },
+          navigation: { _, _ in
+            guard fits else { return .scroll }
+            return .spread { direction, _ in
+              selections.append(direction)
+              return true
+            }
+          })
+        let receiver = NativeGestureReceiver(
+          pages: pages, isPreview: { true }, deliver: { _ in discrete += 1 })
+        for sample in pan { receiver.scroll(sample, at: point) { scrolls.append($0) } }
+        if resolved { await pages.pending?.value }
+        time += .milliseconds(delay)
+        receiver.receive(packet, at: point)
+        await pages.pending?.value
+
+        // At the cutoff a new standalone swipe is independent. An unfinished
+        // layout must still discard its expired scroll without posting it.
+        let accepted = resolved || delay < 200
+        #expect(scrolls == (!fits && accepted ? pan : []))
+        #expect(selections == (fits && accepted ? [.next] : []))
+        #expect(discrete == (delay == 200 ? 1 : 0))
+      }
+    }
+  }
+
   @Test(arguments: [false, true])
   func scrollOverAnotherAppBypassesForegroundPreview(vertical: Bool) async {
     for drift: CGFloat in [5, 6] {

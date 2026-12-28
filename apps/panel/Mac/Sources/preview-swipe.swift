@@ -756,7 +756,9 @@ final class PreviewPageTurn {
 
   func accompaniesScroll() -> Bool {
     guard let contact, targetsPreview(contact) else { return false }
-    return contact.finished.map { now() - $0 < .milliseconds(150) } ?? true
+    // A matching discrete swipe can arrive in a later Link read, even
+    // while Preview is still resolving the original scroll after lift.
+    return contact.lift.allowsTurn(at: now())
   }
 
   private(set) var dwell: Task<Void, Never>?
