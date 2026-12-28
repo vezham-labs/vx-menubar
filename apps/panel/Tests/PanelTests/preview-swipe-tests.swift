@@ -441,8 +441,11 @@ import Testing
     #expect(events.map { $0.deltaY } == [-1, 1])
   }
 
-  private func nativeSwipe(_ direction: Int64) throws -> NativeGesture {
+  private func nativeSwipe(_ direction: Int64, at timestamp: CGEventTimestamp? = nil) throws
+    -> NativeGesture
+  {
     let event = makeTestGesture(kind: 16, phase: 1)
+    if let timestamp { event.timestamp = timestamp }
     event.setIntegerValueField(CGEventField(rawValue: 115)!, value: direction)
     return try #require(NativeGestureSource().capture(event))
   }
@@ -1405,6 +1408,38 @@ import Testing
         await pages.pending?.value
         if !during { receiver.receive(packet, at: point) }
         #expect(output.count == (fits ? 1 : 0))
+      }
+    }
+  }
+
+  @Test(arguments: [0, 175, 305])
+  func swipePairingUsesSenderTimeWithoutExtendingTheLocalDeadline(_ arrival: Int) async throws {
+    let lift: CGEventTimestamp = 42_000_000_000
+    for delta: UInt64 in [0, 170_000_000, 199_999_999, 200_000_000, 230_000_000] {
+      for resolved in [false, true] {
+        var time = start
+        var selections = 0
+        var discrete = 0
+        let pages = PreviewPageTurn(
+          now: { time }, active: { 12 }, previewAt: { _ in 12 },
+          navigation: { _, _ in
+            .spread { _, _ in
+              selections += 1
+              return true
+            }
+          })
+        let receiver = NativeGestureReceiver(
+          pages: pages, isPreview: { true }, deliver: { _ in discrete += 1 })
+        receiver.scroll(.init(x: -98, y: 0, phase: 1), at: point)
+        let end = ScrollPacket(x: 0, y: 0, phase: 4)
+        receiver.scroll(end.recordingLift(at: lift), at: point)
+        if resolved { await pages.pending?.value }
+        time += .milliseconds(arrival)
+        receiver.scroll(end.recordingLift(at: lift + 50_000_000), at: point)
+        receiver.receive(try nativeSwipe(4, at: lift + delta), at: point)
+        await pages.pending?.value
+        #expect(selections == (resolved || arrival < 200 ? 1 : 0))
+        #expect(discrete == (delta >= 200_000_000 ? 1 : 0))
       }
     }
   }

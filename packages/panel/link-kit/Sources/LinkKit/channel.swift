@@ -33,6 +33,19 @@ public struct ScrollPacket: Codable, Equatable, Sendable {
   public let y: Int
   public let phase: Int64
   public let momentum: Int64
+  public private(set) var liftTimestamp: CGEventTimestamp?
+
+  // Gesture archives already carry their original Quartz timestamp.
+  // Only the matching end of a scroll needs a timestamp on the wire.
+  public func recordingLift(at timestamp: CGEventTimestamp) -> Self {
+    guard timestamp > 0,
+      phase == Int64(CGScrollPhase.ended.rawValue)
+        || phase == Int64(CGScrollPhase.cancelled.rawValue)
+    else { return self }
+    var result = self
+    result.liftTimestamp = timestamp
+    return result
+  }
 
   public init(x: Int, y: Int, phase: Int64 = 0, momentum: Int64 = 0) {
     self.x = x

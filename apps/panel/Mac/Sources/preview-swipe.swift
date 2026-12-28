@@ -94,6 +94,7 @@ struct PreviewSwipe {
 // The AX actor can still be checking the destination when the contact
 // lifts on the main actor. Both must use the same first lift.
 final class PreviewLift: Sendable {
+  static let cutoff = Duration.milliseconds(200)
   private let first = Mutex<ContinuousClock.Instant?>(nil)
 
   var time: ContinuousClock.Instant? { first.withLock { $0 } }
@@ -103,7 +104,7 @@ final class PreviewLift: Sendable {
   }
 
   func allowsTurn(at now: ContinuousClock.Instant) -> Bool {
-    time.map { now - $0 < .milliseconds(200) } ?? true
+    time.map { now - $0 < Self.cutoff } ?? true
   }
 }
 
@@ -154,6 +155,7 @@ final class PreviewPageTurn {
     }
     var background = false
     let lift = PreviewLift()
+    var sourceLift: CGEventTimestamp?
     var finished: ContinuousClock.Instant? { lift.time }
     enum Axis { case horizontal, vertical }
     var axis: Axis?
@@ -409,6 +411,7 @@ final class PreviewPageTurn {
         && packet.phase != Int64(CGScrollPhase.changed.rawValue)
       {
         contact.lift.record(at: time)
+        contact.sourceLift = packet.liftTimestamp
         if packet.phase == Int64(CGScrollPhase.ended.rawValue), !contact.background,
           contact.direction == nil, contact.requested == nil, contact.axis != nil
         {
@@ -754,10 +757,14 @@ final class PreviewPageTurn {
     }
   }
 
-  func accompaniesScroll() -> Bool {
+  func accompaniesScroll(at timestamp: CGEventTimestamp) -> Bool {
     guard let contact, targetsPreview(contact) else { return false }
-    // A matching discrete swipe can arrive in a later Link read, even
-    // while Preview is still resolving the original scroll after lift.
+    // Compare events on the sender's clock. Wi-Fi can stretch a companion
+    // swipe past the cutoff or deliver two independent events in one read.
+    // The local deadline for page actions always uses the first received lift.
+    if let lift = contact.sourceLift, lift > 0, timestamp >= lift {
+      return Duration.nanoseconds(timestamp - lift) < PreviewLift.cutoff
+    }
     return contact.lift.allowsTurn(at: now())
   }
 

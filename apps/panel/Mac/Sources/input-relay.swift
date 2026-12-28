@@ -429,7 +429,7 @@ final class InputRelay {
           Int(event.getIntegerValueField(.mouseEventClickState))))
     case .scrollWheel:
       if let packet = RemotePointer.scrollPacket(event) {
-        send(id, .scroll(packet))
+        send(id, .scroll(packet.recordingLift(at: event.timestamp)))
       }
     case .keyDown, .keyUp, .flagsChanged:
       if type == .keyDown && checkPauseShortcut(event) { return true }
