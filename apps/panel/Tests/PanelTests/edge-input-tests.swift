@@ -202,11 +202,13 @@ func verticalReturnIgnoresDraggingAndLateralMotion(_ edge: Edge) {
   }
 }
 
-@Test func interruptedSwipesCancelAndMomentumEndsOnlyOnce() {
+@Test func interruptionsCancelTentativeTouchesAndEndActiveScrollsOnce() {
   let cancel = ScrollPacket(x: 0, y: 0, phase: 8)
+  let lift = ScrollPacket(x: 0, y: 0, phase: 4)
   let end = ScrollPacket(x: 0, y: 0, momentum: 3)
-  for phase: Int64 in [128, 1, 2] {
-    #expect(ScrollPacket(x: 0, y: 0, phase: phase).interruption == cancel)
+  #expect(ScrollPacket(x: 0, y: 0, phase: 128).interruption == cancel)
+  for phase: Int64 in [1, 2] {
+    #expect(ScrollPacket(x: -3, y: 7, phase: phase).interruption == lift)
   }
   for momentum: Int64 in [1, 2] {
     #expect(ScrollPacket(x: 0, y: 0, momentum: momentum).interruption == end)
@@ -253,6 +255,32 @@ func completedPanKeepsLateMotionWithoutReopeningTheContact(vertical: Bool) {
       + pan)
 }
 
+@MainActor @Test(arguments: [true, false])
+func interruptedPanEndsBeforeReentryAndPreservesExplicitCancellation(vertical: Bool) {
+  var delivered = [ScrollPacket]()
+  let pointer = RemotePointer(
+    gestures: NativeGestureReceiver(
+      pages: PreviewPageTurn(active: { nil }, previewAt: { _ in nil }), deliver: { _ in }),
+    bounds: { remoteArea },
+    post: { if let sample = RemotePointer.scrollPacket($0) { delivered.append(sample) } })
+  let begin = ScrollPacket(x: vertical ? 0 : 21, y: vertical ? -21 : 0, phase: 1)
+  let change = ScrollPacket(x: vertical ? 0 : 14, y: vertical ? -14 : 0, phase: 2)
+  let lift = ScrollPacket(x: 0, y: 0, phase: 4)
+  let cancel = ScrollPacket(x: 0, y: 0, phase: 8)
+  for current in [[begin], [begin, change]] {
+    delivered.removeAll()
+    pointer.enter(at: 0.5, from: .full)
+    for sample in current { pointer.scroll(sample) }
+    pointer.release()
+    pointer.release()
+    pointer.enter(at: 0.5, from: .full)
+    pointer.scroll(begin)
+    pointer.scroll(cancel)
+    pointer.release()
+    #expect(delivered == current + [lift, begin, cancel])
+  }
+}
+
 @MainActor @Test
 func repeatedMomentumMarkersKeepMovementAndEndExactlyOnce() {
   let start = ScrollPacket(x: -4, y: 3, momentum: 1)
@@ -290,11 +318,10 @@ func newPanClosesPriorMomentumWithoutLosingItsOwnLift(tentative: Bool) {
   let begin = ScrollPacket(x: 2, y: 0, phase: 1)
   let change = ScrollPacket(x: 15, y: 0, phase: 2)
   let lift = ScrollPacket(x: 0, y: 0, phase: 4)
-  let cancel = ScrollPacket(x: 0, y: 0, phase: 8)
   let prior = tentative ? [coast, tail, possible] : [coast, tail]
   let expected = prior + [stop, begin, change]
   #expect(deliveredScroll(prior + [begin, stop, change, lift]) == expected + [lift])
-  #expect(deliveredScroll(prior + [begin, stop, change]) == expected + [cancel])
+  #expect(deliveredScroll(prior + [begin, stop, change]) == expected + [lift])
   #expect(deliveredScroll(prior + [begin, change, lift]) == expected + [lift])
   let late = ScrollPacket(x: -3, y: -5)
   let next = [change, lift, coast, tail, stop]
@@ -625,8 +652,9 @@ func tentativeContactAndMomentumCanFinishIndependently() {
       .mouseMoved, .keyDown, .leftMouseDown, .scrollWheel, .scrollWheel, .leftMouseUp, .keyUp,
     ])
   #expect(
-    outputs.last(where: { $0.type == .scrollWheel })?.getIntegerValueField(
-      .scrollWheelEventScrollPhase) == 8)
+    outputs.compactMap(RemotePointer.scrollPacket) == [
+      ScrollPacket(x: 11, y: 0, phase: 1), ScrollPacket(x: 0, y: 0, phase: 4),
+    ])
 }
 
 @Test @MainActor func protectedKeysStayLocalAndRemoteOnlyLocksDoNotTypeLocally() {

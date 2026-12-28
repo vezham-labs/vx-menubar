@@ -267,8 +267,15 @@ extension ScrollPacket {
   }
 
   var interruption: ScrollPacket? {
-    if [CGScrollPhase.mayBegin, .began, .changed].contains(where: { phase == Int64($0.rawValue) }) {
+    if phase == Int64(CGScrollPhase.mayBegin.rawValue) {
       return ScrollPacket(x: 0, y: 0, phase: Int64(CGScrollPhase.cancelled.rawValue))
+    }
+    // AppKit can synthesize an end with the next swipe's first delta if
+    // an active pan is cancelled on return. Close it here with no movement.
+    if phase == Int64(CGScrollPhase.began.rawValue)
+      || phase == Int64(CGScrollPhase.changed.rawValue)
+    {
+      return ScrollPacket(x: 0, y: 0, phase: Int64(CGScrollPhase.ended.rawValue))
     }
     if momentum == Int64(CGMomentumScrollPhase.begin.rawValue)
       || momentum == Int64(CGMomentumScrollPhase.continuous.rawValue)
@@ -468,7 +475,7 @@ final class RemotePointer {
   private func finishScroll(at point: CGPoint, flags: CGEventFlags) {
     guard active else { return }
     if let end = lastMomentum?.interruption { postScroll(end, at: point, flags: flags) }
-    if let cancel = lastContact?.interruption { postScroll(cancel, at: point, flags: flags) }
+    if let end = lastContact?.interruption { postScroll(end, at: point, flags: flags) }
   }
 
   private func postScroll(_ sample: ScrollPacket, at point: CGPoint, flags: CGEventFlags) {
