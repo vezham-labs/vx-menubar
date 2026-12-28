@@ -1208,6 +1208,23 @@ No sampled page patch went white. In the third router turn with three buffers, b
 
 Those four runs requested standby on entry but omitted the [250 ms receiver poll](Mac/Sources/link-model.swift). A separate run repeated the readiness check and introduced 2.15 s pauses between turns. All seven completed turns acquired a transition token before the Air locked. The focus guard stopped the run and no complete recording was produced. A token alone cannot prove the counter was covered. The cause of the mismatch, uninterrupted capture and physical trackpad behavior remain open.
 
+##### Delayed readiness checks on 28 December 2026
+
+We repeated the test with a generated 28-page PDF on the Air. VEZHAM-1021 sent generated horizontal and vertical events through Link over the router and direct Wi-Fi. Each run alternated between 22 and 24 eight times per route. We suspended the normal receiver poll for 2.15 seconds before turns 3, 4, 7 and 8 on each route. The receiver used the app's Swift test build with both Preview options enabled in the test process. The 200 ms limit from the first lift stayed in force.
+
+| Receiver and recorder                                                  | Correct turns | Holds | Visible counter mismatches | Spread changes with a 60 Hz gap |
+| ---------------------------------------------------------------------- | ------------: | ----: | -------------------------: | ------------------------------: |
+| Original, two Retina streams                                           |         16/16 |  8/16 |            6 of 440 images |                           15/16 |
+| Two readiness checks, same recorder                                    |         16/16 | 16/16 |            0 of 477 images |                           13/16 |
+| Two readiness checks, one nominal stream and a two-buffer Metal marker |         16/16 | 16/16 |            0 of 575 images |                           12/16 |
+| Two readiness checks, independent timing process                       |         16/16 | 16/16 |            0 of 475 images |                           14/16 |
+
+The paired streams sampled Preview alone and the visible result including the temporary hold. We matched each counter against calibrated digits and sampled both page patches. In the original run Preview's counter disagreed with the spread in 21 images. Six discrepancies remained visible on turns 3, 7 and 8 on each route. With the new checks we found 11 underlying discrepancies on the router and 10 on direct Wi-Fi. All 21 had a correct visible image at the same display timestamp. No visible sample in these runs showed a white page.
+
+These are completed recordings. Two retests stopped on missed turns under load. Staging took 177 ms and 105 ms on those turns. We minimized the two Screen Sharing viewers and repeated the tests after the load fell. Another run with Metal and a display link in the receiver process missed turn seven when staging took 215 ms. It had 180 clean visible samples from its first six turns. We excluded these incomplete runs from the table.
+
+The three completed retests still had gaps during 39 of 48 counter changes. The longest interval between captured updates at a counter change was 50 ms. Explicit capture intervals, different marker buffer counts and moving the marker to its own process did not establish continuous coverage. Low Power Mode stayed on. No frames were interpolated. Physical trackpad input and the missing intervals remain unverified. We restored Preview's Continuous Scroll view, original window bounds and both Screen Sharing viewers.
+
 ##### Live Preview on the unlocked Air on 28 December 2026
 
 VEZHAM-1021 sent generated horizontal and vertical scrolls with momentum to the Air’s test receiver compiled from `deaaea18`. The receiver used both Preview options for this process only. Each run alternated 22 → 24 and 24 → 22 four times in a generated 28-page Two Pages document. ScreenCaptureKit observed the counter and two page patches together. The native checker calibrated against pages 10 through 27.
