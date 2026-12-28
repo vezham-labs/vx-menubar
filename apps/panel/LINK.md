@@ -1536,6 +1536,35 @@ In a separate test we compared the Air’s default [Network.framework service cl
 
 Times are in milliseconds. Responsive data had the lowest maximum in the first block of eight connections and the highest maximum in the second. Neither change reliably reduced delays during normal use. We kept the default service class.
 
+#### Simultaneous Wi-Fi measurements on 28 December 2026
+
+The Air used the saved VEZHAM-1021 Rex profile for two tests. Temporary LinkKit processes echoed generated movement messages without posting input. The installed apps, their settings and the saved pairing were unchanged. We verified the sockets on `en0` and `awdl0` with `nettop`. All timings here are round trips on the Air’s clock, from just before sending to the matching reply. They exclude setup, physical movement and rendering.
+
+**Separate echoes.** With the Air unlocked, we opened two authenticated connections. Each run had twelve blocks of 480 movements at a target of 120 per second. We used router only (L), direct only (D) or both connections (B), in the orders `LBDDBLBLDLDB` and `BDLDLBBLDDLB`. Both sockets stayed open. In B blocks we alternated which sent first and recorded both replies. All 15,360 replies arrived in order on their respective sockets.
+
+| Replies counted  | Samples | Median ms | p95 ms | p99 ms | Max ms | Over 50 ms |
+| ---------------- | ------: | --------: | -----: | -----: | -----: | ---------: |
+| Router alone     |   3,840 |      9.54 |  74.52 | 114.57 | 225.48 |        333 |
+| Direct alone     |   3,840 |      5.24 |  36.78 | 267.89 | 368.99 |        179 |
+| Router in B      |   3,840 |      8.35 |  61.46 |  99.41 | 147.37 |        244 |
+| Direct in B      |   3,840 |      5.78 | 145.72 | 279.51 | 339.04 |        366 |
+| First reply in B |   3,840 |      5.77 |  17.04 |  33.76 |  82.32 |         11 |
+
+Taking the earlier echo gives an optimistic estimate. An actual receiver has to preserve order across both paths, including any click or key event preceding a movement. A replay of the paired replies accepted only the next movement in order, always taking the first movement of each block from the direct path. That raised the count over 50 ms from 11 to 51.
+
+**Ordered prototype.** In a separate test the Air was locked. The temporary receiver used a direct stream carrying every message. A second encrypted connection could carry copies of consecutive movements. The receiver accepted only the next sequence number and suppressed its later duplicate. Click, key and scroll markers stayed on the direct stream, along with the first movement after each marker group.
+
+We alternated copies on and off across twelve 480-movement blocks, then inverted the order on a new connection. Both directions delivered all 11,520 movements and all 120 markers exactly once in order. The Air received 409 movements first through the second connection. We split out the first two seconds after observing that the last delayed request began 1.82 seconds into a run.
+
+| Time from first movement | Copies | Samples | Median ms | p95 ms | Max ms | Over 50 ms |
+| ------------------------ | ------ | ------: | --------: | -----: | -----: | ---------: |
+| First 2 s                | Off    |     240 |      5.63 | 409.91 | 508.90 |         67 |
+| First 2 s                | On     |     240 |     55.31 | 317.43 | 408.60 |        124 |
+| After 2 s                | Off    |   5,520 |      5.18 |   8.56 |  49.97 |          0 |
+| After 2 s                | On     |   5,520 |      5.35 |   9.42 |  34.98 |          0 |
+
+Each mode had just one startup interval. All 191 delays above 50 ms occurred in those intervals. The unlocked test also had late spikes, so this finding cannot be generalized across sessions. The extra connection did not consistently improve the ordered result. Panel keeps the single connection and does not delay input at startup. A physical trackpad comparison with Universal Control remains open.
+
 ### Physical checks
 
 Use a physical trackpad and watch both screens. Record any unsupported gesture or local action, including the app and macOS version. A decoded event alone cannot demonstrate that a remote app or the Dock accepted it.
