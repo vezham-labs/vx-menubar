@@ -264,6 +264,7 @@ final class PreviewTransition: PreviewTransitioning {
   private var firstRefresh: ContinuousClock.Instant?
   private static let checkInterval = Duration.milliseconds(45)
   private static let preloadLifetime = Duration.milliseconds(250)
+  private var standbyWindow: CGWindowID?
   private var showing: Target?
   private var preparing: Target?
   private var preparingNotBefore: UInt64 = 0
@@ -409,6 +410,9 @@ final class PreviewTransition: PreviewTransitioning {
     if let feed, feed.window == id, feed.pid == t.pid, feed.frame == t.frame {
       armExpiry(for: t, id: id)
       feed.frames.checkSelection(t.selection)
+      if standbyWindow == nil, t.selection != nil {
+        prepareWindow(for: t, feed: feed)
+      }
       if setup == nil, refresh == nil, UserDefaults.standard.bool(forKey: Self.readyKey),
         feed.frames.claimRecovery()
       {
@@ -520,11 +524,8 @@ final class PreviewTransition: PreviewTransitioning {
       // first swipe need not pay for the AppKit window on the lift path.
       if initial.selection != nil {
         Task { [weak self, weak stream] in
-          guard let self, let stream, self.feed?.stream === stream, self.showing == nil,
-            Self.enabled, UserDefaults.standard.bool(forKey: Self.readyKey),
-            PreviewPage.active == t.pid
-          else { return }
-          Self.prepareStandbyPanel(self.panel, frame: layout.window)
+          guard let self, let stream, let feed = self.feed, feed.stream === stream else { return }
+          self.prepareWindow(for: initial, feed: feed)
         }
       }
       if reuse != nil {
@@ -555,6 +556,29 @@ final class PreviewTransition: PreviewTransitioning {
       let view = panel.contentView as? NSImageView, view.image == nil
     else { return }
     panel.setFrame(frame, display: false)
+  }
+
+  private func prepareWindow(for target: Target, feed: Feed) {
+    guard standbyWindow == nil, showing == nil, Self.enabled,
+      UserDefaults.standard.bool(forKey: Self.readyKey), target.selection != nil,
+      Self.top(target) == feed.window, Self.matches(target, id: feed.window)
+    else { return }
+    Self.prepareStandbyPanel(panel, frame: feed.layout.window)
+    guard !panel.isVisible, panel.frame == feed.layout.window,
+      let view = panel.contentView as? NSImageView, view.image == nil
+    else { return }
+    // vx-bot/NOTE: WindowServer can spend most of the lift deadline ordering
+    // the window. Only position an empty, invisible surface during standby.
+    standbyWindow = feed.window
+    panel.alphaValue = 0
+    panel.order(.above, relativeTo: Int(feed.window))
+  }
+
+  static func canReuseOrder(
+    standby: CGWindowID?, owner: CGWindowID, visible: Bool, frame: CGRect, expected: CGRect,
+    windowBelow: () -> Int
+  ) -> Bool {
+    standby == owner && visible && frame == expected && windowBelow() == Int(owner)
   }
 
   private func armExpiry(for t: Target, id: CGWindowID) {
@@ -748,13 +772,22 @@ final class PreviewTransition: PreviewTransitioning {
     // A released contact can reach presentation without a warm-up.
     // Renew the stream only after checking this window and its owner.
     armExpiry(for: target, id: feed.window)
+    let positioned = Self.canReuseOrder(
+      standby: standbyWindow, owner: feed.window, visible: panel.isVisible,
+      frame: panel.frame, expected: feed.layout.window
+    ) {
+      guard let first = NSScreen.screens.first else { return 0 }
+      let point = CGPoint(x: target.point.x, y: first.frame.maxY - target.point.y)
+      return NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: panel.windowNumber)
+    }
+    standbyWindow = nil
     showing = target
     if panel.frame != feed.layout.window {
       panel.setFrame(feed.layout.window, display: false)
     }
     view.image = NSImage(cgImage: image, size: target.frame.size)
     panel.displayIfNeeded()
-    panel.order(.above, relativeTo: Int(feed.window))
+    if !positioned { panel.order(.above, relativeTo: Int(feed.window)) }
     // Recheck the owner and bounds after ordering, before flushing the
     // new surface. A window description read immediately after the flush
     // can block input until the compositor finishes that frame.
@@ -763,6 +796,7 @@ final class PreviewTransition: PreviewTransitioning {
       return nil
     }
     panel.display()
+    panel.alphaValue = 1
     // Commit the cover before the separate Preview process receives Show.
     // A staged cover pays the refresh interval once, while fingers are moving.
     CATransaction.flush()
@@ -979,7 +1013,8 @@ final class PreviewTransition: PreviewTransitioning {
     settle?.cancel()
     settle = nil
     settlement = nil
-    guard showing != nil else { return }
+    guard showing != nil || standbyWindow != nil else { return }
+    standbyWindow = nil
     showing = nil
     panel.orderOut(nil)
     (panel.contentView as? NSImageView)?.image = nil

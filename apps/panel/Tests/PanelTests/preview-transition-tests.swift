@@ -83,6 +83,31 @@ import Testing
     pages.cancel()
   }
 
+  @Test func standbyOrderRequiresTheSameWindowImmediatelyUnderneath() {
+    let frame = CGRect(x: 40, y: 40, width: 600, height: 400)
+    var lookups = 0
+    func reusable(
+      _ id: CGWindowID?, visible: Bool = true, moved: Bool = false, below: Int = 18
+    ) -> Bool {
+      PreviewTransition.canReuseOrder(
+        standby: id, owner: 18, visible: visible, frame: frame,
+        expected: moved ? frame.offsetBy(dx: 1, dy: 0) : frame
+      ) {
+        lookups += 1
+        return below
+      }
+    }
+    #expect(!reusable(nil))
+    #expect(!reusable(19))
+    #expect(!reusable(18, visible: false))
+    #expect(!reusable(18, moved: true))
+    #expect(lookups == 0)
+    #expect(!reusable(18, below: 0))
+    #expect(!reusable(18, below: 19))
+    #expect(reusable(18))
+    #expect(lookups == 3)
+  }
+
   @Test func standbySizesOnlyAnEmptyHiddenWindow() {
     _ = NSApplication.shared
     let panel = NSPanel(
