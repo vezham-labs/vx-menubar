@@ -126,17 +126,33 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
   }
 
   func image(converting convert: (CVPixelBuffer) -> CGImage? = PreviewFrames.convert) -> CGImage? {
-    let (current, replacement, boundary) = lock.withLock { (latest, still, since) }
-    guard let pixel = current else { return replacement }
-    let image = convert(pixel)
-    // vx-bot/NOTE: A complete frame can replace the surface during conversion.
-    // Try that newer surface once outside the lock. Never wait for a frame
-    // or carry this request across a selection change, discard or stop.
-    let next = lock.withLock { accepting && since == boundary ? latest : nil }
-    guard let next else { return nil }
-    if next === pixel { return image }
-    let retry = convert(next)
-    return lock.withLock { accepting && since == boundary && latest === next ? retry : nil }
+    let (first, replacement, boundary, captured) = lock.withLock {
+      (latest, still, since, latestTick)
+    }
+    guard var pixel = first else { return replacement }
+    var tick = captured
+    // Try one replacement outside the lock. Never cross a selection change,
+    // discard or stop while converting a surface.
+    for _ in 0..<2 {
+      let image = convert(pixel)
+      let current = lock.withLock { () -> (CVPixelBuffer, UInt64)? in
+        guard accepting, since == boundary, let latest else { return nil }
+        // vx-bot/NOTE: A bad surface can block standby refill indefinitely
+        // on an idle window. Keep newer captures already in flight, even
+        // if they were taken before conversion failed.
+        if latest === pixel, latestTick == tick, image == nil {
+          self.latest = nil
+          since = tick
+          return nil
+        }
+        return (latest, latestTick)
+      }
+      guard let (next, nextTick) = current else { return nil }
+      if next === pixel, nextTick == tick { return image }
+      pixel = next
+      tick = nextTick
+    }
+    return nil
   }
 }
 

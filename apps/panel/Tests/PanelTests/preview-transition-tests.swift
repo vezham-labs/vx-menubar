@@ -319,6 +319,79 @@ import Testing
     }
   }
 
+  @Test(arguments: [false, true])
+  func anUnreadableSurfaceAllowsAValidatedStandbyRefill(onRetry: Bool) throws {
+    let first = try #require(pixel())
+    let replacement = try #require(pixel())
+    let frames = PreviewFrames()
+    frames.checkSelection(22)
+    let early = mach_absolute_time()
+    frames.receive(first, at: early + 1)
+    let still = try #require(frames.image())
+    var attempts = 0
+    let result = frames.image { pixel in
+      attempts += 1
+      if onRetry, pixel === first {
+        frames.receive(replacement, at: early + 2)
+        return still
+      }
+      return nil
+    }
+    #expect(result == nil)
+    #expect(attempts == (onRetry ? 2 : 1))
+    #expect(frames.needsFrame && frames.claimRecovery())
+    frames.supplyIfEmpty(still, page: 22, requestedAt: early)
+    frames.supplyIfEmpty(still, page: 24, requestedAt: early + 3)
+    #expect(frames.needsFrame)
+    frames.supplyIfEmpty(still, page: 22, requestedAt: early + 3)
+    #expect(frames.image() === still)
+    #expect(!frames.claimRecovery())
+  }
+
+  @Test func conversionFailureDoesNotDiscardANewerTickOnTheSameBuffer() throws {
+    let surface = try #require(pixel())
+    let frames = PreviewFrames()
+    frames.checkSelection(22)
+    let tick = mach_absolute_time()
+    frames.receive(surface, at: tick)
+    let valid = try #require(frames.image())
+    var attempts = 0
+    let recovered = frames.image { _ in
+      attempts += 1
+      if attempts == 1 {
+        frames.receive(surface, at: tick + 1)
+        return nil
+      }
+      return valid
+    }
+    #expect(attempts == 2)
+    #expect(recovered === valid)
+    #expect(!frames.needsFrame)
+  }
+
+  @Test func failedConversionCannotEvictANewerSurface() throws {
+    let first = try #require(pixel())
+    let second = try #require(pixel())
+    let third = try #require(pixel())
+    let frames = PreviewFrames()
+    frames.checkSelection(22)
+    frames.receive(first, at: mach_absolute_time())
+    var attempts = 0
+    let result = frames.image { input in
+      attempts += 1
+      frames.receive(input === first ? second : third, at: mach_absolute_time())
+      return nil
+    }
+    #expect(result == nil && attempts == 2)
+    #expect(!frames.needsFrame && !frames.claimRecovery())
+    var usedThird = false
+    _ = frames.image { input in
+      usedThird = input === third
+      return nil
+    }
+    #expect(usedThird)
+  }
+
   @Test func idleStartupCanRecoverOnceWithoutASelectionChange() throws {
     let frames = PreviewFrames()
     #expect(!frames.claimRecovery())
