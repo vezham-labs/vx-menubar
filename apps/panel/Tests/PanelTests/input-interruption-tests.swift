@@ -156,6 +156,57 @@ struct InputInterruptionTests {
     #expect(try !scroll(ScrollPacket(x: 0, y: 1, phase: 1)))
   }
 
+  @Test func returningAtTheEdgeClosesInputOnceAndIgnoresInFlightPackets() async throws {
+    let peer = UUID()
+    var output = [CGEvent]()
+    var replies = [Message]()
+    let gestures = NativeGestureReceiver(
+      pages: PreviewPageTurn(active: { nil }, previewAt: { _ in nil }),
+      isPreview: { false }, deliver: { output.append($0) })
+    let pointer = RemotePointer(
+      gestures: gestures, bounds: { CGRect(x: 0, y: 0, width: 900, height: 630) },
+      post: { output.append($0) })
+    let relay = InputRelay(target: pointer, tap: TestLinkTap())
+    relay.secureInput = { false }
+    relay.send = { _, message in replies.append(message) }
+    relay.configure(routes: [], hosts: [peer], mediaKeys: false)
+    defer { relay.stop() }
+
+    let rotation = try #require(NativeGestureSource().capture(makeTestGesture(kind: 5, phase: 1)))
+    let coast = ScrollPacket(x: -5, y: 2, momentum: 1)
+    relay.receive(.enter(0.5, .full), from: peer)
+    // Allow the receiver's entry guard to expire before pushing back through the edge.
+    try await Task.sleep(for: .milliseconds(220))
+    relay.receive(.scroll(coast), from: peer)
+    relay.receive(.gesture(rotation), from: peer)
+    relay.receive(.key(7, true, 0, false), from: peer)
+    try #require(output.count == 4)
+    output.removeAll()
+    relay.receive(.move(-120, 0), from: peer)
+    try #require(replies.count == 1 && relay.receiving == nil && !pointer.active)
+    guard case .leave = replies[0] else {
+      Issue.record("Expected a return to the sender")
+      return
+    }
+    #expect(
+      output.compactMap(RemotePointer.scrollPacket) == [ScrollPacket(x: 0, y: 0, momentum: 3)])
+    #expect(output.filter { $0.type == .keyUp }.count == 1)
+    let rotations = output.compactMap { NSEvent(cgEvent: $0) }.filter { $0.type == .rotate }
+    #expect(rotations.map(\.phase) == [.cancelled])
+
+    // The sender can still be waiting for the leave message when it queues these.
+    output.removeAll()
+    let late: [Message] = [
+      .scroll(coast), .gesture(rotation), .move(10, 0), .button(false, true, 1),
+      .key(7, true, 0, false), .leave(0.5),
+    ]
+    for message in late { relay.receive(message, from: peer) }
+    #expect(output.isEmpty && replies.count == 1)
+    relay.receive(.enter(0.5, .full), from: peer)
+    relay.receive(.scroll(coast), from: peer)
+    #expect(output.compactMap(RemotePointer.scrollPacket) == [coast])
+  }
+
   @Test func timeoutReleasesRemoteStateBeforeRecoveryAndRespectsSecureInput() async {
     let tap = TestLinkTap()
     let id = UUID()
