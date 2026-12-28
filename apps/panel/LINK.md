@@ -1268,9 +1268,9 @@ Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the re
 Display,Scenario,Version,Trial,Gesture,Page at start,Page expected,Elapsed ms,Title match,Left white %,Right white %
 ```
 
-The first five fields identify a turn. Give each reversal or cancellation leg a distinct key. Include the starting label, then use increasing display timestamps relative to the turn start. Leave an unreadable title empty. The checker exits with 2 for invalid data or a missing start, 1 for an unexpected counter, a return to the old number, a white page or an incorrect final number, and 0 for a clean sample sequence. Check page colors separately. Sampling gaps can hide brief changes.
+The first five fields identify a turn. Give each reversal or cancellation leg a distinct key. Include the starting label, then use increasing display timestamps relative to the turn start or the start of a [continuous recording](#continuous-recordings). Leave an unreadable title empty. The checker exits with 2 for invalid data or a missing start, 1 for an unexpected counter, a return to the old number, a white page or an incorrect final number, and 0 for a clean sample sequence. Check page colors separately. Sampling gaps can hide brief changes.
 
-For a fixed refresh rate, append `--refresh-hz 60` (or the measured rate) after all other options. Include a `Frame status` column. Start each turn at zero with a `complete` image. Use ScreenCaptureKit’s display timestamps for every update. Write `idle` only when ScreenCaptureKit explicitly reports an unchanged display. Leave all image measurements empty on that row. Only complete images advance the crop index. Never infer idle rows or repeat pixels to fill a gap.
+For a fixed refresh rate, append `--refresh-hz 60` (or the measured rate) after all other options. Include a `Frame status` column. Start each independent recording at zero with a `complete` image. Use ScreenCaptureKit’s display timestamps for every update. Write `idle` only when ScreenCaptureKit explicitly reports an unchanged display. Leave all image measurements empty on that row. Only complete images advance the crop index. Never infer idle rows or repeat pixels to fill a gap.
 
 The checker reports how many nominal refreshes were missing inside gaps that fit a whole number of refresh intervals within 0.25 ms. It counts irregular gaps separately. For each gap it compares the measurements at the two endpoints, including the exact title crop and page colors when supplied. A separate count covers gaps with an explicitly idle endpoint. Matching measurements cannot establish what happened between samples. Every gap still fails the check.
 
@@ -1283,6 +1283,20 @@ swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-sy
 ```
 
 This mode checks trials 1 through 8 in order on the same display and OS version. Each trial uses the gesture `turn`. Repeat `next`, `previous`, `down`, `up` twice, alternating 22 → 24 and 24 → 22. Keep recording for at least 200 ms after both the destination spread and its title appear. This observation period is separate from the input deadline, which still starts when the fingers lift. A truncated run, an unexpected direction or an early stop fails even if every saved counter looks correct.
+
+###### Continuous recordings
+
+Use one clock when a single recording spans the whole fixture. Put `--continuous` after `--require-sequence`, `--require-returns` or `--require-alternating` and before `--refresh-hz`.
+
+```sh
+swift apps/panel/Scripts/check-preview-frames.swift frames.csv --check-spread-bands --title-crops crops --require-alternating --continuous --refresh-hz 60
+```
+
+Set `Elapsed ms` to zero once, at the first complete image. Subtract that same display timestamp from every subsequent update. Each trial starts on a complete image of its starting spread. Keep any idle updates before that image in the preceding trial. Number the title crops from zero within each trial.
+
+The checker carries the refresh interval, accumulated drift and previous measurements across trial boundaries. It reports boundary gaps separately and includes them in the total. A timestamp reset, repeat or reversal invalidates the recording. For separate recordings, omit `--continuous` and start each trial at zero. Their intervening time cannot be checked.
+
+###### Interpreting the results
 
 The counter and spread disagreement total counts each readable image once. It includes a previous label still visible after the spread changes, a new label appearing early and any other page number that disagrees with the spread. A counter can be stale and also regress in the sequence. Do not add those category totals. White, mixed and incorrectly ordered pages have separate checks.
 

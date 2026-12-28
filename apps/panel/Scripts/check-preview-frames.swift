@@ -310,6 +310,8 @@ if arguments.count >= 4, arguments[arguments.count - 2] == "--refresh-hz" {
   refreshRate = hz
   arguments.removeLast(2)
 }
+let continuous = arguments.last == "--continuous"
+if continuous { arguments.removeLast() }
 let sequence = arguments.last == "--require-sequence"
 let returns = arguments.last == "--require-returns"
 let alternating = arguments.last == "--require-alternating"
@@ -321,9 +323,12 @@ let banded = (args.count == 3 || useCrops) && args[2] == "--check-spread-bands"
 let checkSync = banded || ((args.count == 3 || useCrops) && args[2] == "--check-spread-sync")
 guard fullRun ? useCrops && checkSync : args.count == 2 || checkSync else {
   print(
-    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync | --check-spread-bands [--title-crops directory [--require-sequence | --require-returns | --require-alternating]]] [--refresh-hz rate]"
+    "Usage: swift check-preview-frames.swift frames.csv [--check-spread-sync | --check-spread-bands [--title-crops directory [--require-sequence | --require-returns | --require-alternating] [--continuous]]] [--refresh-hz rate]"
   )
   exit(2)
+}
+if continuous && (!fullRun || refreshRate == nil) {
+  invalid("A continuous recording requires a full fixture and --refresh-hz")
 }
 if alternating && refreshRate == nil {
   invalid("The alternating fixture requires --refresh-hz after --require-alternating")
@@ -354,6 +359,8 @@ guard !frames.rows.isEmpty, Set(fields).isSubset(of: frames.columns.map(\.name))
 var turns: [[String]: Turn] = [:]
 var largestGap = 0.0
 var lastTrial: Int?
+var precedingKey: [String]?
+var boundaryGaps = 0
 var idleCount = 0
 var longestInterval = 0.0
 var gaps = 0
@@ -371,11 +378,21 @@ for (index, row) in frames.rows.enumerated() {
   if fullRun {
     guard let trial = Int(key[3]), trials.contains(trial),
       trial == (lastTrial.map { $0 + 1 } ?? trials.lowerBound) || trial == lastTrial,
-      trial == lastTrial || ms == 0
+      trial == lastTrial || ms == 0 || (continuous && lastTrial != nil)
     else { invalid("Out-of-order fixture trial or missing initial timestamp at row \(index + 2)") }
     lastTrial = trial
   }
   var turn = turns[key] ?? Turn(start: start, target: target)
+  let boundary = continuous && precedingKey != nil && precedingKey != key
+  if boundary, let precedingKey, let previous = turns[precedingKey] {
+    // vx-bot/NOTE: The recorder keeps running between swipes. Carry its clock
+    // and gap endpoints across that boundary, never the gesture or page state.
+    turn.lastUpdate = previous.lastUpdate
+    turn.elapsed = previous.elapsed
+    turn.cadenceDrift = previous.cadenceDrift
+    turn.lastMeasurements = previous.lastMeasurements
+  }
+  precedingKey = key
   var followsGap = false
   if let refreshRate {
     guard let status = row["Frame status"] as? String,
@@ -390,6 +407,7 @@ for (index, row) in frames.rows.enumerated() {
       if interval > period + 0.25 {
         turn.cadenceDrift = 0
         gaps += 1
+        if boundary { boundaryGaps += 1 }
         diagnostics.record(interval: interval, rate: refreshRate)
         followsGap = true
         turn.longestGapSinceImage = max(turn.longestGapSinceImage, interval)
@@ -503,6 +521,7 @@ titles?.report()
 let groups = Dictionary(grouping: turns, by: { $0.key[0] })
 let gap = largestGap.formatted(.number.precision(.fractionLength(1)))
 if let refreshRate {
+  if continuous { print("Continuous recording — gaps between trials: \(boundaryGaps).") }
   print("Checked update intervals against \(refreshRate.formatted()) Hz.")
   let interval = longestInterval.formatted(.number.precision(.fractionLength(2)))
   print("\(idleCount) idle refreshes. Longest update interval \(interval) ms. Gaps: \(gaps).")
