@@ -621,6 +621,42 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   #expect(receiver.phase == .idle)
 }
 
+@Test(arguments: [Transfer.Phase.sent, .cancelled, .failed]) @MainActor
+func finishedTransferDismissesWithoutExpiring(_ result: Transfer.Phase) async throws {
+  var now = ContinuousClock.now
+  var messages: [TransferMessage] = []
+  let sender = LinkShare(
+    peer: "Mini", allowed: { true }, send: { messages.append($0) }, attention: { _ in },
+    clock: { now })
+  let item = SharedItem(kind: .file, name: "Example.txt", data: Data([1]))
+  try #require(sender.prepare { item })
+  try await waitForLink { sender.prepared != nil }
+  sender.offerPrepared()
+  let id = try #require(sender.offer?.id)
+  switch result {
+  case .sent:
+    sender.receive(.accept(id))
+    sender.receive(.ack(id, 1))
+  case .cancelled:
+    sender.receive(.cancel(id))
+  case .failed:
+    sender.receive(.ack(id, 1))
+  default:
+    Issue.record("Expected a final transfer result")
+    return
+  }
+  try #require(sender.phase == result)
+  let sent = messages
+  now += .seconds(119)
+  sender.expire()
+  #expect(sender.phase == result)
+  now += .seconds(1)
+  sender.expire()
+  #expect(sender.canPrepare && sender.offer == nil)
+  #expect(sender.message.isEmpty)
+  #expect(messages == sent)
+}
+
 @Test @MainActor func timedOutShareReleasesPayloadAndIgnoresDelayedAccept() async throws {
   var messages: [TransferMessage] = []
   let sender = LinkShare(
@@ -634,6 +670,7 @@ func expiredKeyKeepsReceiverReadyForManualRetry(saved: Bool) throws {
   sender.receive(.accept(offer.id))
   #expect(messages == [.offer(offer), .cancel(offer.id)])
   #expect(sender.ready && sender.receivedItem == nil)
+  #expect(sender.message == "Transfer expired.")
 }
 
 @MainActor

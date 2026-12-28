@@ -102,12 +102,22 @@ final class LinkShare: ObservableObject {
     if connected, let response { send(response) }
   }
 
+  // vx-bot/NOTE: A completed result can be dismissed. A received item still
+  // holds data for Save or Copy, so it must follow the normal expiry path.
+  private var showingResult: Bool {
+    phase == .sent || phase == .failed || phase == .cancelled
+  }
+
   func expire(now: ContinuousClock.Instant? = nil) {
     // vx-bot/NOTE: A silent drag source must not reserve the share indefinitely.
     // Open pickers and save sheets still wait for the user's response.
     guard !ready, !working || loadingDrop,
       (dropStarted ?? lastChange).duration(to: now ?? clock()) >= .seconds(120)
     else { return }
+    if showingResult {
+      clear()
+      return
+    }
     cancel()
     message = "Transfer expired."
   }
@@ -236,7 +246,7 @@ final class LinkShare: ObservableObject {
         send(.cancel(message.id))
         return
       }
-      if phase == .sent || phase == .failed || phase == .cancelled { clear() }
+      if showingResult { clear() }
     case .cancel:
       break
     case .ack(_, let end) where end == offer?.size:
