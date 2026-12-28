@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Testing
 
 @testable import LinkKit
@@ -43,6 +44,63 @@ import Testing
   #expect(Set(secrets.keys) == ["Air", "Mini"])
   #expect(secrets["Air"] == secrets["Mini"])
   #expect(secrets["Air"] != code)
+}
+
+@Test @MainActor func savedListenerAcceptsTheNextConnectionAfterAStalledHandshake() async throws {
+  let receiver = Channel()
+  let sender = Channel()
+  defer {
+    sender.stop()
+    receiver.stop()
+  }
+  var accepted = 0
+  var messages = [Message]()
+  receiver.onReady = { accepted += 1 }
+  receiver.onMessage = { messages.append($0) }
+  receiver.onClose = { Issue.record("The saved listener stopped: \($0)") }
+
+  let code = Channel.makeCode()
+  try receiver.listen(code: code, port: .any, loopback: true, invitation: false)
+  for _ in 0..<100 where receiver.listeningPort == nil {
+    try await Task.sleep(for: .milliseconds(50))
+  }
+  let port = try #require(receiver.listeningPort)
+
+  // A pending macOS firewall decision can let TCP connect before Link can exchange data.
+  // Wait for the listener to end that attempt without closing the client ourselves.
+  let waiting = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+  defer { waiting.cancel() }
+  var opened = false
+  var ended = false
+  waiting.stateUpdateHandler = { state in
+    MainActor.assumeIsolated {
+      if case .ready = state { opened = true }
+    }
+  }
+  waiting.start(queue: .main)
+  waiting.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, complete, error in
+    MainActor.assumeIsolated { ended = complete || error != nil }
+  }
+  let deadline = ContinuousClock.now + .seconds(14)
+  while !ended && ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(50))
+  }
+  try #require(opened && ended)
+  #expect(accepted == 0)
+  #expect(messages.isEmpty)
+  #expect(receiver.listeningPort == port)
+
+  try sender.connect(host: "127.0.0.1", code: code, port: port)
+  for _ in 0..<100 where !sender.ready || !receiver.ready {
+    try await Task.sleep(for: .milliseconds(50))
+  }
+  try #require(sender.ready && receiver.ready)
+  sender.send(.paired)
+  for _ in 0..<100 where messages.isEmpty {
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(accepted == 1)
+  #expect(messages == [.paired])
 }
 
 @Test @MainActor func separateConnectionsRespectPauseAndSleep() async throws {
