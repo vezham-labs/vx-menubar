@@ -348,6 +348,33 @@ import Testing
     #expect(!frames.claimRecovery())
   }
 
+  @Test func failedConversionCanRefillImmediatelyWithoutWaitingForAnotherPoll() throws {
+    let surface = try #require(pixel())
+    let frames = PreviewFrames()
+    frames.checkSelection(22)
+    let tick = mach_absolute_time()
+    frames.receive(surface, at: tick)
+    let valid = try #require(frames.image())
+    var refills = 0
+    func refill() {
+      refills += 1
+      #expect(frames.needsFrame)
+    }
+    let result = frames.image(converting: { _ in nil }, refill: refill)
+    #expect(result == nil && refills == 1)
+    // Polling an already empty slot must not start a second request.
+    #expect(frames.image(refill: refill) == nil && refills == 1)
+    frames.supplyIfEmpty(valid, page: 22, requestedAt: tick + 1)
+    #expect(frames.image(refill: refill) === valid && refills == 1)
+    frames.receive(surface, at: tick + 2)
+    _ = frames.image(
+      converting: { _ in
+        frames.discard(stop: true)
+        return nil
+      }, refill: refill)
+    #expect(refills == 1)
+  }
+
   @Test func conversionFailureDoesNotDiscardANewerTickOnTheSameBuffer() throws {
     let surface = try #require(pixel())
     let frames = PreviewFrames()

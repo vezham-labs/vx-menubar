@@ -125,7 +125,10 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
     return image
   }
 
-  func image(converting convert: (CVPixelBuffer) -> CGImage? = PreviewFrames.convert) -> CGImage? {
+  func image(
+    converting convert: (CVPixelBuffer) -> CGImage? = PreviewFrames.convert,
+    refill: () -> Void = {}
+  ) -> CGImage? {
     let (first, replacement, boundary, captured) = lock.withLock {
       (latest, still, since, latestTick)
     }
@@ -143,12 +146,15 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
         if latest === pixel, latestTick == tick, image == nil {
           self.latest = nil
           since = tick
-          return nil
         }
         return (latest, latestTick)
       }
       guard let (next, nextTick) = current else { return nil }
-      if next === pixel, nextTick == tick { return image }
+      if next === pixel, nextTick == tick {
+        // The refill checks the slot again. Call it outside the frame lock.
+        if image == nil { refill() }
+        return image
+      }
       pixel = next
       tick = nextTick
     }
@@ -655,6 +661,15 @@ final class PreviewTransition: PreviewTransitioning {
     return true
   }
 
+  private func image(from feed: Feed, for target: Target) -> CGImage? {
+    feed.frames.image(
+      refill: {
+        // vx-bot/NOTE: The next standby poll can outlast the gesture.
+        // Start one verified refill without waiting or extending its deadline.
+        if self.refresh == nil, !Task.isCancelled { self.refreshIfIdle(target) }
+      })
+  }
+
   func stageReady(pid: pid_t, at point: CGPoint) -> Stage {
     guard Self.enabled, showing == nil else { return .unavailable }
     guard let feed else {
@@ -664,10 +679,10 @@ final class PreviewTransition: PreviewTransitioning {
       return .pending
     }
     guard feed.pid == pid, feed.frame.contains(point) else { return .unavailable }
-    guard let image = feed.frames.image() else {
+    let target = Target(pid: pid, frame: feed.frame, point: point)
+    guard let image = image(from: feed, for: target) else {
       return feed.frames.needsFrame ? .pending : .unavailable
     }
-    let target = Target(pid: pid, frame: feed.frame, point: point)
     guard let serial = display(image, for: target, feed: feed) else { return .unavailable }
     preloaded = true
     scheduleDismissal(serial)
@@ -731,7 +746,7 @@ final class PreviewTransition: PreviewTransitioning {
         continue
       }
       guard let feed, feed.pid == target.pid, feed.frame == target.frame else { return nil }
-      if let image = feed.frames.image() {
+      if let image = image(from: feed, for: target) {
         guard ContinuousClock.now < frameDeadline,
           let token = display(image, for: target, feed: feed)
         else { return nil }
