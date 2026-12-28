@@ -1188,6 +1188,16 @@ VEZHAM-1021 sent generated horizontal and vertical scrolls with momentum to the 
 
 For two streams we merged exact display timestamps, keeping an image over an idle update. No same-timestamp images disagreed. Those runs also changed the timing marker and requested a user-initiated, latency-critical activity. The second stream added only one unique image across both runs. None of the 903 distinct captured images showed a white patch, mixed pages, or a counter out of sync with the spread. All four runs failed strict 60 Hz coverage. Intervals of up to 66.67 ms remain unobserved. Low Power Mode stayed on. We restored Continuous Scroll, the thumbnail sidebar, Zoom to Fit and the original window bounds before closing the generated document.
 
+**Air and Dell follow-up.** We repeated the same generated wireless turns with a small animated Metal marker. Each row combines eight router and eight direct Wi-Fi turns. The Dell was an external display on the receiving Air. The final run moved capture into a separate process and changed the marker size. We evaluated the same Dell recordings twice.
+
+| Display and capture     | Images | Correct turns | Counter changes with a gap at 60 Hz | With a gap at display rate |
+| ----------------------- | -----: | ------------: | ----------------------------------: | -------------------------: |
+| Air at 60 Hz            |    475 |         16/16 |                               16/16 |                      16/16 |
+| Dell at 120 Hz          |    654 |         16/16 |                                4/16 |                      16/16 |
+| Dell, separate recorder |    726 |         16/16 |                                5/16 |                      16/16 |
+
+All 1,855 captured images matched. No sampled page patch went white. The longest interval between updates bracketing a counter change was 33.33 ms. The checker now reports the requested rate and the longest such gap separately from the time between images, which can include several idle updates. A pair of images 16.67 ms apart can meet the 60 Hz target while missing a 120 Hz refresh. No run proved continuous coverage. We restored the original Preview view and window bounds and closed the generated PDF.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.
