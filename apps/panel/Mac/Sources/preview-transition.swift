@@ -6,7 +6,7 @@ import VideoToolbox
 
 // Only the latest complete, window-specific surface is retained. Never
 // copy frames into Swift arrays or keep any file or network representation.
-final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
+final class PreviewFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
   private let lock = NSLock()
   private var latest: CVPixelBuffer?
   private var still: CGImage?
@@ -16,6 +16,24 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
   private var retriedStartup = false
   private var since: UInt64 = 0
   private var latestTick: UInt64 = 0
+
+  private let onStop: @MainActor @Sendable (PreviewFrames, any Error) -> Void
+
+  init(onStop: @escaping @MainActor @Sendable (PreviewFrames, any Error) -> Void = { _, _ in }) {
+    self.onStop = onStop
+    super.init()
+  }
+
+  func stream(_ stream: SCStream, didStopWithError error: any Error) {
+    stopped(with: error)
+  }
+
+  func stopped(with error: any Error) {
+    // The delegate can run during conversion. Retire the pixels immediately
+    // and notify the owner once, even if startCapture also throws.
+    guard discard(stop: true) else { return }
+    Task { @MainActor in onStop(self, error) }
+  }
 
   func stream(
     _ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer,
@@ -59,14 +77,17 @@ final class PreviewFrames: NSObject, SCStreamOutput, @unchecked Sendable {
     }
   }
 
-  func discard(stop: Bool, notBefore: UInt64 = 0) {
+  @discardableResult
+  func discard(stop: Bool, notBefore: UInt64 = 0) -> Bool {
     lock.withLock {
+      guard accepting else { return false }
       invalidateLocked()
       since = max(since, notBefore)
       // The next complete frame can belong to the new spread before
       // the first post-turn selection check runs.
       selection = nil
       if stop { accepting = false }
+      return true
     }
   }
 
@@ -428,6 +449,24 @@ final class PreviewTransition: PreviewTransitioning {
     listingExpiry = nil
   }
 
+  // A callback from a previous window must never cancel its replacement.
+  // An explicit stop or denial also ends the opt-in so the next standby
+  // check cannot start capturing again without the user's choice.
+  static func handleStop(
+    _ source: PreviewFrames, current: PreviewFrames?, error: any Error,
+    defaults: UserDefaults = .standard, release: () -> Void
+  ) {
+    guard source === current else { return }
+    let failure = error as NSError
+    if failure.domain == SCStreamError.errorDomain,
+      failure.code == SCStreamError.Code.userStopped.rawValue
+        || failure.code == SCStreamError.Code.userDeclined.rawValue
+    {
+      defaults.set(false, forKey: key)
+    }
+    release()
+  }
+
   // Pointer and standby probes can hit different points in the same window.
   func prepare(_ t: Target) {
     guard Self.enabled, !Task.isCancelled, showing == nil, preparing != t else { return }
@@ -525,13 +564,19 @@ final class PreviewTransition: PreviewTransitioning {
       config.queueDepth = 3
       config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
       config.pixelFormat = kCVPixelFormatType_32BGRA
-      let output = PreviewFrames()
+      let output = PreviewFrames { [weak self] source, error in
+        guard let self else { return }
+        Self.handleStop(source, current: self.feed?.frames, error: error) {
+          self.feed = nil
+          self.cancel()
+        }
+      }
       let initial = self.preparing ?? t
       if self.preparingNotBefore != 0 {
         output.discard(stop: false, notBefore: self.preparingNotBefore)
       }
       output.checkSelection(initial.selection)
-      let stream = SCStream(filter: filter, configuration: config, delegate: nil)
+      let stream = SCStream(filter: filter, configuration: config, delegate: output)
       do {
         try stream.addStreamOutput(
           output, type: .screen,
@@ -572,7 +617,7 @@ final class PreviewTransition: PreviewTransitioning {
           Self.prepareStandbyPanel(self.panel, frame: layout.window)
         }
       } catch {
-        if self.feed?.stream === stream { self.cancel() }
+        output.stopped(with: error)
       }
     }
   }

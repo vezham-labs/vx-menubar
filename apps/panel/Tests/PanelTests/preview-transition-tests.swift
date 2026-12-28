@@ -238,6 +238,63 @@ import Testing
     #expect(frames.image() === still)
   }
 
+  @Test func captureStopDuringConversionRetiresTheFeedOnce() async throws {
+    let surface = try #require(pixel())
+    let error = NSError(
+      domain: SCStreamError.errorDomain, code: SCStreamError.Code.systemStoppedStream.rawValue)
+    var stopped = [ObjectIdentifier]()
+    let frames = PreviewFrames { source, _ in stopped.append(ObjectIdentifier(source)) }
+    frames.receive(surface, at: mach_absolute_time())
+    let context = try #require(
+      CGContext(
+        data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let still = try #require(context.makeImage())
+    let result = frames.image { _ in
+      frames.stopped(with: error)
+      return still
+    }
+    frames.stopped(with: error)
+    frames.receive(surface, at: mach_absolute_time())
+    frames.supplyIfEmpty(still, requestedAt: mach_absolute_time())
+    #expect(result == nil && frames.image() == nil)
+    #expect(!frames.needsFrame && !frames.claimRecovery())
+    let old = PreviewFrames { source, _ in stopped.append(ObjectIdentifier(source)) }
+    old.discard(stop: true)
+    old.stopped(with: error)
+    for _ in 0..<50 where stopped.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+    #expect(stopped == [ObjectIdentifier(frames)])
+  }
+
+  @Test func onlyAnExplicitStopOfTheCurrentStreamDisablesPreviewCapture() throws {
+    let suite = "panel.preview.stop." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let current = PreviewFrames()
+    let old = PreviewFrames()
+    let domain = SCStreamError.errorDomain
+    let stop = SCStreamError.Code.userStopped.rawValue
+    let denied = SCStreamError.Code.userDeclined.rawValue
+    let interrupted = SCStreamError.Code.systemStoppedStream.rawValue
+    for (source, errorDomain, code, enabled) in [
+      (old, domain, stop, true), (current, domain, interrupted, true),
+      (current, "different.error", stop, true), (current, domain, stop, false),
+      (current, domain, denied, false),
+    ] {
+      defaults.set(true, forKey: PreviewTransition.key)
+      defaults.set(true, forKey: PreviewTransition.readyKey)
+      var released = false
+      PreviewTransition.handleStop(
+        source, current: current, error: NSError(domain: errorDomain, code: code),
+        defaults: defaults
+      ) { released = true }
+      #expect(released == (source === current))
+      #expect(defaults.bool(forKey: PreviewTransition.key) == enabled)
+      #expect(defaults.bool(forKey: PreviewTransition.readyKey))
+    }
+  }
+
   @Test func delayedStreamCannotReplaceANewerCounterAfterStandbyRecovery() throws {
     let context = try #require(
       CGContext(
