@@ -1130,6 +1130,17 @@ Each trial paired two gestures from zoomed pan, fitted page and two-page spread.
 
 The Air was locked. Both test programs ran separately from the installed apps. The receiver used simulated Preview layouts and keyboard availability and recorded events in memory. No test input reached the desktop, monitor or audio output. This verifies wireless delivery and receiver decisions. Physical gestures, visible counters and hardware changes require an unlocked test.
 
+**Bonjour follow-up.** The first wireless run used an explicit address. We repeated the test with the Bonjour service naming, dynamic ports and TCP channels used by saved Macs. Each connection used a disposable service and key. VEZHAM-1021 always generated the input, regardless of which Mac opened the connection. Both endpoints reported the transport on successful connections. `nettop` independently identified the TCP interface on the Air.
+
+| Listening Mac | Air interface         | Handoffs | Result                     |
+| ------------- | --------------------- | -------: | -------------------------- |
+| Air           | Router Wi-Fi (`en0`)  |        0 | Setup stalled before input |
+| Air           | Direct Wi-Fi (`awdl`) |        0 | Setup stalled before input |
+| VEZHAM-1021   | Router Wi-Fi (`en0`)  |  432/432 | Passed                     |
+| VEZHAM-1021   | Direct Wi-Fi (`awdl`) |  432/432 | Passed                     |
+
+Each successful Bonjour run matched every count in the table above. Together with the explicit-address run, 1,296 handoffs completed on three connections. The four other connection attempts failed before any input could be tested. The Air’s firewall reported that incoming connections were permitted for Panel and the temporary receiver. The cause remains unresolved. Recheck the listening role on an unlocked Air before drawing conclusions about the installed app.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.
