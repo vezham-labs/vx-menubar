@@ -131,7 +131,7 @@ final class PreviewPageTurn {
     let turn: (PreviewSwipe.Direction) -> Void
     var swipe = PreviewSwipe()
     var route: PreviewNavigation?
-    var buffer = [() -> Void]()
+    var buffer = [(post: () -> Void, independent: Bool)]()
     var bufferedLift: Int?
     var lifted = false
     var unfinishedSwipe: PreviewSwipe?
@@ -176,8 +176,18 @@ final class PreviewPageTurn {
       route = .scroll
       let events = buffer
       buffer.removeAll()
-      for post in events { post() }
+      for event in events { event.post() }
     }
+  }
+
+  var onPageGesture: (CGPoint) -> Void = { _ in }
+
+  private func claim(_ item: Contact) {
+    guard !item.tracking, !Task.isCancelled else { return }
+    if case .scroll = item.route { return }
+    item.tracking = true
+    item.buffer.removeAll { !$0.independent }
+    onPageGesture(item.point)
   }
 
   private static let captureBudget = Duration.milliseconds(145)
@@ -421,7 +431,7 @@ final class PreviewPageTurn {
       if packet.phase == Int64(CGScrollPhase.ended.rawValue) {
         contact.bufferedLift = contact.buffer.count
       }
-      contact.buffer.append(forward)
+      contact.buffer.append((forward, false))
       contact.lockAxisIfNeeded()
       if contact.buffer.count > 24 && contact.route == nil { contact.route = .scroll }
     }
@@ -459,11 +469,17 @@ final class PreviewPageTurn {
     _ packet: ScrollPacket, for contact: Contact, forward: @escaping () -> Void
   ) {
     guard packet.phase == Int64(CGScrollPhase.changed.rawValue) else {
-      forward()
+      // A new tentative touch can arrive while the previous pan is still
+      // waiting for layout. Keep it behind that pan even in one Link read.
+      if queue.last === contact {
+        contact.buffer.append((forward, true))
+      } else {
+        forward()
+      }
       return
     }
     if let lift = contact.bufferedLift, contact.buffer.indices.contains(lift) {
-      contact.buffer.insert(forward, at: lift)
+      contact.buffer.insert((forward, false), at: lift)
       contact.bufferedLift = lift + 1
     } else if case .scroll = contact.route, contact.buffer.isEmpty {
       // AppKit has already received this pan. Preserve its remaining motion.
@@ -559,7 +575,14 @@ final class PreviewPageTurn {
   }
 
   private func advanceQueue() {
-    queue.removeFirst()
+    let finished = queue.removeFirst()
+    // A pan already replayed these packets in place. For a page turn,
+    // forward the next tentative touch only after the page action.
+    if finished.tracking, !finished.buffer.isEmpty {
+      let following = finished.buffer
+      finished.buffer.removeAll()
+      for event in following where event.independent { event.post() }
+    }
     // A batched swipe can reach lift while another contact owns the queue.
     // Give the current contact the same chance to stage during its lookup.
     if let next = queue.first, next === contact { stageDuringLayout(next) }
@@ -609,8 +632,7 @@ final class PreviewPageTurn {
         item.passThrough()
       case .page, .fittedPage:
         guard item.axis != nil || item.finished != nil else { return }
-        item.tracking = true
-        item.buffer.removeAll()
+        claim(item)
         guard item.finished != nil else { return }
         if let direction = item.direction { item.turn(direction) }
       case .spread(let window, let show):
@@ -629,8 +651,7 @@ final class PreviewPageTurn {
         // drawing. Avoid a second WindowServer round trip after release.
         if !item.tracking, item.finished == nil, let target { transition.prepare(target) }
         guard item.axis != nil || item.finished != nil else { return }
-        item.tracking = true
-        item.buffer.removeAll()
+        claim(item)
         func selection() -> PreviewSwipe.Direction? {
           item.finished == nil
             ? item.swipe.position(verticalPaging: item.axis == .vertical, current: item.requested)
@@ -689,8 +710,7 @@ final class PreviewPageTurn {
         } else {
           let target: Double = item.direction == .next ? 1 : item.direction == .previous ? -1 : 0
           await settle(item, to: target, seek: seek)
-          item.buffer.removeAll()
-          item.tracking = true
+          claim(item)
         }
       }
       guard !Task.isCancelled else { return }
@@ -708,8 +728,7 @@ final class PreviewPageTurn {
       if valid(item) && !item.tracking { item.passThrough() }
       return false
     }
-    item.tracking = true
-    item.buffer.removeAll()
+    claim(item)
     item.applied = position
     return true
   }

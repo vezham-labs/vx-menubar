@@ -1099,6 +1099,20 @@ For the wireless check VEZHAM-1021 sent four generated swipes per trial over Lin
 
 The original receiver forwarded all eight fresh swipes as raw scrolling. With both fixes all 24 requests reached the page action 26.6–125.7 ms after receiver lift. All 624 captured images matched the spread without a white page patch. Each of the 25 mismatches in the underlying Preview stream had a correct combined image at that timestamp. There were gaps during 22 of the 24 spread changes. These results cannot exclude shorter flashes or establish physical trackpad performance.
 
+##### Panning into a fitted page turn on 28 December 2026
+
+AppKit can receive a tentative touch while the previous pan still has momentum. If Preview then takes over for a page turn, AppKit never receives a new pan to end the old one. Link now ends the delivered momentum and cancels the tentative touch when it claims the gesture. It keeps each new touch in order during layout. A zoomed pan or a failed continuous navigation request keeps its original scroll stream.
+
+We replayed the same 128 generated sequences through LinkKit’s frame decoder and the compiled receiver. The sequences varied the axis, direction, delivery in one or two reads, previous momentum, tentative contact and Preview layout.
+
+| Check                                          | Before | After |
+| ---------------------------------------------- | -----: | ----: |
+| End or cancellation delayed until leaving Link |     50 |     0 |
+| A new touch overtook the previous pan          |     32 |     0 |
+| Incorrect page turn count                      |      0 |     0 |
+
+A second replay split pairs of pans, fitted page turns and spread turns at every packet boundary, including cancelled touches. All 2,232 event sequences matched. Two encrypted LinkKit endpoints on the Air then exercised 432 handoffs through the input relay with no event ordering or release errors. The receiver recorded events in memory using simulated Preview layouts. These checks do not measure screen presentation, wireless latency or physical trackpad input. The 200 ms deadline from first lift is unchanged.
+
 ##### Check a Two Pages capture
 
 Run `swift apps/panel/Scripts/check-preview-frames.swift frames.csv` from the repository root. This offline check reads measurements only. For each ScreenCaptureKit sample, record the page number matched against settled toolbar images on the same display and the white percentage in each page interior as defined below. Use this CSV header.

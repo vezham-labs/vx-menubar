@@ -343,6 +343,9 @@ final class RemotePointer {
     self.gestures = gestures
     self.bounds = bounds
     self.post = post
+    gestures.pages.onPageGesture = { [weak self] point in
+      self?.finishScroll(at: point, flags: [])
+    }
   }
 
   func refreshPreview(canReceive: Bool) {
@@ -460,6 +463,14 @@ final class RemotePointer {
     }
   }
 
+  // When Preview takes over, AppKit never gets the new pan's begin.
+  // Close only phases it actually received, in the same order as on exit.
+  private func finishScroll(at point: CGPoint, flags: CGEventFlags) {
+    guard active else { return }
+    if let end = lastMomentum?.interruption { postScroll(end, at: point, flags: flags) }
+    if let cancel = lastContact?.interruption { postScroll(cancel, at: point, flags: flags) }
+  }
+
   private func postScroll(_ sample: ScrollPacket, at point: CGPoint, flags: CGEventFlags) {
     guard let event = sample.event(source: source) else { return }
     if sample.phase != 0 { lastContact = sample }
@@ -500,8 +511,7 @@ final class RemotePointer {
   func release() {
     guard active else { return }
     gestures.cancel(at: cursor.point)
-    if let end = lastMomentum?.interruption { scroll(end) }
-    if let cancel = lastContact?.interruption { scroll(cancel) }
+    finishScroll(at: cursor.point, flags: keyboard.flags)
     lastMomentum = nil
     lastContact = nil
     for press in cursor.buttons.reversed() {

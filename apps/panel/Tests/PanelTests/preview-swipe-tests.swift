@@ -780,6 +780,97 @@ import Testing
   }
 
   @Test(arguments: [true, false])
+  func newTouchWaitsForThePriorPanAndEndsOnPageTakeover(batched: Bool) async {
+    let begin = ScrollPacket(x: 0, y: 0, phase: 1)
+    let move = ScrollPacket(x: -90, y: 0, phase: 2)
+    let lift = ScrollPacket(x: 0, y: 0, phase: 4)
+    let coast = ScrollPacket(x: -12, y: 0, momentum: 1)
+    let tail = ScrollPacket(x: -4, y: 0, momentum: 2)
+    let stop = ScrollPacket(x: 0, y: 0, momentum: 3)
+    let touch = ScrollPacket(x: 0, y: 0, phase: 128)
+    let cancel = ScrollPacket(x: 0, y: 0, phase: 8)
+    let first = [begin, move, lift, coast, touch, tail]
+    let second = [begin, move, lift, coast, tail, stop]
+
+    for fitted in [true, false] {
+      var lookups = 0
+      var sent = [ScrollPacket]()
+      var atTurn = [[ScrollPacket]]()
+      let pages = PreviewPageTurn(
+        now: { start }, active: { 12 }, previewAt: { _ in 12 }, keepReady: { false },
+        navigation: { _, _ in
+          lookups += 1
+          return fitted && lookups == 2 ? .fittedPage : .scroll
+        })
+      let pointer = RemotePointer(
+        gestures: NativeGestureReceiver(
+          pages: pages, isPreview: { true }, deliver: { _ in atTurn.append(sent) }),
+        bounds: { CGRect(x: 0, y: 0, width: 400, height: 301) },
+        post: { if let packet = RemotePointer.scrollPacket($0) { sent.append(packet) } })
+      pointer.enter(at: 0.5, from: .full)
+      for packet in first.prefix(4) { pointer.scroll(packet) }
+      if !batched { await pages.pending?.value }
+      for packet in first.dropFirst(4) { pointer.scroll(packet) }
+      for packet in second { pointer.scroll(packet) }
+      await pages.pending?.value
+
+      let expected = first + [stop] + (fitted ? [cancel] : second)
+      #expect(sent == expected)
+      #expect(atTurn == (fitted ? [expected] : []))
+      pointer.release()
+      #expect(sent == expected)
+    }
+  }
+
+  @Test func twoPageTurnsKeepAnInterveningCancelledTouchInOrder() async {
+    var events = [String]()
+    let pages = PreviewPageTurn(
+      now: { start }, active: { 12 }, previewAt: { _ in 12 }, keepReady: { false },
+      navigation: { _, _ in
+        .spread { direction, _ in
+          events.append(direction == .next ? "next" : "previous")
+          return true
+        }
+      })
+    for (phase, x): (Int64, Int) in [
+      (1, -90), (4, 0), (128, 0), (8, 0), (128, 0), (1, 90), (4, 0),
+    ] {
+      pages.observe(
+        ScrollPacket(x: x, y: 0, phase: phase), at: point,
+        forward: { events.append("phase \($0.phase)") },
+        turn: { _ in Issue.record("Unexpected discrete swipe") })
+    }
+    await pages.pending?.value
+    #expect(events == ["next", "phase 128", "phase 8", "phase 128", "previous"])
+  }
+
+  @Test func aFailedSeekHandsTheOriginalTouchBackToThePan() async {
+    let pages = PreviewPageTurn(
+      now: { start }, active: { 12 }, previewAt: { _ in 12 }, keepReady: { false },
+      navigation: { _, _ in .continuous { _ in false } })
+    var sent = [ScrollPacket]()
+    let pointer = RemotePointer(
+      gestures: NativeGestureReceiver(
+        pages: pages, deliver: { _ in Issue.record("Unexpected page turn") }),
+      bounds: { CGRect(x: 0, y: 0, width: 400, height: 301) },
+      post: { if let packet = RemotePointer.scrollPacket($0) { sent.append(packet) } })
+    pointer.enter(at: 0.5, from: .full)
+    let pan = [
+      ScrollPacket(x: 0, y: 0, phase: 128), ScrollPacket(x: -90, y: 0, phase: 1),
+      ScrollPacket(x: 0, y: 0, phase: 4), ScrollPacket(x: -8, y: 0, momentum: 1),
+    ]
+    for packet in pan { pointer.scroll(packet) }
+    await pages.pending?.value
+    #expect(sent == pan)
+    pointer.scroll(ScrollPacket(x: -2, y: 0, momentum: 2))
+    pointer.release()
+    #expect(
+      sent == pan + [
+        ScrollPacket(x: -2, y: 0, momentum: 2), ScrollPacket(x: 0, y: 0, momentum: 3),
+      ])
+  }
+
+  @Test(arguments: [true, false])
   func zoomedPansAndVerticalScrollKeepTheirPhasesAndMomentum(resolveBeforeMovement: Bool)
     async throws
   {
