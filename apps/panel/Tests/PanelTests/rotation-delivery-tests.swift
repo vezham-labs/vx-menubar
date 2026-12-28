@@ -34,6 +34,48 @@ import Testing
     }
   }
 
+  @Test(arguments: [false, true])
+  func nextGestureInSameReadPreservesCompletedReversal(pinch: Bool) async throws {
+    var events = [CGEvent]()
+    let receiver = NativeGestureReceiver(rotationInterval: .milliseconds(8)) { events.append($0) }
+    for gesture in try [packet(1), packet(2, 5), packet(2, -5), packet(4)] {
+      #expect(receiver.receive(gesture, at: .zero))
+    }
+    for (phase, delta) in [(1, 0.0), (2, -0.125), (2, 0.125), (4, 0.0)] {
+      let event = makeTestGesture(kind: pinch ? 8 : 5, phase: Int64(phase))
+      event.setDoubleValueField(CGEventField(rawValue: pinch ? 113 : 114)!, value: delta)
+      let gesture = try #require(NativeGestureSource().capture(event))
+      #expect(receiver.receive(gesture, at: .zero))
+    }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while events.count < 8, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(events.count == 8)
+    let received = events.compactMap { NSEvent(cgEvent: $0) }
+    #expect(
+      received.map(\.phase) == [
+        .began, .changed, .changed, .ended, .began, .changed, .changed, .ended,
+      ])
+    #expect(received.prefix(4).map(\.rotation) == [0, 5, -5, 0])
+    #expect(received.suffix(4).allSatisfy { $0.type == (pinch ? .magnify : .rotate) })
+    #expect(events[2].timestamp >= events[1].timestamp + 8_000_000)
+    if !pinch { #expect(events[6].timestamp >= events[5].timestamp + 8_000_000) }
+  }
+
+  @Test func exitDuringFollowingRotationCancelsOnlyTheNewMotion() throws {
+    var events = [CGEvent]()
+    let receiver = NativeGestureReceiver(rotationInterval: .seconds(10)) { events.append($0) }
+    for gesture in try [packet(1), packet(2, 5), packet(2, -5), packet(4), packet(1), packet(2, 6)]
+    {
+      #expect(receiver.receive(gesture, at: .zero))
+    }
+    receiver.cancel(at: .zero)
+    let received = events.compactMap { NSEvent(cgEvent: $0) }
+    #expect(received.map(\.phase) == [.began, .changed, .changed, .ended, .began, .cancelled])
+    #expect(received.map(\.rotation) == [0, 5, -5, 0, 0, 0])
+  }
+
   @Test func onlyOppositeChangesWaitAndTheBacklogIsBounded() throws {
     var output = [CGEvent]()
     let receiver = NativeGestureReceiver(rotationInterval: .seconds(10)) { output.append($0) }

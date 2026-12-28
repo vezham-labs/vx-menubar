@@ -121,8 +121,10 @@ final class NativeGestureReceiver {
     self.pages = pages
     self.isPreview = isPreview
     self.deliver = deliver
-    self.rotation = RotationDelivery(interval: rotationInterval, deliver: deliver)
-    self.pinch = PinchDelivery(interval: pinchInterval, isPreview: isPreview, deliver: deliver)
+    let rotation = RotationDelivery(interval: rotationInterval, deliver: deliver)
+    self.rotation = rotation
+    self.pinch = PinchDelivery(
+      interval: pinchInterval, isPreview: isPreview, deliver: rotation.forwardPinch)
   }
 
   func scroll(
@@ -149,7 +151,9 @@ final class NativeGestureReceiver {
     event.flags = []
     let phase = event.getIntegerValueField(GestureStream.phase)
     if stream != .magnify { pinch.finish() }
-    if stream != .rotate || phase & 1 != 0 { rotation.finish() }
+    // vx-bot/NOTE: Starting the next rotation or pinch must not force a
+    // completed reversal into the same AppKit dispatch as its first change.
+    if stream != .rotate && (stream != .magnify || active[.rotate] != nil) { rotation.finish() }
     if stream == .navigate {
       navigate(event, phase: phase, at: point)
       return true

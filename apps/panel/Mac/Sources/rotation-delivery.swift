@@ -24,16 +24,26 @@ final class RotationDelivery {
   }
 
   func receive(_ event: CGEvent, change: Double?) {
-    // vx-bot/NOTE: Bound the wait to four direction changes even if a single
-    // read contains a long gesture. Preserve the original order on overflow.
+    // vx-bot/NOTE: Allow room for the end and next begin in one read.
+    // Bound both the number of delayed changes and the total events.
     let sample = Sample(event: event, angle: change)
-    if pending.count == 4 { finish() }
+    if pending.count >= 8 || (change != nil && pending.count(where: { $0.angle != nil }) >= 4) {
+      finish()
+    }
     if pending.isEmpty && !needsSpacing(sample) {
       post(sample)
       return
     }
     pending.append(sample)
     drain()
+  }
+
+  func forwardPinch(_ event: CGEvent) {
+    if pending.isEmpty {
+      deliver(event)
+    } else {
+      receive(event, change: nil)
+    }
   }
 
   private func needsSpacing(_ sample: Sample) -> Bool {
@@ -82,10 +92,12 @@ final class RotationDelivery {
   func finish(discardMotion: Bool = false) {
     timer?.cancel()
     timer = nil
-    while !pending.isEmpty {
-      let sample = pending.removeFirst()
-      if !discardMotion || sample.angle == nil { post(sample) }
+    // vx-bot/NOTE: Drop only the active gesture's tail. Its predecessor
+    // may have ended in the same network read and still needs both changes.
+    if discardMotion {
+      while pending.last?.angle != nil { pending.removeLast() }
     }
+    while !pending.isEmpty { post(pending.removeFirst()) }
     previous = 0
   }
 }
