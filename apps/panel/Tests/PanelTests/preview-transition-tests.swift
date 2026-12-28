@@ -545,6 +545,7 @@ import Testing
     var pan = false
     var ready = false
     var probes = 0
+    var standbyProbes = 0
     var probePoint: CGPoint?
     var probeSelection: Int?
     var duringProbe: (() -> Void)?
@@ -568,6 +569,8 @@ import Testing
       fittedWindow: { [weak self] _, point in
         guard let self else { return nil }
         self.probes += 1
+        // The pointer can also trigger a separate 120 ms dwell probe on entry.
+        if point == nil { self.standbyProbes += 1 }
         self.probePoint = point
         self.duringProbe?()
         var target = self.target
@@ -910,6 +913,76 @@ import Testing
       await pages.checking?.value
       #expect(fixture.probes == 1 && fixture.transition.prepared.isEmpty)
       #expect(fixture.transition.cancellations == 1)
+    }
+  }
+
+  @Test func standbyRenewalRechecksOnlyTheActiveSenderWhenReceiverPollsStall() async throws {
+    enum Case: CaseIterable {
+      case eligible, replaced, disconnected, revoked, localSecure, peerSecure, duringProbe
+      case zoomed, inactive, disabled, moving
+    }
+    let peer = UUID()
+    var trials: [(Case, Fixture, Task<Void, Never>)] = []
+    defer { for (_, fixture, _) in trials { fixture.relay.stop() } }
+    for trial in Case.allCases {
+      let fixture = Fixture()
+      fixture.ready = true
+      fixture.probeSelection = 21
+      let relay = fixture.relay
+      relay.secureInput = { false }
+      relay.configure(routes: [], hosts: [peer], mediaKeys: false)
+      relay.refreshPreview(requests: [peer], localSecure: false)
+      await fixture.pages.checking?.value
+      #expect(fixture.pages.standbyRenewal == nil)
+      relay.receive(.enter(0.5, .full), from: peer, previewRequests: [peer])
+      await fixture.pages.checking?.value
+      let pending = try #require(fixture.pages.standbyRenewal)
+      trials.append((trial, fixture, pending))
+      fixture.probeSelection = 23
+      switch trial {
+      case .eligible:
+        fixture.duringProbe = { [weak fixture] in
+          if fixture?.probePoint == nil { fixture?.time += .seconds(1) }
+        }
+      case .replaced:
+        relay.refreshPreview(requests: [peer], localSecure: false)
+        #expect(pending.isCancelled)
+      case .disconnected: relay.drop(peer)
+      case .revoked: relay.refreshPreview(requests: [], localSecure: false)
+      case .localSecure: relay.secureInput = { true }
+      case .peerSecure: relay.updateKeyboard(localSecure: false, securePeers: [peer])
+      case .duringProbe:
+        fixture.duringProbe = { [weak fixture, weak relay] in
+          if fixture?.probePoint == nil { relay?.secureInput = { true } }
+        }
+      case .zoomed: fixture.pan = true
+      case .inactive: await fixture.activate(nil)
+      case .disabled: fixture.ready = false
+      case .moving:
+        fixture.post(.began, -12)
+        await fixture.pages.pending?.value
+      }
+      fixture.time += .milliseconds(1250)
+    }
+    for (trial, fixture, pending) in trials {
+      await pending.value
+      await fixture.pages.standbyRenewal?.value
+      await fixture.pages.checking?.value
+      let renewed = trial == .eligible || trial == .replaced
+      // A contact prepares its own window without a standby selection.
+      let expected: [Int?] =
+        switch trial {
+        case .eligible: [21, 23, 23]
+        case .replaced: [21, 23]
+        case .moving: [21, nil]
+        default: [21]
+        }
+      #expect(fixture.transition.prepared.map(\.selection) == expected, "\(trial)")
+      let checked = renewed || trial == .duringProbe || trial == .zoomed
+      let count = trial == .eligible ? 3 : (checked ? 2 : 1)
+      #expect(fixture.standbyProbes == count, "\(trial)")
+      #expect(fixture.pages.standbyRenewal == nil)
+      #expect(fixture.selected.isEmpty && fixture.transition.presented.isEmpty)
     }
   }
 

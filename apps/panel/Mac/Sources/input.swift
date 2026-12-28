@@ -348,8 +348,8 @@ final class RemotePointer {
     }
   }
 
-  func refreshPreview(canReceive: Bool) {
-    gestures.pages.refreshPreview(canReceive: canReceive)
+  func refreshPreview(canReceive: Bool, revalidate: (() -> Bool)? = nil) {
+    gestures.pages.refreshPreview(canReceive: canReceive, revalidate: revalidate)
   }
 
   func enter(at fraction: Double, from edge: Edge) {

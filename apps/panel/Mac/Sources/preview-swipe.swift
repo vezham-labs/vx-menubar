@@ -201,6 +201,7 @@ final class PreviewPageTurn {
   private let keepReady: () -> Bool
   private let fittedWindow: @MainActor (pid_t, CGPoint?) async -> PreviewTransition.Target?
   private(set) var checking: Task<Void, Never>?
+  private(set) var standbyRenewal: Task<Void, Never>?
   private var nextCheck: ContinuousClock.Instant?
   private let workspace: NotificationCenter
   private var activation: AnyCancellable?
@@ -237,7 +238,9 @@ final class PreviewPageTurn {
 
   // Called by Link's receiver poll, even before the pointer crosses over.
   // Stop immediately on revocation. Never race the swipe's own AX actions.
-  func refreshPreview(canReceive: Bool) {
+  func refreshPreview(canReceive: Bool, revalidate: (() -> Bool)? = nil) {
+    standbyRenewal?.cancel()
+    standbyRenewal = nil
     guard canReceive, transition.isEnabled, keepReady() else {
       releaseTail()
       activation = nil
@@ -262,9 +265,23 @@ final class PreviewPageTurn {
         }
     }
     checkForeground()
+    // A delayed Link poll can let the 1.6 s stream expire between swipes.
+    // Bridge one missed interval and its recovery. A normal poll supersedes
+    // both checks. Never keep a stream going indefinitely on an old request.
+    guard let revalidate, nextCheck != nil, let pid = active() else { return }
+    standbyRenewal = Task { [weak self] in
+      defer { if !Task.isCancelled { self?.standbyRenewal = nil } }
+      for _ in 0..<2 {
+        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        guard !Task.isCancelled, let self, self.activation != nil, self.active() == pid,
+          self.lastProbe?.pid == pid, revalidate()
+        else { return }
+        self.checkForeground(revalidate: revalidate)
+      }
+    }
   }
 
-  private func checkForeground() {
+  private func checkForeground(revalidate: (() -> Bool)? = nil) {
     guard transition.isEnabled, keepReady(), let pid = active() else {
       if nextCheck != nil {
         stopChecking()
@@ -303,7 +320,9 @@ final class PreviewPageTurn {
       guard self.pending == nil, self.contact == nil || self.contact?.finished != nil else {
         return
       }
-      guard self.transition.isEnabled, self.keepReady(), self.active() == pid else {
+      guard self.transition.isEnabled, self.keepReady(), self.active() == pid,
+        revalidate?() != false
+      else {
         self.transition.cancel()
         return
       }
@@ -319,6 +338,8 @@ final class PreviewPageTurn {
   }
 
   private func stopChecking() {
+    standbyRenewal?.cancel()
+    standbyRenewal = nil
     checking?.cancel()
     checking = nil
     nextCheck = nil

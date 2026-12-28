@@ -177,7 +177,16 @@ final class InputRelay {
       && hosts.contains { id in
         requests.contains(id) && !securePeers.contains(id) && (receiving == nil || receiving == id)
       }
-    target.refreshPreview(canReceive: available)
+    guard available, let receiving else {
+      target.refreshPreview(canReceive: available)
+      return
+    }
+    target.refreshPreview(canReceive: true) { [weak self] in
+      guard let self else { return false }
+      return self.receiving == receiving && self.target.active && self.controlling == nil
+        && self.hosts.contains(receiving) && !self.securePeers.contains(receiving)
+        && !self.secureInput()
+    }
   }
 
   func updateKeyboard(localSecure: Bool, securePeers: Set<UUID>) {
