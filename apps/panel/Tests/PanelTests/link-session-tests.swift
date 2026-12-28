@@ -863,6 +863,44 @@ func shareSaveRetryRetainsDataAfterCollisionOrCancellation(cancelled: Bool) asyn
   #expect(receiver.message.isEmpty)
 }
 
+@Test @MainActor func interruptedFileCannotFinishAfterReconnect() throws {
+  var replies = [TransferMessage]()
+  func connection() -> LinkShare {
+    LinkShare(
+      peer: "Air", allowed: { true }, send: { replies.append($0) }, attention: { _ in })
+  }
+  func start(_ share: LinkShare, byte: UInt8) throws -> TransferMessage {
+    var sender = Transfer()
+    let data = Data(repeating: byte, count: 8193)
+    let offer = sender.start(kind: .file, name: "File.bin", data: data)
+    share.receive(try #require(offer))
+    share.accept()
+    let accept = replies.popLast()
+    let first = sender.receive(try #require(accept))
+    share.receive(try #require(first))
+    #expect(share.phase == .receiving && share.receivedItem == nil)
+    let ack = replies.popLast()
+    let last = sender.receive(try #require(ack))
+    return try #require(last)
+  }
+  let old = connection()
+  let late = try start(old, byte: 1)
+  old.disconnect()
+  #expect(!old.canPublish() && old.progress == 0 && old.offer == nil)
+
+  // vx-bot/NOTE: Same peer, filename, length and offset. Only the fresh transfer may finish.
+  let current = connection()
+  let final = try start(current, byte: 2)
+  old.receive(late)
+  current.receive(late)
+  current.receive(.cancel(late.id))
+  #expect(replies.isEmpty && old.receivedItem == nil)
+  #expect(current.phase == .receiving && !current.canPublish())
+  current.receive(final)
+  #expect(replies == [.ack(final.id, 8193)])
+  #expect(current.canPublish() && current.receivedItem?.data == Data(repeating: 2, count: 8193))
+}
+
 @Test @MainActor func disconnectedShareCannotDismissANewOfferFromTheSamePeer() throws {
   var secure = false
   var attention: [Bool] = []
