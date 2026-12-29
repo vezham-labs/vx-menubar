@@ -1130,13 +1130,68 @@ private final class DeferredDrop {
   }
 }
 
+@Test(arguments: ["txt", "png"]) @MainActor
+func fileDropKeepsTheOriginalWhenSwiftUIOnlyOffersContent(_ suffix: String) async throws {
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let name = "Panel " + UUID().uuidString + "." + suffix
+  let url = FileManager.default.temporaryDirectory.appending(component: name)
+  let original = try suffix == "png" ? singlePixelPNG() : Data("Link drop".utf8)
+  try original.write(to: url, options: .withoutOverwriting)
+  defer { try? FileManager.default.removeItem(at: url) }
+  try #require(board.writeObjects([url as NSURL]))
+  let provider = NSItemProvider()
+  let type: UTType = suffix == "png" ? .png : .plainText
+  provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) {
+    completion in
+    completion(original, nil)
+    return nil
+  }
+  let share = LinkShare(
+    peer: "Mini", allowed: { true }, send: { _ in Issue.record("Unreviewed item sent") },
+    attention: { _ in })
+  try #require(share.drop([provider], from: board))
+  board.clearContents()
+  try #require(board.setString("A later drag", forType: .string))
+  try await waitForLink { !share.working }
+  let item = try #require(share.prepared)
+  #expect(item.kind == .file && item.name == name && item.data == original)
+  #expect(share.offer == nil)
+  share.cancel()
+  try #require(share.drop([NSItemProvider(object: "A later drag" as NSString)], from: board))
+  try await waitForLink { !share.working }
+  #expect(share.prepared?.kind == .text && share.prepared?.data == Data("A later drag".utf8))
+}
+
+@Test(arguments: ["protected", "multiple", "invalid", "blocked"]) @MainActor
+func rejectedFileDragCannotFallBackToText(_ reason: String) async throws {
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let url = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+  let entry = NSPasteboardItem()
+  try #require(entry.setString(reason == "invalid" ? "" : url.absoluteString, forType: .fileURL))
+  if reason == "protected" {
+    try #require(entry.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")))
+  }
+  var objects: [NSPasteboardWriting] = [entry]
+  if reason == "multiple" { objects.append(url as NSURL) }
+  try #require(board.writeObjects(objects))
+  let share = LinkShare(
+    peer: "Mini", allowed: { reason != "blocked" }, send: { _ in Issue.record("Unexpected offer") },
+    attention: { _ in })
+  #expect(!share.drop([NSItemProvider(object: "Fallback" as NSString)], from: board))
+  #expect(!share.working && share.prepared == nil && share.offer == nil)
+}
+
 @Test @MainActor func secureInputWhileResolvingADroppedURLSkipsTheRead() async throws {
   var secure = false
   let share = LinkShare(
     peer: "Mini", allowed: { !secure }, send: { _ in Issue.record("Unexpected offer") },
     attention: { _ in })
   let source = DeferredDrop()
-  try #require(share.drop([source.provider(.fileURL)]))
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  try #require(share.drop([source.provider(.fileURL)], from: board))
   try await waitForLink { source.reply != nil }
   secure = true
   // vx-bot/NOTE: Reading the nonexistent file would produce a visible error.
@@ -1145,7 +1200,7 @@ private final class DeferredDrop {
   try await waitForLink { share.ready }
   #expect(!share.loadingDrop && !share.canPrepare && share.message.isEmpty)
   secure = false
-  try #require(share.drop([NSItemProvider(object: "Retry" as NSString)]))
+  try #require(share.drop([NSItemProvider(object: "Retry" as NSString)], from: board))
   try await waitForLink { share.prepared != nil }
   #expect(share.prepared?.data == Data("Retry".utf8) && !share.loadingDrop)
 }
@@ -1157,7 +1212,9 @@ private final class DeferredDrop {
     attention: { _ in }, clock: { now })
   let source = DeferredDrop()
   now += .seconds(180)
-  try #require(share.drop([source.provider(.utf8PlainText)]))
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  try #require(share.drop([source.provider(.utf8PlainText)], from: board))
   try await waitForLink { source.reply != nil }
   now += .seconds(119)
   share.expire()

@@ -72,7 +72,7 @@ struct ShareCard: View {
     .panelCard()
     .onDrop(of: canDrop ? [UTType.fileURL, .plainText, .image] : [], isTargeted: $targeted) {
       providers in
-      canDrop && share.drop(providers)
+      canDrop && share.drop(providers, from: NSPasteboard(name: .drag))
     }
   }
 

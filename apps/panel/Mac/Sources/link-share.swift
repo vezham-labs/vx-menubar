@@ -144,10 +144,18 @@ final class LinkShare: ObservableObject {
     }
   }
 
-  func drop(_ providers: [NSItemProvider]) -> Bool {
-    guard providers.count == 1, let provider = providers.first else { return false }
+  func drop(_ providers: [NSItemProvider], from board: NSPasteboard) -> Bool {
+    guard canPrepare, providers.count == 1, let provider = providers.first else { return false }
+    let file: URL?
+    do {
+      file = try SharedItem.droppedFile(on: board, provider: provider)
+    } catch {
+      message = error.localizedDescription
+      return false
+    }
     let started = prepare { [self] in
-      try await SharedItem.load(provider) { connected && allowed() }
+      if let file { return try await SharedItem.load(file: file) }
+      return try await SharedItem.load(provider) { connected && allowed() }
     }
     if started { dropStarted = clock() }
     return started

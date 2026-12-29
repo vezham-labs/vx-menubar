@@ -52,7 +52,7 @@ import UniformTypeIdentifiers
   }
 }
 
-private func singlePixelPNG() throws -> Data {
+func singlePixelPNG() throws -> Data {
   try #require(
     Data(
       base64Encoded:

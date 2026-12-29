@@ -118,7 +118,7 @@ final class EdgeDrop {
     .onDrop(of: [UTType.fileURL, .plainText, .image], isTargeted: nil) {
       [weak self, weak panel] providers in
       guard let self, let panel, window === panel, destination == route,
-        self.share(route.id) === share, share.drop(providers)
+        self.share(route.id) === share, share.drop(providers, from: NSPasteboard(name: .drag))
       else { return false }
       Task { @MainActor [weak self] in
         guard let self else { return }

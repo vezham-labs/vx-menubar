@@ -63,6 +63,26 @@ struct SharedItem: Sendable {
     }
   }
 
+  // vx-bot/NOTE: For a dragged file SwiftUI may offer just its decoded text
+  // or pixels. Capture the file URL during onDrop, before another drag starts.
+  @MainActor static func droppedFile(on board: NSPasteboard, provider: NSItemProvider) throws
+    -> URL?
+  {
+    let revision = board.changeCount
+    let types = board.types ?? []
+    try checkTypes(types.map(\.rawValue))
+    try checkTypes(provider.registeredTypeIdentifiers)
+    guard (board.pasteboardItems?.count ?? 0) <= 1 else { throw Failure.unsupported }
+    guard types.contains(.fileURL) else { return nil }
+    guard
+      let urls = board.readObjects(
+        forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+      urls.count == 1, let url = urls.first, url.isFileURL, (url.host ?? "").isEmpty
+    else { throw Failure.file }
+    guard board.changeCount == revision else { throw Failure.changed }
+    return url
+  }
+
   @MainActor static func load(_ provider: NSItemProvider, canRead: @MainActor () -> Bool)
     async throws -> SharedItem
   {
