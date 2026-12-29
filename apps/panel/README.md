@@ -2,6 +2,25 @@
 
 Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. Link pairs Macs over a local network for optional keyboard and pointer sharing, remote display and sound controls, and approved transfers.
 
+## Direct-download beta
+
+The [build 2 verification record](V1.md#direct-download-beta) separates installed-app checks from simulated events and physical checks still to run. The original [daily-use milestone](V1.md#milestone-closeout-on-29-december-2026) covers build 1.
+
+To stage a local download page from the repository root, put the notarized ZIP and its sibling `.sha256` in `dist/panel/releases`. Use the standard `shasum -a 256` format with the ZIP's basename. Run on a Mac with Xcode and the workspace dependencies installed.
+
+```sh
+bash apps/panel/Scripts/prepare-beta.sh Panel-0.1.0-52e00cef-arm64.zip
+```
+
+Open `dist/panel/beta/Panel-0.1.0-52e00cef-arm64/index.html`. The script verifies the archive checksum, signing team, notarization, architecture and minimum OS. It builds the download page, installation guide and privacy policy from [Beta](Beta), reads icons and version data from the signed app, and checks local links. It never uploads or replaces an existing site with different contents. Keep the whole generated folder together. The HTML templates contain tokens until this step runs.
+
+To exercise a first launch with isolated preferences and simulated display events, run only this suite from the repository root. It reads detected hardware and discards its test preferences. It does not change the login, unplug a display or put the Mac to sleep.
+
+```sh
+cd apps/panel
+PANEL_TEST_LIFECYCLE=1 swift test --scratch-path ../../dist/panel/swift --filter BetaLifecycleTests
+```
+
 ## Apple registration
 
 | Field                      | Value                                                                             |
