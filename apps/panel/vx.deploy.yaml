@@ -4,6 +4,7 @@ targets:
     deploymentTarget: '26.0'
     distribution: developer-id
     release:
+      buildNumber: 2
       scheme: Panel
       productName: Panel
       teamId: P9W66784XL

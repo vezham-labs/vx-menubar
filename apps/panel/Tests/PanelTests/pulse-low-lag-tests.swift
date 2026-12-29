@@ -375,13 +375,17 @@ import Testing
 
   @Test func privilegedCommandsAreBoundedAndSetRestorationBeforePause() throws {
     let script = PulseWatchdog.command(parent: 101, lease: 202, restoreOnly: false)
-    #expect(script.contains("kill -0 101 && kill -0 202"))
-    #expect(script.contains("remaining=900"))
-    let trap = try #require(script.range(of: "trap restore EXIT"))
-    let pause = try #require(script.range(of: "/sbin/ifconfig awdl0 down"))
-    let leaseCheck = try #require(script.range(of: "alive ||", options: .backwards))
-    #expect(leaseCheck.upperBound < trap.lowerBound)
-    #expect(trap.upperBound < pause.lowerBound)
+    #if DEBUG
+      #expect(script.contains("kill -0 101 && kill -0 202"))
+      #expect(script.contains("remaining=900"))
+      let trap = try #require(script.range(of: "trap restore EXIT"))
+      let pause = try #require(script.range(of: "/sbin/ifconfig awdl0 down"))
+      let leaseCheck = try #require(script.range(of: "alive ||", options: .backwards))
+      #expect(leaseCheck.upperBound < trap.lowerBound)
+      #expect(trap.upperBound < pause.lowerBound)
+    #else
+      #expect(script == "printf declined")
+    #endif
     let retry = PulseWatchdog.command(parent: 101, lease: 202, restoreOnly: true)
     #expect(!retry.contains("awdl0 down"))
     #expect(retry.contains("/sbin/ifconfig awdl0 up"))

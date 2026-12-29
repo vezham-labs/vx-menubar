@@ -47,7 +47,9 @@ private struct PulseDashboard: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      PulseLidControl(session: model.lidOverride, compact: true)
+      PulseLowLagRecovery(lag: model.lag, linked: !link.online.isEmpty)
+        .padding(.horizontal, 16)
+      PulseLidControl(session: model.lidOverride)
         .padding(.horizontal, 16)
       dashboard
     }
@@ -71,8 +73,8 @@ private struct PulseDashboard: View {
                   }
                 }.frame(width: min(364, max(312, size.size.width * 0.32)))
                 PulseTiles(
-                  frame: frame, history: pulse.history, lag: model.lag,
-                  linked: !link.online.isEmpty, networkColors: model.networkColors, dashboard: true
+                  frame: frame, history: pulse.history, networkColors: model.networkColors,
+                  dashboard: true
                 )
               }
               PulseProcessList(
@@ -87,7 +89,6 @@ private struct PulseDashboard: View {
         .scrollBounceBehavior(.basedOnSize)
       } else {
         VStack(spacing: 12) {
-          PulseLowLagRecovery(lag: model.lag, linked: !link.online.isEmpty)
           ProgressView("Reading this Mac…").frame(maxWidth: .infinity, maxHeight: .infinity)
         }.padding(16)
       }

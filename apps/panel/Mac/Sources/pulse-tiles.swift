@@ -4,8 +4,6 @@ struct PulseTiles: View {
   static let rowHeight: CGFloat = 100
   let frame: PulseFrame
   let history: PulseHistory
-  let lag: PulseLowLag
-  let linked: Bool
   let networkColors: NetworkColors
   var dashboard = false
   @State private var showNetwork = false
@@ -122,7 +120,7 @@ struct PulseTiles: View {
       PulseTile(
         title: "Network", icon: "globe", tint: .cyan, detail: frame.connection ?? "",
         reading: frame.speed?.downloadText ?? "—",
-        caption: frame.speed.map { "↑ " + $0.uploadText } ?? "measuring…", captionWidth: 73,
+        caption: frame.speed.map { "↑ " + $0.uploadText } ?? "measuring…",
         expanded: showNetwork
       ) {
         PulseTrend(
@@ -134,10 +132,6 @@ struct PulseTiles: View {
     .buttonStyle(.plain)
     .help("Network by App and Speed Test")
     .accessibilityHint(showNetwork ? "Close network details" : "Show Network by App and Speed Test")
-    .overlay(alignment: .bottomTrailing) {
-      PulseLowLagButton(lag: lag, linked: linked)
-        .padding(.trailing, 10).padding(.bottom, 7)
-    }
   }
 
   private var thermal: some View {
@@ -179,7 +173,6 @@ private struct PulseTile<Plot: View>: View {
   let detail: String
   let reading: String
   let caption: String
-  var captionWidth: CGFloat = .infinity
   var expanded: Bool?
   @ViewBuilder let plot: () -> Plot
 
@@ -201,7 +194,7 @@ private struct PulseTile<Plot: View>: View {
         .monospacedDigit()
       plot().frame(maxWidth: .infinity).frame(height: 18)
       Text(caption).font(.caption).foregroundStyle(.secondary)
-        .frame(maxWidth: captionWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
     .lineLimit(1).minimumScaleFactor(0.76)
     .frame(maxWidth: .infinity, alignment: .leading)

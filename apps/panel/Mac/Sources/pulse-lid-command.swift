@@ -43,21 +43,25 @@ enum PulseLidCommand {
         esac
         """
     }
-    return common + """
-      on_ac && [ "$(state)" = 0 ] && alive || { printf declined; exit 0; }
-      trap 'exit 0' HUP INT TERM
-      trap restore EXIT
-      SECONDS=0
-      /usr/bin/pmset -a disablesleep 1 >/dev/null || exit 0
-      [ "$(state)" = 1 ] || exit 0
-      remaining=900
-      while alive && [ "$remaining" -gt 0 ] && [ "$SECONDS" -lt 900 ]; do
-        if [ $((remaining % 10)) -eq 0 ]; then
-          on_ac && [ "$(state)" = 1 ] || break
-        fi
-        /bin/sleep 1 || break
-        remaining=$((remaining - 1))
-      done
-      """
+    #if DEBUG
+      return common + """
+        on_ac && [ "$(state)" = 0 ] && alive || { printf declined; exit 0; }
+        trap 'exit 0' HUP INT TERM
+        trap restore EXIT
+        SECONDS=0
+        /usr/bin/pmset -a disablesleep 1 >/dev/null || exit 0
+        [ "$(state)" = 1 ] || exit 0
+        remaining=900
+        while alive && [ "$remaining" -gt 0 ] && [ "$SECONDS" -lt 900 ]; do
+          if [ $((remaining % 10)) -eq 0 ]; then
+            on_ac && [ "$(state)" = 1 ] || break
+          fi
+          /bin/sleep 1 || break
+          remaining=$((remaining - 1))
+        done
+        """
+    #else
+      return "printf declined"
+    #endif
   }
 }

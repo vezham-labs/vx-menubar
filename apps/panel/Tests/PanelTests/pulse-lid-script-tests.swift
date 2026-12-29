@@ -123,9 +123,13 @@ struct PulseLidScriptTests {
   @Test(.enabled(if: ProcessInfo.processInfo.environment["PANEL_TEST_RECOVERY"] == "1"))
   func helperAgreesWithLiveSleepAndPowerStatus() async throws {
     try #require(PulseLidOverride.readSleepFlag() == false)
-    let powered = await PulseDeskState.current().powered
     #expect(try run("liveRead", restoreOnly: true) == ["restored"])
-    let expected = powered ? ["would-enable", "restored"] : ["declined"]
+    #if DEBUG
+      let powered = await PulseDeskState.current().powered
+      let expected = powered ? ["would-enable", "restored"] : ["declined"]
+    #else
+      let expected = ["declined"]
+    #endif
     #expect(try run("liveRead") == expected)
   }
 
@@ -187,29 +191,35 @@ struct PulseLidScriptTests {
     #expect(!PulseAdminHeartbeat.send(writer))
   }
 
-  // vx-bot/NOTE: Only the fixture shell signals itself. The first signal interrupts
-  // the simulated write. The second must leave the exit trap free to finish.
-  @Test func interruptionDuringWriteRestoresOnceDespiteRepeatedTermination() throws {
-    #expect(try run("interrupted") == ["enable", "reset", "restored"])
-  }
+  #if DEBUG
+    // vx-bot/NOTE: Only the fixture shell signals itself. The first signal interrupts
+    // the simulated write. The second must leave the exit trap free to finish.
+    @Test func interruptionDuringWriteRestoresOnceDespiteRepeatedTermination() throws {
+      #expect(try run("interrupted") == ["enable", "reset", "restored"])
+    }
 
-  @Test func restoresOnUnplugAndLeaseLoss() throws {
-    #expect(try run("unplug") == ["enable", "unplugged", "reset", "restored"])
-    #expect(try run("lease") == ["enable", "lease-ended", "reset", "restored"])
-  }
+    @Test func restoresOnUnplugAndLeaseLoss() throws {
+      #expect(try run("unplug") == ["enable", "unplugged", "reset", "restored"])
+      #expect(try run("lease") == ["enable", "lease-ended", "reset", "restored"])
+    }
 
-  @Test func expiresAndCleansUpEvenOnAPartiallyFailedEnable() throws {
-    let script = PulseLidCommand.script(parent: 101, lease: 202, restoreOnly: false)
-    #expect(script.contains("remaining=900"))
-    #expect(try run("timer") == ["enable", "reset", "restored"])
-    #expect(try run("stalled") == ["enable", "reset", "restored"])
-    #expect(try run("partial") == ["enable", "reset", "restored"])
-  }
+    @Test func expiresAndCleansUpEvenOnAPartiallyFailedEnable() throws {
+      let script = PulseLidCommand.script(parent: 101, lease: 202, restoreOnly: false)
+      #expect(script.contains("remaining=900"))
+      #expect(try run("timer") == ["enable", "reset", "restored"])
+      #expect(try run("stalled") == ["enable", "reset", "restored"])
+      #expect(try run("partial") == ["enable", "reset", "restored"])
+    }
 
-  @Test(arguments: ["retry", "noEffect"])
-  func verifiesEveryRestoreAndBoundsRetries(_ scenario: String) throws {
-    #expect(try run(scenario) == ["enable", "unplugged", "reset", "reset", "reset", "retry"])
-  }
+    @Test(arguments: ["retry", "noEffect"])
+    func verifiesEveryRestoreAndBoundsRetries(_ scenario: String) throws {
+      #expect(try run(scenario) == ["enable", "unplugged", "reset", "reset", "reset", "retry"])
+    }
+  #else
+    @Test func publicBuildRejectsSessionStart() throws {
+      #expect(try run("normal") == ["declined"])
+    }
+  #endif
 
   @Test func explicitRecoveryRechecksTheLeaseBeforeEveryWrite() throws {
     #expect(try run("expiredRestore", restoreOnly: true) == ["retry"])

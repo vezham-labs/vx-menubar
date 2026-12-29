@@ -19,10 +19,13 @@ import {readFileSync} from 'node:fs'
 import {parse} from 'yaml'
 const {core} = parse(readFileSync('vx.app.yaml', 'utf8'))
 const {targets: {macos}} = parse(readFileSync('vx.deploy.yaml', 'utf8'))
+if (!Number.isSafeInteger(macos.release.buildNumber) || macos.release.buildNumber < 1) {
+  throw new Error("Set a positive integer buildNumber in vx.deploy.yaml")
+}
 console.log(JSON.stringify({
   CFBundleExecutable: 'Panel', CFBundleIdentifier: macos.bundleIdentifier,
   CFBundleName: core.shortName, CFBundleDisplayName: core.shortName,
-  CFBundleShortVersionString: String(core.version), CFBundleVersion: '1',
+  CFBundleShortVersionString: String(core.version), CFBundleVersion: String(macos.release.buildNumber),
   CFBundlePackageType: 'APPL', LSUIElement: true,
   LSApplicationCategoryType: 'public.app-category.utilities',
   LSMinimumSystemVersion: macos.deploymentTarget, NSHighResolutionCapable: true,

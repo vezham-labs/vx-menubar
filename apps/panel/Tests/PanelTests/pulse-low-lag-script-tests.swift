@@ -100,31 +100,37 @@ struct PulseLowLagScriptTests {
     #expect(try run(scenario) == ["declined"])
   }
 
-  // vx-bot/NOTE: Only the fixture shell signals itself. The first signal interrupts
-  // the simulated write. The second must leave the exit trap free to finish.
-  @Test func interruptionDuringWriteRestoresOnceDespiteRepeatedTermination() throws {
-    #expect(try run("interrupted") == ["down", "up at 0", "restored"])
-  }
+  #if DEBUG
+    // vx-bot/NOTE: Only the fixture shell signals itself. The first signal interrupts
+    // the simulated write. The second must leave the exit trap free to finish.
+    @Test func interruptionDuringWriteRestoresOnceDespiteRepeatedTermination() throws {
+      #expect(try run("interrupted") == ["down", "up at 0", "restored"])
+    }
 
-  @Test func anIgnoredPauseOrEarlyReactivationEndsWithoutAnotherWrite() throws {
-    #expect(try run("ignoredPause") == ["down", "restored"])
-    #expect(try run("reactivated") == ["down", "tick 1", "restored"])
-  }
+    @Test func anIgnoredPauseOrEarlyReactivationEndsWithoutAnotherWrite() throws {
+      #expect(try run("ignoredPause") == ["down", "restored"])
+      #expect(try run("reactivated") == ["down", "tick 1", "restored"])
+    }
 
-  @Test(arguments: ["failedConfirmation", "invalidConfirmation"])
-  func aPauseWithoutAConfirmedDownStateRestoresImmediately(_ scenario: String) throws {
-    #expect(try run(scenario) == ["down", "up at 0", "restored"])
-  }
+    @Test(arguments: ["failedConfirmation", "invalidConfirmation"])
+    func aPauseWithoutAConfirmedDownStateRestoresImmediately(_ scenario: String) throws {
+      #expect(try run(scenario) == ["down", "up at 0", "restored"])
+    }
 
-  @Test func elapsedDeadlineRestoresEvenWhenTheLeaseSurvivesAStall() throws {
-    #expect(try run("stalled") == ["down", "up at 1", "restored"])
-  }
+    @Test func elapsedDeadlineRestoresEvenWhenTheLeaseSurvivesAStall() throws {
+      #expect(try run("stalled") == ["down", "up at 1", "restored"])
+    }
 
-  @Test func restoresOnLeaseLossTimeoutAndPartialFailure() throws {
-    #expect(try run("lease") == ["down", "up at 1", "restored"])
-    #expect(try run("timeout") == ["down", "up at 900", "restored"])
-    #expect(try run("partial") == ["down", "up at 0", "restored"])
-  }
+    @Test func restoresOnLeaseLossTimeoutAndPartialFailure() throws {
+      #expect(try run("lease") == ["down", "up at 1", "restored"])
+      #expect(try run("timeout") == ["down", "up at 900", "restored"])
+      #expect(try run("partial") == ["down", "up at 0", "restored"])
+    }
+  #else
+    @Test func publicBuildRejectsSessionStart() throws {
+      #expect(try run("normal") == ["declined"])
+    }
+  #endif
 
   @Test func explicitRestoreRechecksTheLeaseBeforeEveryWrite() throws {
     #expect(try run("expiredRestore", recovery: true) == ["retry"])

@@ -48,7 +48,8 @@ if [[ "$task" == check-signing ]]; then
   done
   next="$(dirname "$staged")/Next.app"
   ditto "$staged" "$next"
-  plutil -replace CFBundleVersion -string 2 "$next/Contents/Info.plist"
+  previous=$(plutil -extract CFBundleVersion raw "$next/Contents/Info.plist")
+  plutil -replace CFBundleVersion -string "$((previous + 1))" "$next/Contents/Info.plist"
   sign_panel "$next"
   check_update "$staged" "$next"
   check_update "$next" "$staged"

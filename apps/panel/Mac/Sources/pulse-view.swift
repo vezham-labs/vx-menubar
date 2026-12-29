@@ -36,8 +36,7 @@ struct PulseView: View {
             PulseSummary(
               frame: frame, history: pulse.history, openDashboard: model.openPulseDashboard)
             PulseTiles(
-              frame: frame, history: pulse.history, lag: model.lag,
-              linked: !model.link.online.isEmpty, networkColors: model.networkColors
+              frame: frame, history: pulse.history, networkColors: model.networkColors
             )
             if let battery = frame.snapshot.batteries?.first, let percent = battery.percent {
               PulseBattery(battery: battery, percent: percent, frame: frame, history: pulse.history)
@@ -49,8 +48,8 @@ struct PulseView: View {
               ProgressView().controlSize(.small)
               Text("Reading this Mac…").font(.callout)
             }.panelCard()
-            PulseLowLagRecovery(lag: model.lag, linked: !model.link.online.isEmpty)
           }
+          PulseLowLagRecovery(lag: model.lag, linked: !model.link.online.isEmpty)
           PulseActions(
             tools: pulse.tools, model: model, activity: pulse.frame?.activity, clean: clean)
           if pulse.frame != nil {
@@ -100,7 +99,7 @@ private struct PulseActions: View {
           .accessibilityLabel("Clean this Mac").help("Review cleanup")
       }
       .buttonStyle(.glass).controlSize(.small).lineLimit(1)
-      PulseLidControl(session: model.lidOverride, compact: true)
+      PulseLidControl(session: model.lidOverride)
       if let error = tools.error { Text(error).font(.caption) }
     }
     .padding(.horizontal, 12).padding(.vertical, 10)

@@ -2,6 +2,8 @@
 
 Pulse uses native macOS readings and Panel’s own score. Mole Desktop is a visual reference. Pulse never launches Mole or reads its stored data. These readings stay on this Mac.
 
+> **Direct-download beta** · Low Lag and the system-wide sleep override are restricted to recovery. The start procedures below document earlier development tests. Keep new sessions disabled until privileged recovery has been verified on hardware.
+
 ## Priority · Mole dashboard parity on the Air
 
 The compact menu and the standalone Pulse dashboard use the same native readings, Liquid Glass and health formula. To compare the two dashboards, open **View → Open Pulse Dashboard** and Mole’s Status window on the same Mac. Allow a few refreshes for the power and disk rates to appear.

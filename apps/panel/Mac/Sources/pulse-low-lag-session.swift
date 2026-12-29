@@ -42,12 +42,14 @@ final class PulseWatchdog: PulseAdminSession {
   enum Purpose { case lowLag, closedLid }
 
   init(_ purpose: Purpose, restoreOnly: Bool) throws {
+    // No privileged starts in the public beta, even from a stale confirmation.
+    guard restoreOnly else { throw CocoaError(.featureUnsupported) }
     // vx-bot/NOTE: The pipe is a lease. Its only writer lives in Panel.
     // Closing it or losing Panel ends the unprivileged gate, even during approval.
     guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC) == 0
     else { throw POSIXError(.EBADF) }
     try PulseAdminHeartbeat.configure(
-      gate, writer: input.fileHandleForWriting, restoreOnly: restoreOnly)
+      gate, writer: input.fileHandleForWriting, restoreOnly: true)
     gate.standardInput = input
     gate.standardOutput = FileHandle.nullDevice
     gate.standardError = FileHandle.nullDevice
@@ -55,10 +57,10 @@ final class PulseWatchdog: PulseAdminSession {
     let script =
       switch purpose {
       case .lowLag:
-        Self.command(parent: getpid(), lease: gate.processIdentifier, restoreOnly: restoreOnly)
+        Self.command(parent: getpid(), lease: gate.processIdentifier, restoreOnly: true)
       case .closedLid:
         PulseLidCommand.script(
-          parent: getpid(), lease: gate.processIdentifier, restoreOnly: restoreOnly)
+          parent: getpid(), lease: gate.processIdentifier, restoreOnly: true)
       }
     request.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
     request.arguments = [
@@ -148,24 +150,28 @@ final class PulseWatchdog: PulseAdminSession {
 
       """
     if restoreOnly { return preamble + "restore explicit" }
-    // vx-bot/NOTE: A successful write can leave AWDL up. Check again after
-    // the first tick in case macOS reactivated it before Panel's first poll.
-    return preamble + """
-      interface_is up || { printf declined; exit 0; }
-      trap 'exit 0' HUP INT TERM
-      alive || { printf declined; exit 0; }
-      trap restore EXIT
-      SECONDS=0
-      /sbin/ifconfig awdl0 down || exit 0
-      interface_is down || exit 0
-      remaining=900
-      while alive && [ "$remaining" -gt 0 ] && [ "$SECONDS" -lt 900 ]; do
-        /bin/sleep 1 || break
-        remaining=$((remaining - 1))
-        if [ "$remaining" -eq 899 ] || [ $((remaining % 10)) -eq 0 ]; then
-          interface_is down || break
-        fi
-      done
-      """
+    #if DEBUG
+      // vx-bot/NOTE: A successful write can leave AWDL up. Check again after
+      // the first tick in case macOS reactivated it before Panel's first poll.
+      return preamble + """
+        interface_is up || { printf declined; exit 0; }
+        trap 'exit 0' HUP INT TERM
+        alive || { printf declined; exit 0; }
+        trap restore EXIT
+        SECONDS=0
+        /sbin/ifconfig awdl0 down || exit 0
+        interface_is down || exit 0
+        remaining=900
+        while alive && [ "$remaining" -gt 0 ] && [ "$SECONDS" -lt 900 ]; do
+          /bin/sleep 1 || break
+          remaining=$((remaining - 1))
+          if [ "$remaining" -eq 899 ] || [ $((remaining % 10)) -eq 0 ]; then
+            interface_is down || break
+          fi
+        done
+        """
+    #else
+      return "printf declined"
+    #endif
   }
 }

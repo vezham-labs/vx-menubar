@@ -135,8 +135,6 @@ struct PulseSettings: View {
             "Awake pauses at 10% battery or under serious thermal pressure and resumes when power and temperature recover. Closing the lid or choosing Sleep still works."
           ).supporting()
         }
-      }
-      Section("Without an external display") {
         PulseLidControl(session: model.lidOverride)
       }
       Section("Clean Screen") {
