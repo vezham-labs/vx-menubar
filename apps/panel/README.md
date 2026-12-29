@@ -4,7 +4,7 @@ Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. 
 
 ## Direct-download beta
 
-The [build 2 verification record](V1.md#direct-download-beta) separates installed-app checks from simulated events and physical checks still to run. The original [daily-use milestone](V1.md#milestone-closeout-on-29-december-2026) covers build 1.
+The [build 2 verification record](V1.md#direct-download-beta) covers the installed apps, simulated events, [physical checks](V1.md#physical-checks-on-the-notarized-beta) and the [fresh account test](V1.md#fresh-macos-account). The original [daily-use milestone](V1.md#milestone-closeout-on-29-december-2026) covers build 1.
 
 To stage a local download page from the repository root, put the notarized ZIP and its sibling `.sha256` in `dist/panel/releases`. Use the standard `shasum -a 256` format with the ZIP's basename. Run on a Mac with Xcode and the workspace dependencies installed.
 
