@@ -71,7 +71,8 @@ final class LinkModel: ObservableObject {
   private var pairing: Pairing?
   private var browsing = false
   private var started = false
-  private var startupCheck: Task<Void, Never>?
+  private var desktopReady: @MainActor () -> Bool = { false }
+  private var desktopCheck: Task<Void, Never>?
   private static let waitingForDesktop = Notification.Name("app.vezham.panel.link.waitForDesktop")
   private var suspensions = Set<Notification.Name>()
   private var observers: [NSObjectProtocol] = []
@@ -193,24 +194,27 @@ final class LinkModel: ObservableObject {
     observe(
       DistributedNotificationCenter.default(), .init("com.apple.screenIsLocked"),
       .init("com.apple.screenIsUnlocked"))
-    // vx-bot/NOTE: A relaunch after a lock misses the original notification.
-    // Subscribe first, then hold a separate startup pause until the desktop
-    // is available. Releasing it cannot clear sleep, lock or manual pauses.
-    if !desktopReady() {
-      suspensions.insert(Self.waitingForDesktop)
-      startupCheck = Task { [weak self] in
-        while !Task.isCancelled {
-          do { try await Task.sleep(for: .seconds(1)) } catch { return }
-          guard let self, self.started, !Task.isCancelled else { return }
-          guard desktopReady() else { continue }
-          self.session(Self.waitingForDesktop, paused: false)
-          return
-        }
-      }
-    }
+    self.desktopReady = desktopReady
+    checkDesktop()
     if pausedAll { suspensions.insert(Self.userPause) }
     if suspensions.isEmpty { connections.resume() }
     updateState()
+  }
+
+  // vx-bot/NOTE: A lock can predate launch, and a wake or unlock notification
+  // can arrive before the login window yields the console to the desktop.
+  private func checkDesktop() {
+    guard !desktopReady(), suspensions.insert(Self.waitingForDesktop).inserted else { return }
+    desktopCheck = Task { [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        guard let self, self.started, !Task.isCancelled else { return }
+        guard self.desktopReady() else { continue }
+        self.desktopCheck = nil
+        self.session(Self.waitingForDesktop, paused: false)
+        return
+      }
+    }
   }
 
   private func observe(
@@ -242,8 +246,11 @@ final class LinkModel: ObservableObject {
       relay.stop()
       connections.suspend()
     } else if suspensions.remove(reason) != nil && suspensions.isEmpty && started {
-      connections.resume()
-      discover(browsing)
+      if reason != Self.waitingForDesktop { checkDesktop() }
+      if suspensions.isEmpty {
+        connections.resume()
+        discover(browsing)
+      }
     }
     configureInput()
     updateState()
@@ -251,8 +258,9 @@ final class LinkModel: ObservableObject {
 
   func shutdown() {
     started = false
-    startupCheck?.cancel()
-    startupCheck = nil
+    desktopReady = { false }
+    desktopCheck?.cancel()
+    desktopCheck = nil
     suspensions.remove(Self.waitingForDesktop)
     headless.update(peers: [], online: [], active: false)
     timer?.cancel()

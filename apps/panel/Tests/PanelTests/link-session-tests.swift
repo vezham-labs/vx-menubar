@@ -192,7 +192,21 @@ func twoMacsWithIndependentOutputs(miniStartsLocked: Bool) async throws {
   try await waitForLink { air.online == [second] && air.remote[first] == nil }
   #expect(air.remote[second] == [local])
   output = output.changing(.volume, to: 0.25)
+  // vx-bot/NOTE: The unlock notification can precede the console desktop.
+  if miniStartsLocked { startup.unlocked = false }
+  let closedChannel = ports[first]
+  let attemptsBeforeWake = startup.miniAttempts
   mini.session(lock, paused: false)
+  if miniStartsLocked {
+    #expect(mini.state == .idle)
+    #expect(ports[first] === closedChannel)
+    try await waitForLink {
+      air.online.contains(first)
+        || (ports[first] === closedChannel && startup.miniAttempts > attemptsBeforeWake)
+    }
+    #expect(air.online == [second] && air.remote[first] == nil)
+    startup.unlocked = true
+  }
   try await waitForLink { air.online == [first, second] && air.remote[first] == [dell, output] }
   observation.cancel()
   #expect(!otherDropped)
