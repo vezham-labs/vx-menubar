@@ -105,7 +105,7 @@ struct InputInterruptionTests {
     #expect(trace.route(momentum: .begin) == .local)
   }
 
-  @Test func returningHomeDoesNotScrollTheLocalAppWithRemoteMomentum() async throws {
+  private func controllingPeer() async throws -> (TestLinkTap, InputRelay, TrustedPeer) {
     let cursor = ControllerCursor()
     cursor.foreground = { false }
     cursor.hide = { .success }
@@ -114,14 +114,9 @@ struct InputInterruptionTests {
     let tap = TestLinkTap()
     let relay = InputRelay(tap: tap, cursor: cursor)
     relay.secureInput = { false }
-    var sent = [ScrollPacket]()
-    relay.send = { _, message in
-      if case .scroll(let packet) = message { sent.append(packet) }
-    }
     var peer = TrustedPeer(id: UUID(), name: "Test", receiving: false, enabled: true)
     peer.input = true
     relay.configure(routes: [peer], hosts: [], mediaKeys: false)
-    defer { relay.stop() }
 
     // Use the outer edge even when two displays share an interior seam.
     let bounds = NSScreen.screens.compactMap { screen -> CGRect? in
@@ -139,6 +134,71 @@ struct InputInterruptionTests {
     move.setIntegerValueField(.mouseEventDeltaX, value: 4)
     try await Task.sleep(for: .milliseconds(520))
     try #require(tap.filter(.mouseMoved, move) && relay.controlling?.id == peer.id)
+    return (tap, relay, peer)
+  }
+
+  @Test(arguments: [false, true])
+  func returningHomeEndsHeldRemoteKeysWithoutTypingLocally(drop: Bool) async throws {
+    let (tap, relay, peer) = try await controllingPeer()
+    defer { relay.stop() }
+    var sent = [UInt16]()
+    relay.send = { _, message in
+      if case .key(let code, _, _, _) = message { sent.append(code) }
+    }
+    func key(_ code: UInt16, down: Bool = true, repeating: Bool = false) throws -> Bool {
+      let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down))
+      event.flags = []
+      event.setIntegerValueField(.keyboardEventAutorepeat, value: repeating ? 1 : 0)
+      return tap.filter(down ? .keyDown : .keyUp, event)
+    }
+    #expect(try key(7))
+    #expect(try key(7, repeating: true))
+    #expect(try key(8))
+    #expect(try key(9))
+    #expect(try key(9, down: false))
+    if drop {
+      relay.drop(peer.id)
+    } else {
+      relay.returnHome(peer.id, at: 0.5)
+    }
+    #expect(relay.controlling == nil)
+    #expect(try !key(9, repeating: true))
+    #expect(try !key(9, down: false))
+    #expect(try key(7, repeating: true))
+    #expect(try key(7, repeating: true))
+    #expect(try key(7, down: false))
+    #expect(try !key(7))
+    #expect(try !key(7, repeating: true))
+    #expect(try !key(7, down: false))
+    // A new press wins even if we missed the physical release of the previous one.
+    #expect(try !key(8))
+    #expect(try !key(8, repeating: true))
+    #expect(try !key(8, down: false))
+    #expect(sent == [7, 7, 8, 9, 9])
+  }
+
+  @Test func localSecureInputOwnsTheKeyboardAfterReturningHome() async throws {
+    let (tap, relay, peer) = try await controllingPeer()
+    defer { relay.stop() }
+    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 7, keyDown: true))
+    event.flags = []
+    #expect(tap.filter(.keyDown, event))
+    relay.returnHome(peer.id, at: 0.5)
+    relay.secureInput = { true }
+    event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+    #expect(!tap.filter(.keyDown, event))
+    relay.secureInput = { false }
+    event.type = .keyUp
+    #expect(!tap.filter(.keyUp, event))
+  }
+
+  @Test func returningHomeDoesNotScrollTheLocalAppWithRemoteMomentum() async throws {
+    let (tap, relay, peer) = try await controllingPeer()
+    defer { relay.stop() }
+    var sent = [ScrollPacket]()
+    relay.send = { _, message in
+      if case .scroll(let packet) = message { sent.append(packet) }
+    }
 
     func scroll(_ sample: ScrollPacket) throws -> Bool {
       let event = try #require(sample.event(source: nil))

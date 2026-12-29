@@ -131,6 +131,7 @@ final class InputRelay {
   private let trackpad = NativeGestureSource()
   private let cursor: ControllerCursor
   private var scroll = ScrollHandoff()
+  private var forwardedKeys = Set<UInt16>()
   private var resign: AnyCancellable?
   private var routes = [TrustedPeer]()
   private var hosts = Set<UUID>()
@@ -228,7 +229,10 @@ final class InputRelay {
       }
     }
     edgeDrop.check(routes)
-    if routes.isEmpty { scroll = ScrollHandoff() }
+    if routes.isEmpty {
+      scroll = ScrollHandoff()
+      forwardedKeys.removeAll()
+    }
     self.routes = routes
     self.mediaKeys = mediaKeys
     guard reinstall else { return }
@@ -433,7 +437,9 @@ final class InputRelay {
     if systemKey || type == .keyDown || type == .keyUp || type == .flagsChanged {
       let remoteSecure = controlling.map { securePeers.contains($0.id) } ?? false
       switch Self.keyboardAction(localSecure: localSecure, remoteSecure: remoteSecure) {
-      case .local: return false
+      case .local:
+        forwardedKeys.removeAll()
+        return false
       case .suppress:
         if type == .keyDown { checkPauseShortcut(event) }
         return true
@@ -463,6 +469,16 @@ final class InputRelay {
       return mediaKeys && media(key.adjustment, key.shouldAdjust, false)
     }
     guard let id = controlling?.id else {
+      // vx-bot/NOTE: The receiver already released keys held across the edge.
+      // Ignore only their trailing repeats and key-up. A new press belongs here.
+      if !forwardedKeys.isEmpty, type == .keyDown || type == .keyUp {
+        let key = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
+        if type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 1 {
+          return forwardedKeys.contains(key)
+        }
+        let forwarded = forwardedKeys.remove(key) != nil
+        return type == .keyUp && forwarded
+      }
       if type == .leftMouseUp { edgeDrop.release() }
       if type == .leftMouseDragged {
         let hit = SourceEdge.match(
@@ -532,11 +548,13 @@ final class InputRelay {
         }
         down = pressed
       }
-      send(
-        id,
-        .key(
-          key, down, event.flags.rawValue,
-          event.getIntegerValueField(.keyboardEventAutorepeat) == 1))
+      let repeating = event.getIntegerValueField(.keyboardEventAutorepeat) == 1
+      if type == .keyDown, !repeating {
+        forwardedKeys.insert(key)
+      } else if type == .keyUp {
+        forwardedKeys.remove(key)
+      }
+      send(id, .key(key, down, event.flags.rawValue, repeating))
     default: return false
     }
     return true
