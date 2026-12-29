@@ -546,7 +546,7 @@ final class Screen: ObservableObject, Identifiable {
     if success {
       levels[key] = level.replacing(current: target)
     } else {
-      problem = "Monitor did not respond. Check DDC/CI and refresh."
+      problem = "Couldn’t confirm the monitor setting. Check DDC/CI and refresh."
     }
     return success
   }

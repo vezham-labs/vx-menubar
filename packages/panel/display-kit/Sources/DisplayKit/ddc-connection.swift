@@ -33,17 +33,23 @@ final class DDCConnection {
         continue
       }
 
-      guard let code = profile.commands(for: control).first else { continue }
-      for _ in 0..<settings.attempts {
-        guard !Task.isCancelled else { return }
-        if let bytes = transport.read(code: code, delayMilliseconds: settings.delayMilliseconds),
-          let level = DDC.parse(bytes, for: control, profile: profile)
-        {
-          levels[control] = level
-          break
-        }
+      if let level = read(control) { levels[control] = level }
+    }
+  }
+
+  private func read(_ control: Control, expecting value: UInt16? = nil) -> Level? {
+    let profile = settings[control]
+    guard let code = profile.commands(for: control).first else { return nil }
+    for _ in 0..<settings.attempts {
+      guard !Task.isCancelled else { return nil }
+      if let bytes = transport.read(code: code, delayMilliseconds: settings.delayMilliseconds),
+        let level = DDC.parse(bytes, for: control, profile: profile),
+        value == nil || level.current == value
+      {
+        return level
       }
     }
+    return nil
   }
 
   func write(_ control: Control, value: UInt16) -> Bool {
@@ -54,7 +60,15 @@ final class DDCConnection {
       usleep(10_000)
       guard transport.write(code: code, value: value) || first else { return false }
     }
-    levels[control] = level.replacing(current: value)
+    // vx-bot/NOTE: A bridge can accept a volume write while the monitor stays at full
+    // volume. The next command may unmute it, so confirm readable audio controls first.
+    if !level.isAssumed, control == .volume || control == .mute {
+      usleep(10_000)
+      guard let confirmed = read(control, expecting: value) else { return false }
+      levels[control] = confirmed
+    } else {
+      levels[control] = level.replacing(current: value)
+    }
     return true
   }
 }

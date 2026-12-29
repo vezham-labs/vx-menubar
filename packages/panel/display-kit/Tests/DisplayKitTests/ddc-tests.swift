@@ -222,6 +222,72 @@ func calibratedCommandsRoundTripRawSteps(_ control: Control) throws {
   #expect(next.levels[.contrast]?.current == 20)
 }
 
+@Test(arguments: [Control.volume, .mute])
+func readableAudioRequiresConfirmedChanges(_ control: Control) throws {
+  let bus = MonitorStub()
+  let settings = singleControl(control)
+  let code = control.rawValue
+  let original: UInt8 = control == .volume ? 100 : 1
+  let target: UInt8 = control == .volume ? 99 : 2
+  let maximum: UInt8 = control == .volume ? 100 : 2
+  let stale = response(code, current: original, maximum: maximum)
+  let accepted = response(code, current: target, maximum: maximum)
+  let session = DDCConnection(transport: bus, settings: settings)
+  bus.replies = [stale, stale, stale]
+  session.probe()
+  let previous = try #require(session.levels[control])
+
+  #expect(!session.write(control, value: UInt16(target)))
+  #expect(session.levels[control] == previous)
+  #expect(bus.reads == [code, code, code])
+  #expect(bus.writes == [code, code])
+
+  var corrupt = accepted
+  corrupt[10] ^= 1
+  bus.replies = [corrupt]
+  #expect(!session.write(control, value: UInt16(target)))
+  #expect(session.levels[control] == previous)
+
+  bus.replies = [stale, accepted]
+  #expect(session.write(control, value: UInt16(target)))
+  #expect(session.levels[control]?.current == UInt16(target))
+  #expect(bus.replies.isEmpty)
+}
+
+@Test func volumeReadbackUsesConfiguredCommandAndDelay() {
+  var settings = singleControl(.volume)
+  settings[.volume].codes = [0x6B]
+  settings.delayMilliseconds = 35
+  settings.attempts = 1
+  let bus = MonitorStub()
+  let session = DDCConnection(transport: bus, settings: settings)
+  bus.replies = [
+    response(0x6B, current: 50), response(0x62, current: 40), response(0x6B, current: 40),
+  ]
+  session.probe()
+  #expect(!session.write(.volume, value: 40))
+  #expect(session.write(.volume, value: 40))
+  bus.acceptsWrites = false
+  #expect(!session.write(.volume, value: 30))
+  #expect(bus.reads == [0x6B, 0x6B, 0x6B])
+  #expect(bus.delays == [35, 35, 35])
+  #expect(session.levels[.volume]?.current == 40)
+}
+
+@Test func writeOnlyVolumeStaysExplicitlyAssumed() {
+  var settings = singleControl(.volume)
+  settings[.volume].writeOnly = true
+  settings[.volume].maximum = 100
+  settings[.volume].initialValue = 20
+  let bus = MonitorStub()
+  let session = DDCConnection(transport: bus, settings: settings)
+  session.probe()
+  #expect(session.write(.volume, value: 25))
+  #expect(session.levels[.volume]?.current == 25)
+  #expect(session.levels[.volume]?.isAssumed == true)
+  #expect(bus.reads.isEmpty)
+}
+
 @Test func explicitMuteStateAndRange() {
   var settings = singleControl(.mute)
   settings[.mute].writeOnly = true
