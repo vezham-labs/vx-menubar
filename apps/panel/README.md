@@ -4,7 +4,7 @@ Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. 
 
 ## Direct-download beta
 
-Use the [verified candidate from `6afb2c94`](V1.md#direct-download-beta). Both this candidate and the previous internal ZIP identify as 0.1.0 (2). Check the archive name and checksum when selecting a download. The [physical checks](V1.md#physical-checks-on-the-notarized-beta) and [fresh account test](V1.md#fresh-macos-account) used the previous ZIP from `52e00cef`.
+Use the [verified candidate from `6afb2c94`](V1.md#direct-download-beta). Both this candidate and the previous internal ZIP identify as 0.1.0 (2). Check the archive name and checksum when selecting a download. The [browser download and first-launch confirmation](V1.md#browser-download-and-first-launch) passed on the Air with `6afb2c94`. The [physical checks](V1.md#physical-checks-on-the-notarized-beta) and [fresh account test](V1.md#fresh-macos-account) used the previous ZIP from `52e00cef`.
 
 To stage a local download page from the repository root, put the notarized ZIP and its sibling `.sha256` in `dist/panel/releases`. Use the standard `shasum -a 256` format with the ZIP's basename. Run on a Mac with Xcode and the workspace dependencies installed.
 
