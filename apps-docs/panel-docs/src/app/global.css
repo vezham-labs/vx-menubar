@@ -1,0 +1,88 @@
+@import '../../../../packages/vx/styles';
+@import '../../../../packages/vx/styles/page';
+@import '../../../../packages/vx/styles/docs';
+
+.panel-guides {
+  width: min(100% - 2.5rem, 62.5rem);
+  margin: 0 auto 5rem;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+
+.panel-guides header {
+  text-align: center;
+
+  --section-space: clamp(2rem, 6vw, 5rem) 0 3rem;
+
+  padding: var(--section-space);
+}
+
+.panel-guides header img {
+  margin: auto;
+}
+
+.panel-guides h1 {
+  --title-size: clamp(2.25rem, 5vw, 4.125rem);
+
+  font-size: var(--title-size);
+  line-height: 1.1;
+  letter-spacing: -0.115rem;
+  font-weight: 650;
+  margin: 0.875rem auto;
+}
+
+.panel-guides header p {
+  font-size: 1.25rem;
+  opacity: 0.75;
+}
+
+.panel-guides nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.125rem;
+  background:
+    radial-gradient(
+      closest-side at 12% 40%,
+      rgb(53, 214, 207, 19.6%),
+      transparent
+    ),
+    radial-gradient(
+      closest-side at 85% 66%,
+      rgb(119, 176, 255, 25.9%),
+      transparent
+    );
+}
+
+.panel-guides nav a {
+  flex: 1 1 16.875rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  border: 0.0625rem solid color-mix(in srgb, currentcolor 11%, transparent);
+  border-radius: 1.625rem;
+  backdrop-filter: blur(1.125rem);
+  background: color-mix(in srgb, Canvas 55%, transparent);
+  padding: 1.875rem;
+  gap: 0.5625rem;
+  text-decoration: none;
+  color: inherit;
+}
+
+.panel-guides nav svg {
+  color: light-dark(rgb(0, 125, 129), rgb(94, 229, 211));
+  margin-bottom: 0.875rem;
+}
+
+.panel-guides nav strong {
+  letter-spacing: -0.03rem;
+  font-size: 1.35rem;
+  line-height: 1.18;
+}
+
+.panel-guides nav span {
+  opacity: 0.76;
+  line-height: 1.45;
+}
+
+.panel-guides nav a:is(:hover, :focus-visible) {
+  border-color: currentcolor;
+}

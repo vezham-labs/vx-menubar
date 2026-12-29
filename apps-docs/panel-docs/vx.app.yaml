@@ -1,0 +1,79 @@
+# yaml-language-server: $schema=../../vx/schemas/vx.app.json
+framework: tanstack-docs
+core:
+  id: vezham-panel-docs
+  name: Vezham Panel Docs
+  shortName: Panel Docs
+  version: 27.0.0
+  description: Set up Vezham Panel, manage displays, connect Macs, and read Pulse.
+  publisher:
+    name: Vezham Technologies Private Limited
+    url: https://vezham.com
+  url: https://panel-docs.vezham.app
+i18n:
+  defaultLanguage: en
+  languages:
+    - en
+og:
+  site: Vezham Panel Docs
+  theme: light
+routes:
+  - path: /api/**
+    source: routes
+  - path: /llms-full.txt
+  - path: /llms.txt
+branding:
+  themeColor: '#000000'
+  backgroundColor: '#ffffff'
+pwa:
+  display: standalone
+  orientation: any
+  scope: .
+  startUrl: /
+  categories:
+    - productivity
+    - personalization
+    - utilities
+  icons:
+    path: icons/icon-{size}x{size}.png
+    sizes:
+      - 48
+      - 72
+      - 96
+      - 128
+      - 192
+      - 384
+      - 512
+      - 1024
+    type: image/png
+  shortcuts: []
+  screenshots: []
+metadata:
+  title: Panel User Guide | Vezham
+  keywords:
+    - Vezham Panel Docs
+  theme:
+    lightColor: white
+    darkColor: black
+    lightBackgroundColor: white
+    darkBackgroundColor: black
+  platforms:
+    apple:
+      mobileWebAppCapable: true
+      webAppCapable: true
+      touchIcon: panel.png
+      startupImages:
+        path: splashscreens/{device}.png
+        colorSchemes: []
+        sizes: []
+    microsoft:
+      startUrl: /
+  social:
+    openGraph:
+      type: website
+      image: /og/image.png
+    twitter:
+      creator: '@vezham'
+      site: '@vezham'
+      card: summary_large_image
+      image: /og/image.png

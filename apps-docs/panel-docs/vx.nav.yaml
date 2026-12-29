@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../../vx/schemas/vx.nav.json
+navigation: []
+controlCenter:
+  tiles:
+    - id: appearance
+      type: appearance-toggle
+      span: compact
+    - id: theme
+      type: theme
+      span: wide

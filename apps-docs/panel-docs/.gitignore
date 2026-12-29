@@ -1,0 +1,5 @@
+/src/generated/
+/src/routeTree.gen.ts
+/content/docs/openapi/(generated)/
+/public/*
+!/public/panel.png
