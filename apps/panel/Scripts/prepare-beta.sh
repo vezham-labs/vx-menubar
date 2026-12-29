@@ -30,10 +30,12 @@ syspolicy_check distribution "$app"
 iconutil -c iconset "$app/Contents/Resources/AppIcon.icns" -o "$work/Panel.iconset"
 cp "$work/Panel.iconset/icon_128x128.png" "$out/panel.png"
 cp "$app/Contents/Resources/MenuBarTemplate.svg" "$out/mark.svg"
-cp "$archive" "$archive.sha256" Beta/panel.css Beta/desktop.svg "$out/"
+cp "$archive" "$archive.sha256" Beta/{panel.css,desktop.svg,controls.png,link.png,pulse.png,clean.png} "$out/"
+node Beta/guide.mjs > "$work/guide.json"
 (cd "$out" && shasum -a 256 -c "$name.sha256")
 python3 - "$out" "$app/Contents/Info.plist" "$name" "$hash" <<'PY'
-import pathlib, plistlib, re, sys
+import json, pathlib, plistlib, re, sys
+from html import escape
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
@@ -45,8 +47,25 @@ if not name.startswith(f"Panel-{version}-") or not re.fullmatch(r"[1-9][0-9]*", 
     sys.exit("App metadata and package name disagree.")
 tokens = {"HASH": digest, "ZIP": name, "VERSION": version, "BUILD": build,
           "SIZE": f"{(dest / name).stat().st_size / 1e6:.1f} MB"}
-for page in ("index.html", "privacy.html", "install.html"):
-    html = (pathlib.Path("Beta") / page).read_text()
+guides = json.loads((dest.parent / "guide.json").read_text())
+chapters, sections = [], []
+for guide in guides:
+    slug, title = guide["slug"], escape(guide["title"])
+    chapters.append(f'<a href="#{slug}">{title}</a>')
+    body = guide["body"].replace("<h2>", "<h3>").replace("</h2>", "</h3>")
+    sections.append(f'<section><h2 id="{slug}">{title}</h2>{body}</section>')
+tokens.update(CHAPTERS="".join(chapters), GUIDES="".join(sections))
+pages = {"index.html": "Overview", "install.html": "Installation",
+         "guide.html": "User guide", "privacy.html": "Privacy"}
+layout = pathlib.Path("Beta/layout.html").read_text()
+for page, label in pages.items():
+    links = []
+    for href, name in pages.items():
+        current = ' aria-current="page"' if href == page else ""
+        links.append(f'<a href="{href}"{current}>{name}</a>')
+    content = (pathlib.Path("Beta") / page).read_text()
+    html = layout.replace("@@CONTENT@@", content).replace("@@NAV@@", "".join(links))
+    html = html.replace("@@TITLE@@", "Mac controls in your menu bar" if page == "index.html" else label)
     for key, value in tokens.items():
         html = html.replace("@@" + key + "@@", value)
     if "@@" in html:

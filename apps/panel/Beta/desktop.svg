@@ -1,26 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 610" preserveAspectRatio="xMidYMid slice">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 740" preserveAspectRatio="none">
   <defs>
-    <linearGradient id="sky" x1="0" y1="0" x2=".2" y2="1">
-      <stop stop-color="#8ce9ee"/><stop offset=".45" stop-color="#60a7ff"/><stop offset="1" stop-color="#3454ed"/>
+    <linearGradient id="sky" x1="0%" y1="0%" x2="100%" y2="64%">
+      <stop stop-color="#f9fcff"/><stop offset=".4" stop-color="#e9f5ff"/>
+      <stop offset=".77" stop-color="#8bcffa"/><stop offset="1" stop-color="#89f5ef"/>
     </linearGradient>
-    <linearGradient id="curl" x1=".4" y1="0" x2=".6" y2=".8">
-      <stop stop-color="#f2fcff"/><stop offset=".14" stop-color="#c2e9ff"/><stop offset=".78" stop-color="#6fa1ff"/><stop offset="1" stop-color="#3049ef"/>
+    <linearGradient id="water" x1=".25" y1="1" x2=".66" y2=".08">
+      <stop stop-color="#b4e5ff"/><stop offset=".42" stop-color="#61c6ff"/>
+      <stop offset=".8" stop-color="#257be7"/><stop offset="1" stop-color="#233cf7"/>
     </linearGradient>
-    <linearGradient id="front" x1=".08" y1=".5" x2=".85" y2=".88">
-      <stop stop-color="#6aedf6"/><stop offset=".26" stop-color="#40abff"/><stop offset=".53" stop-color="#2c65fa"/><stop offset=".87" stop-color="#2632bb"/><stop offset="1" stop-color="#181885"/>
+    <linearGradient id="wave" x1=".15" y1=".93" x2=".66" y2=".17">
+      <stop stop-color="#75ebff"/><stop offset=".24" stop-color="#28beeb"/>
+      <stop offset=".55" stop-color="#1486f3"/><stop offset=".76" stop-color="#095ad7"/>
+      <stop offset="1" stop-color="#0a2169"/>
     </linearGradient>
-    <linearGradient id="wave" x1=".15" y1=".2" x2=".74" y2=".9">
-      <stop stop-color="#7485ff"/><stop offset=".26" stop-color="#4872ff"/><stop offset=".68" stop-color="#142fcb"/><stop offset="1" stop-color="#0e1765"/>
+    <linearGradient id="crest" x1=".17" y1=".84" x2=".82" y2=".36">
+      <stop stop-color="#155bc8"/><stop offset=".42" stop-color="#092fa9"/>
+      <stop offset=".78" stop-color="#0d65e5"/><stop offset="1" stop-color="#3bc6eb"/>
     </linearGradient>
-    <linearGradient id="base" x1="0" y1=".1" x2="1" y2=".5">
-      <stop stop-color="#3743ca"/><stop offset=".4" stop-color="#675cf4"/><stop offset=".7" stop-color="#99b1ff"/><stop offset="1" stop-color="#71dfff"/>
+    <linearGradient id="pearl" x1=".7" y1=".09" x2=".34" y2=".93">
+      <stop stop-color="#eaffff"/><stop offset=".22" stop-color="#80f1ee"/>
+      <stop offset=".52" stop-color="#0dd2ce"/><stop offset=".81" stop-color="#0995cf"/>
+      <stop offset="1" stop-color="#084bba"/>
     </linearGradient>
+    <linearGradient id="silk" x1="1" y1=".12" x2=".37" y2="1">
+      <stop stop-color="#077eda"/><stop offset=".42" stop-color="#32cbee"/>
+      <stop offset=".63" stop-color="#98f5fa"/><stop offset="1" stop-color="#eaffff"/>
+    </linearGradient>
+    <linearGradient id="veil"><stop stop-color="#f8fcff"/><stop offset=".23" stop-color="#f8fcff" stop-opacity=".92"/><stop offset=".5" stop-color="#f8fcff" stop-opacity="0"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#fbffff"/><stop offset="1" stop-color="#c6fdff" stop-opacity="0"/></radialGradient>
   </defs>
-  <path fill="url(#sky)" d="M0 0h640v610H0z"/>
-  <path fill="url(#curl)" d="M0 58C217 98 259 293 471 180Q566 130 640 117V610H0Z"/>
-  <path fill="url(#front)" d="M0 202C139 512 370 17 640 70V610H0Z"/>
-  <path fill="url(#wave)" d="M0 474C290 421 347 69 640 105V610H0Z"/>
-  <path fill="url(#base)" d="M0 546C160 667 429 201 640 327V610H0Z"/>
-  <path fill="url(#front)" d="M0 571C240 657 277 333 640 390V610H0Z"/>
-  <path fill="url(#wave)" d="M46 610C252 610 301 386 640 445V610Z"/>
+  <path fill="url(#sky)" d="M0 0h1440v740H0z"/>
+  <ellipse cx="910" cy="0" rx="480" ry="510" fill="url(#glow)"/>
+  <path fill="url(#water)" d="M20 740C954 621 677 36 1171 -46L1500 -50V800H0Z"/>
+  <path fill="url(#wave)" d="M204 768C858 633 843 105 1171 -46C1050 287 1510 224 1510 399V770Z"/>
+  <path fill="url(#crest)" d="M345 776C1134 546 863 4 1493 27L1500 770Z"/>
+  <path fill="url(#pearl)" d="M540 782C982 697 1172 184 1480 206V782Z"/>
+  <path fill="url(#silk)" d="M1005 764C1311 579 1196 247 1480 206V775Z"/>
+  <path fill="url(#veil)" d="M0 0h1440v740H0z"/>
 </svg>
