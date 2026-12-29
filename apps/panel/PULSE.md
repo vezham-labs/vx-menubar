@@ -329,6 +329,8 @@ Run `PANEL_TEST_RECOVERY=1 pnpm nx run panel:test --skip-nx-cache --output-style
 
 On the Air, the real AWDL interface and IOKit sleep flag cleared both simulated pending markers on launch. When the first reads were deliberately unavailable, both controllers kept their warnings. Retrying with live status cleared only the appropriate marker each time. The Low Lag retry used the linked state. The test never paused Wi-Fi, closed the lid or disabled sleep. A live recovery from changed system settings remains unverified.
 
+The same opt-in also checks the helpers against the host’s read-only `ifconfig awdl0`, `pmset -g` and `pmset -g batt` output. The fixtures intercept every write. On 29 December the Air was on AC power with AWDL up and normal sleep enabled. Both helpers recognized that no restore was needed. The closed-lid helper passed its power check and the fixture intercepted its request to disable sleep. AWDL and the sleep flag were unchanged afterward.
+
 ### Recovery after process exit on 28 December 2026
 
 On the Air, we ran each generated helper script without administrator access. A disposable Swift process owned Panel’s real heartbeat process and pipe. We replaced only the network and sleep commands with the existing in-memory test functions. The scripts used the real process IDs, one-second polling interval and exit traps.

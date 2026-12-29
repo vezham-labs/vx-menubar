@@ -49,6 +49,7 @@ struct PulseLowLagScriptTests {
           if [ "$SCENARIO" = interrupted ]; then kill -TERM "$$"; fi
           case "$SCENARIO" in noEffect|expiredRetry) ;; *) up=1 ;; esac ;;
         "")
+          if [ "$SCENARIO" = liveRead ]; then /sbin/ifconfig awdl0; return; fi
           if [ "$up" = 0 ]; then
             case "$SCENARIO" in
               failedConfirmation) printf 'awdl0: flags=8862<BROADCAST>\n'; return 1 ;;
@@ -84,6 +85,14 @@ struct PulseLowLagScriptTests {
     job.waitUntilExit()
     try #require(job.terminationStatus == 0)
     return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+  }
+
+  // Only the status query uses the host. Any attempted restore prints a fixture write.
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["PANEL_TEST_RECOVERY"] == "1"))
+  func helperRecognizesLiveAWDLWithoutRequestingARestore() async throws {
+    let up = await PulseWatchdog.interfaceUp
+    try #require(up == true)
+    #expect(try run("liveRead", recovery: true) == ["restored"])
   }
 
   @Test(arguments: ["off", "failedRead", "cancelled", "revoked"])

@@ -36,6 +36,16 @@ struct PulseLidScriptTests {
     }
 
     fixture_power() {
+      # Only fixed, read-only queries reach the host. Never forward helper arguments.
+      if [ "$SCENARIO" = liveRead ]; then
+        case "$*" in
+          "-g") /usr/bin/pmset -g ;;
+          "-g batt") /usr/bin/pmset -g batt ;;
+          "-a disablesleep 1") printf 'would-enable\n' >&3; return 1 ;;
+          *) printf 'unexpected\n' >&3; return 1 ;;
+        esac
+        return
+      fi
       case "$*" in
         "-g")
           printf 'System-wide power settings:\n'
@@ -108,6 +118,15 @@ struct PulseLidScriptTests {
     process.waitUntilExit()
     try #require(process.terminationStatus == 0)
     return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+  }
+
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["PANEL_TEST_RECOVERY"] == "1"))
+  func helperAgreesWithLiveSleepAndPowerStatus() async throws {
+    try #require(PulseLidOverride.readSleepFlag() == false)
+    let powered = await PulseDeskState.current().powered
+    #expect(try run("liveRead", restoreOnly: true) == ["restored"])
+    let expected = powered ? ["would-enable", "restored"] : ["declined"]
+    #expect(try run("liveRead") == expected)
   }
 
   @Test(arguments: [
