@@ -120,7 +120,8 @@ func desktopLossWithoutLockNotification(_ event: String) async throws {
 
   if event == "idle" {
     var sender = Transfer()
-    let item = try #require(sender.start(kind: .file, name: "Ready.txt", data: Data([1])))
+    let request = sender.start(kind: .file, name: "Ready.txt", data: Data([1]))
+    let item = try #require(request)
     pool.message(peer.id, .transfer(item))
     share?.accept()
     pool.message(peer.id, .transfer(.chunk(item.id, 0, Data([1]))))
