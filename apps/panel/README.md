@@ -4,15 +4,15 @@ Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. 
 
 ## Direct-download beta
 
-The [build 2 verification record](V1.md#direct-download-beta) covers the installed apps, simulated events, [physical checks](V1.md#physical-checks-on-the-notarized-beta) and the [fresh account test](V1.md#fresh-macos-account). The original [daily-use milestone](V1.md#milestone-closeout-on-29-december-2026) covers build 1.
+Use the [verified candidate from `6afb2c94`](V1.md#direct-download-beta). Both this candidate and the previous internal ZIP identify as 0.1.0 (2). Check the archive name and checksum when selecting a download. The [physical checks](V1.md#physical-checks-on-the-notarized-beta) and [fresh account test](V1.md#fresh-macos-account) used the previous ZIP from `52e00cef`.
 
 To stage a local download page from the repository root, put the notarized ZIP and its sibling `.sha256` in `dist/panel/releases`. Use the standard `shasum -a 256` format with the ZIP's basename. Run on a Mac with Xcode and the workspace dependencies installed.
 
 ```sh
-bash apps/panel/Scripts/prepare-beta.sh Panel-0.1.0-52e00cef-arm64.zip
+bash apps/panel/Scripts/prepare-beta.sh Panel-0.1.0-6afb2c94-arm64.zip
 ```
 
-Open `dist/panel/beta/Panel-0.1.0-52e00cef-arm64/index.html`. The script verifies the archive checksum, signing team, notarization, architecture and minimum OS. It builds the download page, installation guide and privacy policy from [Beta](Beta), reads icons and version data from the signed app, and checks local links. It never uploads or replaces an existing site with different contents. Keep the whole generated folder together. The HTML templates contain tokens until this step runs.
+Open `dist/panel/beta/Panel-0.1.0-6afb2c94-arm64/index.html`. The script verifies the archive checksum, signing team, notarization, architecture and minimum OS. It builds the download page, installation guide and privacy policy from [Beta](Beta), reads icons and version data from the signed app, and checks local links. It never uploads or replaces an existing site with different contents. Keep the whole generated folder together. The HTML templates contain tokens until this step runs.
 
 To exercise a first launch with isolated preferences and simulated display events, run only this suite from the repository root. It reads detected hardware and discards its test preferences. It does not change the login, unplug a display or put the Mac to sleep.
 
