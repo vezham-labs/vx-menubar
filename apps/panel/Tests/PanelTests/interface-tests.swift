@@ -150,17 +150,8 @@ import Testing
       #expect(size.height > 140 && size.height < 750)
       #expect(!window.isOpaque)
       #expect(!window.hasShadow)
-      #expect(window.menuBackground.window === window)
-      #expect(window.menuBackground.hitTest(.zero) == nil)
-      #expect(window.frame.contains(window.panelFrame))
-      #expect(window.menuBackground.frame.size == window.frame.size)
-      #expect(window.menuBackground.subviews.isEmpty)
-      #expect(window.menuBackground.contentFilters.isEmpty)
-      #expect(window.menuBackground.backgroundFilters.isEmpty)
-      #expect(window.menuBackground.layer?.mask == nil)
-      let shade = try #require(
-        window.menuBackground.layer?.sublayers?.first { $0.shadowPath != nil })
-      #expect(shade.shadowOpacity == 0.06)
+      #expect(window.frame == window.panelFrame)
+      #expect(window.contentView?.layer?.shadowPath == nil)
       #expect(window.panelFrame.maxY == anchor.minY)
       #expect(window.frame.maxY == anchor.minY)
       guard let output = ProcessInfo.processInfo.environment["PANEL_PREVIEWS"] else { continue }
@@ -203,26 +194,6 @@ import Testing
           to: URL(fileURLWithPath: output).appendingPathComponent("panel-\(tab)\(suffix).png"))
       }
     }
-  }
-
-  @Test func appKitBackgroundOnlyDrawsShadow() throws {
-    _ = NSApplication.shared
-    let padding = MenuBackground.margin - PanelView.inset
-    let panel = CGRect(x: padding, y: padding, width: 316, height: 348)
-    let tiles = panel.insetBy(dx: PanelView.inset, dy: PanelView.inset)
-    let background = MenuBackground(frame: panel.insetBy(dx: -padding, dy: -padding))
-    background.layout(around: panel, footer: CGSize(width: 104, height: 28))
-    #expect(background.layer?.sublayers?.count == 1)
-    let shadow = try #require(background.layer?.sublayers?.first { $0.shadowPath != nil })
-    #expect(shadow.shadowOpacity == 0.06)
-    #expect(shadow.shadowRadius == 14)
-    #expect(shadow.filters?.isEmpty ?? true)
-    #expect(shadow.backgroundFilters?.isEmpty ?? true)
-    #expect(shadow.mask == nil)
-    let outline = try #require(shadow.shadowPath)
-    #expect(outline.boundingBoxOfPath == tiles.insetBy(dx: 3, dy: 3))
-    #expect(outline.contains(CGPoint(x: tiles.midX, y: tiles.minY + 12)))
-    #expect(!outline.contains(CGPoint(x: tiles.minX + 40, y: tiles.minY + 12)))
   }
 
   @Test func clearGlassAlwaysHasABackdrop() {

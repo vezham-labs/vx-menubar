@@ -8,21 +8,16 @@ struct PanelView: View {
   static let cardShape = RoundedRectangle(cornerRadius: 24, style: .continuous)
   @ObservedObject var model: PanelModel
   @ObservedObject private var link: LinkModel
-  let footerSizeChanged: (CGSize) -> Void
   @State private var footerSize = CGSize.zero
   private enum LocalView { case clean, pulse }
   @State private var localView: LocalView?
   let availableHeight: CGFloat
 
-  init(
-    model: PanelModel, availableHeight: CGFloat, startPulse: Bool = false,
-    footerSizeChanged: @escaping (CGSize) -> Void
-  ) {
+  init(model: PanelModel, availableHeight: CGFloat, startPulse: Bool = false) {
     _localView = State(initialValue: startPulse ? .pulse : nil)
     self.model = model
     self.availableHeight = availableHeight
     link = model.link
-    self.footerSizeChanged = footerSizeChanged
   }
 
   private var connectedMacs: [TrustedPeer] {
@@ -95,7 +90,6 @@ struct PanelView: View {
           $0.size
         } action: {
           footerSize = $0
-          footerSizeChanged($0)
         }
       }
       .frame(width: localView == .pulse ? 340 : 292).padding(Self.inset)
@@ -111,7 +105,6 @@ struct PanelView: View {
       _, hidden in
       if hidden {
         footerSize = .zero
-        footerSizeChanged(.zero)
       }
     }
     .task {

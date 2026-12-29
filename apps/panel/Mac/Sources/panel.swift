@@ -264,9 +264,6 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
 }
 
 final class ControlWindow: NSPanel {
-  let menuBackground = MenuBackground(frame: .zero)
-  private let controls = NSView()
-  private var footerSize = CGSize.zero
   private(set) var panelFrame = CGRect.zero
 
   override var canBecomeKey: Bool { true }
@@ -285,34 +282,18 @@ final class ControlWindow: NSPanel {
     collectionBehavior = [.transient, .fullScreenAuxiliary, .moveToActiveSpace]
     let bounds = screen.frame
     let room = max(180, anchor.minY - bounds.minY - 76)
-    let content = PanelView(model: model, availableHeight: room, startPulse: startPulse) {
-      [weak self] size in
-      guard let self, footerSize != size else { return }
-      footerSize = size
-      menuBackground.layout(around: controls.frame, footer: size)
-    }
-    .fixedSize()
-    .onGeometryChange(for: CGSize.self) {
-      $0.size
-    } action: { [weak self] size in
-      self?.position(size, anchor: anchor, bounds: bounds)
-    }
+    let content = PanelView(model: model, availableHeight: room, startPulse: startPulse)
+      .fixedSize()
+      .onGeometryChange(for: CGSize.self) {
+        $0.size
+      } action: { [weak self] size in
+        self?.position(size, anchor: anchor, bounds: bounds)
+      }
     let host = NSHostingView(rootView: content)
     let size = host.fittingSize
     host.sizingOptions = []
-    let surface = NSView()
-    surface.wantsLayer = true
-    surface.addSubview(menuBackground)
-    surface.addSubview(controls)
-    contentView = surface
-    host.autoresizingMask = [.width, .height]
-    controls.addSubview(host)
+    contentView = host
     position(size, anchor: anchor, bounds: bounds)
-    host.frame = controls.bounds
-    controls.addTrackingArea(
-      NSTrackingArea(
-        rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
-        owner: self, userInfo: nil))
   }
 
   func present() {
@@ -321,11 +302,6 @@ final class ControlWindow: NSPanel {
     makeFirstResponder(nil)
   }
 
-  // vx-bot/NOTE: The margin is visual only. AppKit keeps tracking the controls
-  // while the transparent part of the window passes mouse events through.
-  override func mouseEntered(with event: NSEvent) { ignoresMouseEvents = false }
-  override func mouseExited(with event: NSEvent) { ignoresMouseEvents = true }
-
   private func position(_ size: CGSize, anchor: NSRect, bounds: NSRect) {
     let size = CGSize(width: ceil(size.width), height: ceil(size.height))
     let x = max(bounds.minX, min(anchor.midX - size.width / 2, bounds.maxX - size.width))
@@ -333,18 +309,6 @@ final class ControlWindow: NSPanel {
     let next = NSRect(origin: NSPoint(x: x.rounded(), y: y.rounded()), size: size)
     guard panelFrame != next else { return }
     panelFrame = next
-    let available = CGRect(
-      x: bounds.minX, y: bounds.minY, width: bounds.width, height: next.maxY - bounds.minY)
-    let margin = MenuBackground.margin - PanelView.inset
-    let area = next.insetBy(dx: -margin, dy: -margin).intersection(available)
-    setFrame(area, display: false)
-    // vx-bot/NOTE: Resizing can synchronously report a new SwiftUI fitting size.
-    // Let the newest layout win and use AppKit’s actual window dimensions.
-    guard panelFrame == next else { return }
-    controls.frame = next.offsetBy(dx: -frame.minX, dy: -frame.minY)
-    guard panelFrame == next else { return }
-    menuBackground.frame = CGRect(origin: .zero, size: frame.size)
-    menuBackground.layout(around: controls.frame, footer: footerSize)
-    ignoresMouseEvents = !next.contains(NSEvent.mouseLocation)
+    setFrame(next, display: false)
   }
 }
