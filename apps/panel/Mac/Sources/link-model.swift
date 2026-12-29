@@ -32,8 +32,8 @@ final class LinkModel: ObservableObject {
   @Published private(set) var controllingID: UUID?
   @Published private(set) var receivingID: UUID?
   @Published var notice = ""
-  @Published private(set) var nearby = [String]()
-  @Published private(set) var discoveryNotice = ""
+  @Published private(set) var discoveryState: LinkDiscovery.State?
+  var nearby: [String] { discoveryState?.invitations ?? [] }
   @Published private(set) var peers: [TrustedPeer]
   @Published private(set) var online = Set<UUID>()
   @Published private(set) var directWiFi = Set<UUID>()
@@ -67,7 +67,7 @@ final class LinkModel: ObservableObject {
   private let defaults: UserDefaults
   private let store: TrustStore
   private let connections: Connections
-  private let discovery = LinkDiscovery()
+  private let discovery: LinkDiscovery
   private var pairing: Pairing?
   private var browsing = false
   private var started = false
@@ -100,10 +100,12 @@ final class LinkModel: ObservableObject {
 
   init(
     defaults: UserDefaults = .standard, storage: TrustStore? = nil, pool: Connections? = nil,
+    discovery: LinkDiscovery = LinkDiscovery(),
     secureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
     secureApp: @escaping @MainActor () -> SecureInputApp.Report? = SecureInputApp.reportedApp
   ) {
     self.defaults = defaults
+    self.discovery = discovery
     headless = HeadlessAccess(defaults: defaults)
     self.secureInput = secureInput
     self.secureApp = secureApp
@@ -134,11 +136,10 @@ final class LinkModel: ObservableObject {
       guard let self, let peer = self.peers.first(where: { $0.id == id }) else { return }
       self.notice = "\(peer.name) — \(reason)"
     }
-    discovery.changed = { [weak self] names, problem in
+    discovery.changed = { [weak self] state in
       guard let self else { return }
-      nearby = names
-      discoveryNotice = problem ?? ""
-      if !service.isEmpty && !names.contains(service) { service = "" }
+      discoveryState = state
+      if !service.isEmpty && !nearby.contains(service) { service = "" }
     }
     relay.send = { [weak self] in self?.connections.send($1, to: $0) }
     relay.secureInput = { [weak self] in
@@ -294,10 +295,15 @@ final class LinkModel: ObservableObject {
     browsing = visible
     guard visible && started && suspensions.isEmpty && pairing == nil && !receiver else {
       discovery.stop()
-      nearby = []
-      discoveryNotice = ""
+      discoveryState = nil
       return
     }
+    discovery.start()
+  }
+
+  func retryDiscovery() {
+    guard browsing, adding, started, suspensions.isEmpty, pairing == nil, !receiver else { return }
+    discovery.stop()
     discovery.start()
   }
 

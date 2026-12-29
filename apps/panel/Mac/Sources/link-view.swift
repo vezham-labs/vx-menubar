@@ -82,6 +82,7 @@ struct LinkView: View {
           if let error = link.invitationError {
             Label(error, systemImage: "clock.badge.exclamationmark")
               .font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+            LocalNetworkHelp()
           }
           Text(
             "The paired Mac can adjust this Mac’s displays and sound. Only share the key with a Mac you trust."
@@ -148,7 +149,9 @@ struct LinkView: View {
       TextField("Host name or IP address", text: $link.host)
         .textFieldStyle(.roundedBorder).controlSize(.large)
     }
-    if !link.discoveryNotice.isEmpty { Text(link.discoveryNotice).supporting() }
+    if let title = link.discoveryState?.helpTitle {
+      LocalNetworkHelp(title: title, retry: link.retryDiscovery)
+    }
     SecureField("One-time key", text: $link.code)
       .textFieldStyle(.roundedBorder).controlSize(.large)
     Toggle("Control the other Mac", isOn: $link.allowInput)
@@ -212,6 +215,7 @@ private struct SavedMac: View {
           Button("Forget…", role: .destructive) { confirming = true }
         }.controlSize(.small).buttonStyle(.borderless)
         if peer.enabled {
+          if !connected { LocalNetworkHelp() }
           Toggle(
             "Try direct Wi-Fi",
             isOn: Binding(
@@ -343,6 +347,45 @@ private struct SecureInputDetails: View {
     }
     .font(.callout.weight(.medium))
     .accessibilityElement(children: .combine)
+  }
+}
+
+extension LinkDiscovery.State {
+  var helpTitle: String? {
+    switch self {
+    case .policyDenied: "Local Network access is blocked"
+    case .waiting: "Waiting for the network"
+    case .failed: "Can’t search for Macs"
+    case .ready(let names): names.isEmpty ? "No Mac listed?" : nil
+    }
+  }
+}
+
+private struct LocalNetworkHelp: View {
+  var title: String?
+  var retry: (() -> Void)?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if let title { Text(title).font(.callout.weight(.semibold)) }
+      Text("On both Macs, turn on Panel in System Settings → Privacy & Security → Local Network.")
+        .supporting()
+      HStack {
+        Button("Privacy & Security", systemImage: "gearshape") {
+          if let url = URL(
+            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
+          {
+            NSWorkspace.shared.open(url)
+          }
+        }
+        .buttonStyle(.link)
+        .accessibilityHint("Opens System Settings. Choose Local Network and turn on Panel.")
+        if let retry {
+          Spacer()
+          Button("Search Again", action: retry).buttonStyle(.glass).controlSize(.small)
+        }
+      }.font(.callout)
+    }
   }
 }
 

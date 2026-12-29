@@ -1,10 +1,39 @@
 import Foundation
 import Network
+import dnssd
 
 @MainActor
 public final class LinkDiscovery {
   public static let serviceType = "_vx-panel._tcp"
-  public var changed: ([String], String?) -> Void = { _, _ in }
+  public enum State: Equatable, Sendable {
+    case ready([String])
+    case waiting
+    case failed
+    case policyDenied
+
+    init?(_ state: NWBrowser.State, services: [String]) {
+      switch state {
+      case .ready:
+        self = .ready(Set(services.filter { $0.hasPrefix("pair-") }).sorted())
+      case .waiting(let error), .failed(let error):
+        if case .dns(let code) = error, code == kDNSServiceErr_PolicyDenied {
+          self = .policyDenied
+        } else if case .waiting = state {
+          self = .waiting
+        } else {
+          self = .failed
+        }
+      default: return nil
+      }
+    }
+
+    public var invitations: [String] {
+      guard case .ready(let names) = self else { return [] }
+      return names
+    }
+  }
+
+  public var changed: (State) -> Void = { _ in }
   private var browser: NWBrowser?
 
   public init() {}
@@ -28,28 +57,26 @@ public final class LinkDiscovery {
     browser.stateUpdateHandler = { [weak self, weak browser] state in
       MainActor.assumeIsolated {
         guard let self, let browser, self.browser === browser else { return }
-        switch state {
-        case .failed:
-          self.stop()
-          self.changed([], "Discovery failed. Check Local Network access.")
-        case .waiting: self.changed([], "Waiting for Local Network access.")
-        case .ready: self.changed([], nil)
-        default: break
-        }
+        if case .failed = state { self.stop() }
+        self.publish(state, results: browser.browseResults)
       }
     }
     browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
       MainActor.assumeIsolated {
         guard let self, let browser, self.browser === browser else { return }
-        let names = results.compactMap { result -> String? in
-          guard case .service(let name, _, _, _) = result.endpoint, name.hasPrefix("pair-")
-          else { return nil }
-          return name
-        }
-        self.changed(Set(names).sorted(), nil)
+        // vx-bot/NOTE: An empty result can arrive after a policy denial. Only a ready browser clears it.
+        self.publish(browser.state, results: results)
       }
     }
     browser.start(queue: .main)
+  }
+
+  private func publish(_ state: NWBrowser.State, results: Set<NWBrowser.Result>) {
+    let names = results.compactMap { result -> String? in
+      guard case .service(let name, _, _, _) = result.endpoint else { return nil }
+      return name
+    }
+    if let snapshot = State(state, services: names) { changed(snapshot) }
   }
 
   public func stop() {

@@ -1,6 +1,9 @@
 import Foundation
-import LinkKit
+import Network
 import Testing
+import dnssd
+
+@testable import LinkKit
 
 @Test @MainActor func bonjourLabelsAreDistinctAndFitDNS() {
   let name = LinkDiscovery.invitation(String(repeating: "🖥️", count: 35))
@@ -33,4 +36,24 @@ import Testing
   try controller.connect(host: "127.0.0.1", code: secret, port: port)
   for _ in 0..<100 where !receiver.ready { try await Task.sleep(for: .milliseconds(50)) }
   #expect(receiver.ready)
+}
+
+@Test func discoveryKeepsPolicyDenialUntilTheBrowserIsReady() {
+  let denied = NWError.dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied))
+  for state in [NWBrowser.State.waiting(denied), .failed(denied)] {
+    #expect(LinkDiscovery.State(state, services: []) == .policyDenied)
+    #expect(LinkDiscovery.State(state, services: ["pair-Stale"])?.invitations == [])
+  }
+  #expect(LinkDiscovery.State(.ready, services: []) == .ready([]))
+  let services = ["pair-Mini", "link-private", "pair-Air", "pair-Mini"]
+  #expect(LinkDiscovery.State(.ready, services: services) == .ready(["pair-Air", "pair-Mini"]))
+}
+
+@Test func discoveryDoesNotMistakeNetworkErrorsForPermissionDenials() {
+  #expect(LinkDiscovery.State(.waiting(.posix(.ENETDOWN)), services: []) == .waiting)
+  #expect(
+    LinkDiscovery.State(.failed(.dns(DNSServiceErrorType(kDNSServiceErr_Unknown))), services: [])
+      == .failed)
+  #expect(LinkDiscovery.State(.cancelled, services: ["pair-Old"]) == nil)
+  #expect(LinkDiscovery.State(.setup, services: []) == nil)
 }

@@ -136,7 +136,7 @@ Before enabling **Write only**, verify that the monitor accepts the command but 
 
 ### Keyboard
 
-**Media Keys** starts off and remembers your choice. Allow Panel in System Settings → Privacy & Security → Accessibility and disable competing handlers. Choose media keys, global shortcuts, both or neither separately for brightness and audio. Hold Control with a brightness key to adjust contrast. Option and Shift together reverse the selected step size.
+**Media Keys** starts off and remembers your choice. Choose **Accessibility settings** if prompted by Panel. In **Privacy & Security**, the pane may be called **Accessibility** or **Device Control and Data Access**. If Panel is missing, use **+** to add the copy you run. Enable Panel, retry Media Keys and disable competing handlers. Choose media keys, global shortcuts, both or neither separately for brightness and audio. Hold Control with a brightness key to adjust contrast. Option and Shift together reverse the selected step size.
 
 Custom shortcuts and optional F14/F15 brightness keys work independently of the **Media Keys** switch. Use **Record** to assign a shortcut, Escape to cancel or Delete to clear it. Dedicated built-in and external brightness shortcuts override the general target.
 
@@ -177,6 +177,8 @@ Use the same signed build of Panel on both Macs. Keep them awake, unlocked and o
 1. On the Mac whose display and sound you want to adjust, choose **Panel → Link → Receive here → Create pairing key**. Share the key only with the Mac you trust.
 2. On your other Mac, choose **Link → Link a Mac**. Select the receiver under **Nearby** or enter its address. Enter the 24-character key within two minutes and choose **Pair Mac**. Allow Local Network access on each Mac. Closing the receiver’s invitation cancels an unused key.
 3. Choose **Back to Panel**. Select **This Mac** for local controls or the other Mac for its display and sound controls. The monitor’s volume and mute controls are separate from the Mac’s active audio output.
+
+If no Mac appears or you previously declined access, check **System Settings → Privacy & Security → Local Network → Panel** on both Macs. Return to **Link** and choose **Search Again**. For a saved Mac, choose **Retry**. Entering an address manually still requires Local Network access.
 
 ### Try direct Wi-Fi
 

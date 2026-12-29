@@ -1,7 +1,7 @@
 import AppKit
-import LinkKit
 import Testing
 
+@testable import LinkKit
 @testable import Panel
 
 @MainActor
@@ -16,6 +16,36 @@ struct LinkMenuTests {
     .resolve(
       phase: phase, paused: paused, peers: [mini, air], online: online,
       controlling: controlling, receiving: receiving)
+  }
+
+  @Test func onlyConfirmedPolicyDenialReportsBlockedAccess() {
+    #expect(LinkDiscovery.State.policyDenied.helpTitle == "Local Network access is blocked")
+    #expect(LinkDiscovery.State.waiting.helpTitle == "Waiting for the network")
+    #expect(LinkDiscovery.State.failed.helpTitle == "Can’t search for Macs")
+    #expect(LinkDiscovery.State.ready([]).helpTitle == "No Mac listed?")
+    #expect(LinkDiscovery.State.ready(["pair-Mini"]).helpTitle == nil)
+  }
+
+  @Test func discoveryRecoveryPreservesManualPairingDetails() {
+    let discovery = LinkDiscovery()
+    let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+    let model = LinkModel(storage: store, discovery: discovery)
+    defer { model.shutdown() }
+    let key = Channel.makeCode()
+    model.host = "manual.local"
+    model.code = key
+    model.allowInput = true
+    discovery.changed(.ready(["pair-Mini"]))
+    model.service = "pair-Mini"
+
+    discovery.changed(.policyDenied)
+    #expect(model.discoveryState == .policyDenied)
+    #expect(model.nearby.isEmpty && model.service.isEmpty)
+    discovery.changed(.ready(["pair-Air"]))
+    #expect(model.discoveryState?.helpTitle == nil)
+    #expect(model.nearby == ["pair-Air"] && model.service.isEmpty)
+    #expect(model.host == "manual.local" && model.code == key && model.allowInput)
+    #expect(model.peers.isEmpty)
   }
 
   @Test func aSavedPairIsNotALiveConnection() {
