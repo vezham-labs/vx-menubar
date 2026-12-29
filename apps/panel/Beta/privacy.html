@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self' file:; style-src 'self' file:; base-uri 'none'; form-action 'none'" />
+    <title>Privacy policy · Vezham Panel</title>
+    <link rel="icon" href="panel.png" />
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <nav class="wrap" aria-label="Main">
+        <a class="brand" href="index.html"
+          ><img src="panel.png" width="40" height="40" alt="" />Panel<span
+            >by Vezham</span
+          ></a
+        >
+        <a href="install.html">Install guide</a>
+        <a href="privacy.html" aria-current="page">Privacy</a>
+      </nav>
+    </header>
+    <main id="main" class="wrap">
+      <article>
+        <a class="back" href="index.html">← Panel beta</a>
+        <h1>Privacy policy</h1>
+        <p class="lead">
+          Vezham Panel works without an account. This beta has no built-in
+          analytics, advertising or Vezham cloud sync. Your choices determine
+          what it can access and share.
+        </p>
+        <div class="spec">
+          For Panel @@VERSION@@ · Build @@BUILD@@ · Direct download
+        </div>
+        <h2>On your Mac</h2>
+        <p>
+          Panel uses display and audio device identifiers, capabilities and
+          levels to control your hardware. It keeps preferences such as
+          calibration, shortcuts and menu layout on this Mac.
+        </p>
+        <p>
+          Pulse reads system activity, including CPU and memory use, thermal
+          sensors, battery, storage, network counters and processes. Its details
+          can show app names, open file paths and indicators of camera or
+          microphone use. Pulse doesn’t record audio or video. Health scoring
+          runs locally. Alerts can display information in macOS notifications.
+        </p>
+        <h2>Connecting Macs</h2>
+        <p>
+          Link uses Local Network access to discover, advertise and connect to
+          Macs. Nearby devices may see a service name. Paired Macs exchange data
+          directly through an authenticated, encrypted connection. Panel saves
+          trust secrets in your local login Keychain. Saved devices, connection
+          preferences and input permissions stay on this Mac.
+        </p>
+        <p>
+          Pairing can allow ongoing access to display and sound controls. Input
+          sharing is a separate opt-in. Accessibility and, where required, Input
+          Monitoring let Panel handle shortcuts, keys, pointer motion, clicks
+          and gestures. A Mac you control can receive your keystrokes. Check
+          which Mac is active before typing sensitive information. Sharing the
+          name of an app blocking input is optional.
+        </p>
+        <p>
+          When you offer a file, text or an image, the other Mac sees transfer
+          details such as the name, size and content digest before accepting.
+          Content is sent after acceptance. Files or clipboard items you save on
+          the receiver can remain there after you forget a Mac.
+        </p>
+        <p>
+          Choose Pause All to stop connected sessions. Choose Forget Mac on each
+          end to remove the pairing and associated local authorization. See the
+          <a href="install.html">installation guide</a> for how to return
+          control immediately.
+        </p>
+        <h2>Preview and remote sign-in</h2>
+        <p>
+          The optional Preview transition uses macOS Screen Recording
+          permission, which grants broad screen access. This feature captures
+          the front, fitted Two Pages Preview window. Keeping a frame ready can
+          start capture before a swipe. The image stays in memory on the
+          receiving Mac and is discarded when the window or session stops
+          qualifying. Panel doesn’t send the frame or the PDF through this
+          feature.
+        </p>
+        <p>
+          If you set up Headless Access, Panel saves the remote hostname,
+          username and verified SSH identity. It protects the encrypted remote
+          login credential with the controlling Mac’s Keychain and Secure
+          Enclave. Using the saved password requires local approval. Choose
+          <strong>Edit → Remove Login</strong> to remove it. Apple’s Screen
+          Sharing handles its own credentials separately.
+        </p>
+        <h2>Optional services</h2>
+        <p>
+          <strong>Clean</strong> uses Mole CLI locally. If you choose Install
+          Mole CLI, Panel downloads a pinned release from GitHub and checks its
+          SHA-256. An existing installation can also be used. Scans can include
+          file paths. Clearing results in Panel does not remove Mole’s own logs
+          and preview files. Cleanup totals may remain in Panel’s settings. See
+          <a href="https://github.com/tw93/Mole">Mole</a> and
+          <a
+            href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement"
+            >GitHub’s privacy statement</a
+          >.
+        </p>
+        <p>
+          <strong>Speed Test</strong> uses Apple’s networkQuality tool when you
+          start it. It transfers data over the internet and may use significant
+          bandwidth. The sites you visit, GitHub and speed test servers can
+          receive normal request details such as your IP address.
+          <a href="https://www.apple.com/legal/privacy/"
+            >Apple’s privacy policy</a
+          >
+          covers Apple services.
+        </p>
+        <h2>Your choices</h2>
+        <p>
+          Review permissions in System Settings → Privacy &amp; Security.
+          Disabling a permission can stop the related feature. Settings and
+          saved credentials can outlast the app. Follow the
+          <a href="install.html">removal instructions</a> to clean up before
+          uninstalling.
+        </p>
+        <p>
+          These download pages contain no tracking scripts, cookies or external
+          fonts. When served online, the host can receive the requested URL, IP
+          address and browser information. For privacy questions, contact the
+          person or team who provided your beta. Leave out passwords, pairing
+          keys and private documents.
+        </p>
+      </article>
+    </main>
+    <footer class="wrap">
+      <span>© Vezham</span><a href="index.html">Panel beta</a
+      ><a href="install.html">Installation</a><a href="privacy.html">Privacy</a>
+    </footer>
+  </body>
+</html>

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self' file:; style-src 'self' file:; base-uri 'none'; form-action 'none'" />
+    <title>Installation guide · Vezham Panel</title>
+    <link rel="icon" href="panel.png" />
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <nav class="wrap" aria-label="Main">
+        <a class="brand" href="index.html"
+          ><img src="panel.png" width="40" height="40" alt="" />Panel<span
+            >by Vezham</span
+          ></a
+        >
+        <a href="install.html" aria-current="page">Install guide</a>
+        <a href="privacy.html">Privacy</a>
+      </nav>
+    </header>
+    <main id="main" class="wrap">
+      <article>
+        <a class="back" href="index.html">← Panel beta</a>
+        <h1>Install Panel</h1>
+        <p class="lead">
+          You’ll need a Mac with Apple silicon and macOS 26 or later. Check both
+          under Apple menu → About This Mac. A single Mac is enough.
+        </p>
+        <a class="button" href="@@ZIP@@" download
+          ><svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="1.9"
+            fill="none">
+            <path
+              d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" /></svg
+          >Download beta · @@SIZE@@</a
+        >
+        <h2>First install</h2>
+        <ol>
+          <li>
+            Download the ZIP and open it in Finder if your browser hasn’t
+            expanded it.
+          </li>
+          <li>
+            Drag <strong>Panel.app</strong> into Applications. Open it there and
+            confirm the macOS prompt. If the app is reported damaged or the
+            developer can’t be verified, stop and check the download.
+          </li>
+          <li>
+            Click Panel’s icon in the menu bar. Its controls open there. Start
+            with Sound or Display. Look for the P icon or the network speed
+            readout. Open <strong>Panel Settings → General</strong> to start
+            Panel at login.
+          </li>
+        </ol>
+        <h2 id="verify">Verify your download</h2>
+        <p>
+          Version @@VERSION@@ · Build @@BUILD@@ · Apple silicon. This beta is
+          signed with Developer ID and notarized by Apple. To check the original
+          ZIP, run this command in Terminal before expanding it.
+        </p>
+        <pre><code>shasum -a 256 ~/Downloads/@@ZIP@@</code></pre>
+        <p>
+          Compare the result with the full SHA-256 below. If they differ,
+          discard the ZIP.
+        </p>
+        <code class="digest">@@HASH@@</code>
+        <a href="@@ZIP@@.sha256" download>Save checksum</a>
+        <h2>Choose what you use</h2>
+        <dl>
+          <dt>Display and sound</dt>
+          <dd>
+            Enable DDC/CI in the monitor’s own menu if available. Some docks and
+            cables block it. Software dimming and hardware volume support vary
+            by display and output.
+          </dd>
+          <dt>Media Keys</dt>
+          <dd>
+            Enable this control to route brightness or volume keys. Allow
+            Accessibility for Panel if macOS asks. You can change access later
+            in System Settings → Privacy &amp; Security.
+          </dd>
+          <dt>Link</dt>
+          <dd>
+            Use this same build on both Macs. Allow Local Network access. On the
+            receiving Mac choose Link → Receive here → Create pairing key. On
+            the other Mac, select Link → Link a Mac and pair with the displayed
+            key within two minutes. Only pair Macs you trust.
+          </dd>
+          <dt>Keyboard and pointer</dt>
+          <dd>
+            In Link → Saved Macs, enable
+            <strong>Control the other Mac</strong> on the sender and
+            <strong>Allow control of this Mac</strong> on the receiver. Pick a
+            Switch Edge. Approve Accessibility and Input Monitoring on both Macs
+            if requested. Avoid sharing the same edge with Universal Control.
+            Return through the opposite edge. Press
+            <kbd>Control–Option–Command–Delete</kbd> to return and pause all
+            links.
+          </dd>
+          <dt>Pulse and Clean</dt>
+          <dd>
+            Pulse works on its own. Clean can use an existing Mole CLI or
+            install a private copy when you click
+            <strong>Install Mole CLI</strong>. Start with
+            <strong>Scan This Mac</strong> and read the preview.
+          </dd>
+        </dl>
+        <aside class="note">
+          <strong>Before deleting anything</strong> Back up important files and
+          check Trash. Mole scans again on confirmation, so the files can
+          change. Deletion can empty Trash and cannot be undone. You can skip
+          Clean entirely.
+        </aside>
+        <h2 id="limits">Beta limits</h2>
+        <ul>
+          <li>
+            Link needs two reachable Macs with unlocked desktops for input. Keep
+            a local keyboard or another way to sign in. Locking or sleeping ends
+            control. Use Retry if a Mac is slow to reconnect.
+          </li>
+          <li>
+            Network conditions can affect gestures and file drops. Keep the
+            original file until the recipient has saved and checked it.
+          </li>
+          <li>
+            Smoother page turns in Preview are experimental and off by default.
+            A page number may briefly flash. Screen Recording is optional for
+            this feature.
+          </li>
+          <li>
+            Pulse sensor availability varies by Mac. Low Lag and the system-wide
+            sleep override are unavailable for new sessions.
+          </li>
+        </ul>
+        <h2>Update or remove</h2>
+        <p>
+          Finish transfers and cleanup first. Quit Panel, replace the app in its
+          current folder, then open it again. Update linked Macs to the same
+          version. Keep just one active copy per Mac.
+        </p>
+        <p>
+          To uninstall, turn off Open Panel at login, remove saved remote logins
+          and choose Forget Mac for each peer on both ends. Stop active tools
+          and resolve any recovery prompt. Quit Panel and move it to Trash.
+          Revoke unused permissions in System Settings.
+        </p>
+        <p>
+          Removing the app can leave settings, Keychain entries and Mole data
+          behind. If you installed Mole through Panel, its private copy is in
+          <code>~/Library/Application Support/app.vezham.panel/Mole</code>.
+          Manage a separate Mole installation with its own installer. See
+          <a href="privacy.html">what Panel stores</a>.
+        </p>
+      </article>
+    </main>
+    <footer class="wrap">
+      <span>© Vezham</span><a href="index.html">Panel beta</a
+      ><a href="install.html">Installation</a><a href="privacy.html">Privacy</a>
+    </footer>
+  </body>
+</html>
