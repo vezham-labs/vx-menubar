@@ -194,6 +194,15 @@ final class LinkModel: ObservableObject {
     observe(
       DistributedNotificationCenter.default(), .init("com.apple.screenIsLocked"),
       .init("com.apple.screenIsUnlocked"))
+    observers.append(
+      workspace.addObserver(
+        forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+      ) { [weak self] note in
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+          app.bundleIdentifier == "com.apple.loginwindow"
+        else { return }
+        MainActor.assumeIsolated { _ = self?.checkDesktop() }
+      })
     self.desktopReady = desktopReady
     checkDesktop()
     if pausedAll { suspensions.insert(Self.userPause) }
@@ -203,8 +212,13 @@ final class LinkModel: ObservableObject {
 
   // vx-bot/NOTE: A lock can predate launch, and a wake or unlock notification
   // can arrive before the login window yields the console to the desktop.
-  private func checkDesktop() {
-    guard !desktopReady(), suspensions.insert(Self.waitingForDesktop).inserted else { return }
+  @discardableResult
+  private func checkDesktop() -> Bool {
+    guard started, !suspensions.contains(Self.waitingForDesktop) else { return false }
+    if desktopReady() { return true }
+    // vx-bot/NOTE: The login window may replace an already connected desktop
+    // without a lock notification. Retire input and pending shares together.
+    session(Self.waitingForDesktop, paused: true)
     desktopCheck = Task { [weak self] in
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -215,6 +229,7 @@ final class LinkModel: ObservableObject {
         return
       }
     }
+    return false
   }
 
   private func observe(
@@ -589,14 +604,14 @@ final class LinkModel: ObservableObject {
     if connected {
       guard started, suspensions.isEmpty,
         let peer = peers.first(where: { $0.id == id && $0.enabled }),
-        online.insert(id).inserted
+        checkDesktop(), online.insert(id).inserted
       else { return }
       shares[id] = LinkShare(
         peer: peer.name,
         allowed: { [weak self] in
           guard let self else { return false }
           return self.started && self.suspensions.isEmpty && self.online.contains(id)
-            && !self.secureInput()
+            && !self.secureInput() && self.desktopReady()
         },
         send: { [weak self] in self?.connections.send(.transfer($0), to: id) },
         attention: { [weak self] needed in
@@ -634,7 +649,7 @@ final class LinkModel: ObservableObject {
       var tick = 0
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-        guard let self else { return }
+        guard let self, !Task.isCancelled, self.checkDesktop() else { return }
         tick += 1
         configureInput()
         if tick % 4 == 0 {
@@ -719,6 +734,13 @@ final class LinkModel: ObservableObject {
     guard started, suspensions.isEmpty, online.contains(id),
       let peer = peers.first(where: { $0.id == id && $0.enabled })
     else { return }
+    // vx-bot/NOTE: Recheck before accepting actions between polls. Keep
+    // synchronous session queries out of continuous motion and scrolling.
+    switch message {
+    case .enter, .button, .key, .media, .adjust, .headlessSetup, .transfer(.offer):
+      guard checkDesktop() else { return }
+    default: break
+    }
     switch message {
     case .headlessSetup(let host, let user, let publicKey):
       guard let details = HeadlessIdentity(host: host, user: user, key: publicKey) else { return }

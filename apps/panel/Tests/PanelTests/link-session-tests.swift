@@ -92,6 +92,71 @@ func relaunchWhileLockedDefersSavedPeersUntilDesktopReturns(_ event: String) asy
   #expect(link.state == .receiving && link.peers.map(\.id) == [peer.id])
 }
 
+@Test(arguments: ["connect", "idle", "handoff", "offer", "adjust"]) @MainActor
+func desktopLossWithoutLockNotification(_ event: String) async throws {
+  let suite = "link.desktop." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let store = TrustStore(secrets: LocalKeys(), metadata: nil) { _ in }
+  let peer = TrustedPeer(id: UUID(), name: "Air", receiving: true, enabled: true)
+  try store.save(peer, secret: Channel.makeCode())
+  var opens = 0
+  let pool = Connections(store: store) { _, _, _ in opens += 1 }
+  let link = LinkModel(defaults: defaults, storage: store, pool: pool, secureInput: { false })
+  @MainActor final class Desktop {
+    var available = true
+  }
+  let desktop = Desktop()
+  var writes = 0
+  link.levels = { [RemoteLevels(id: "panel", name: "Display", brightness: 0.5)] }
+  link.adjust = { _, _, _ in writes += 1 }
+  link.start { desktop.available }
+  defer { link.shutdown() }
+  try #require(opens == 1)
+  if event == "connect" { desktop.available = false }
+  pool.status(peer.id, true)
+  let share = link.shares[peer.id]
+  if event != "connect" { try #require(share?.canPrepare == true) }
+
+  if event == "idle" {
+    var sender = Transfer()
+    let item = try #require(sender.start(kind: .file, name: "Ready.txt", data: Data([1])))
+    pool.message(peer.id, .transfer(item))
+    share?.accept()
+    pool.message(peer.id, .transfer(.chunk(item.id, 0, Data([1]))))
+    try #require(share?.canPublish() == true)
+  }
+  let receipt = share?.canPublish
+
+  // vx-bot/NOTE: The login window can take over with no usable lock notification.
+  desktop.available = false
+  switch event {
+  case "idle":
+    #expect(receipt?() == false)
+    try await waitForLink { link.online.isEmpty }
+  case "handoff":
+    pool.message(peer.id, .enter(0.5, .full))
+  case "offer":
+    var sender = Transfer()
+    let request = sender.start(kind: .file, name: "Check.txt", data: Data([1]))
+    pool.message(peer.id, .transfer(try #require(request)))
+  case "adjust":
+    pool.message(peer.id, .adjust("panel", Control.brightness.rawValue, 0.2))
+  default: break
+  }
+  #expect(writes == 0)
+  #expect(share?.canPrepare != true && share?.offer == nil)
+  try #require(link.online.isEmpty && link.shares.isEmpty && link.attention.isEmpty)
+  #expect(link.state == .idle)
+  link.retry(peer)
+  #expect(opens == 1)
+  desktop.available = true
+  try await waitForLink { opens == 2 }
+  pool.status(peer.id, true)
+  #expect(link.online == [peer.id] && link.shares[peer.id]?.canPrepare == true)
+  #expect(share?.canPrepare != true && receipt?() != true)
+}
+
 @Test(arguments: [false, true]) @MainActor
 func twoMacsWithIndependentOutputs(miniStartsLocked: Bool) async throws {
   let suite = "link.outputs." + UUID().uuidString
