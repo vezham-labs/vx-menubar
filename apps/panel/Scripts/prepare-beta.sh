@@ -46,7 +46,20 @@ info = plistlib.loads(pathlib.Path(plist).read_bytes())
 version, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
 if not name.startswith(f"Panel-{version}-") or not re.fullmatch(r"[1-9][0-9]*", build):
     sys.exit("App metadata and package name disagree.")
-tokens = {"HASH": digest, "ZIP": name, "VERSION": version, "BUILD": build,
+# The docs home and static beta site share one pinned GitHub release.
+release = json.loads(pathlib.Path("../../apps-docs/panel-docs/src/config/beta.json").read_text())
+base = "https://github.com/vezham-labs/vx-menubar/releases"
+tag = release["notes"].removeprefix(f"{base}/tag/")
+if (release["notes"] != f"{base}/tag/{tag}"
+        or not re.fullmatch(rf"panel/{re.escape(version)}-beta\.[1-9][0-9]*", tag)):
+    sys.exit("Expected a Panel beta release matching the app version.")
+if (release["download"] != f"{base}/download/{tag}/{name}"
+        or release["checksum"] != f"{base}/download/{tag}/SHA256SUMS.txt"
+        or release["sha256"] != digest):
+    sys.exit("The published beta links or digest do not match the verified archive.")
+tokens = {"BETA": tag.rsplit(".", 1)[1], "DOWNLOAD": release["download"],
+          "CHECKSUM": release["checksum"], "NOTES": release["notes"],
+          "HASH": digest, "ZIP": name, "VERSION": version, "BUILD": build,
           "SIZE": f"{(dest / name).stat().st_size / 1e6:.1f} MB"}
 guides = json.loads((dest.parent / "guide.json").read_text())
 chapters, sections = [], []
@@ -73,6 +86,8 @@ for page, label in pages.items():
         sys.exit(f"Unknown token in {page}")
     (dest / page).write_text(html)
 
+release_links = {release["download"], release["notes"], release["checksum"]}
+
 class CheckLinks(HTMLParser):
     def handle_starttag(self, tag, attrs):
         for key, ref in attrs:
@@ -85,7 +100,12 @@ class CheckLinks(HTMLParser):
                 "mailto:developers@vezham.com?subject=Panel%20privacy",
             }:
                 continue
+            if key == "href" and link.path.endswith((".zip", ".sha256", "/SHA256SUMS.txt")) and ref not in release_links:
+                sys.exit(f"Unexpected download in {self.current}: {ref}")
             if link.scheme == "https" and tag == "a":
+                if ref.startswith(base + "/") and ref not in release_links:
+                    sys.exit(f"Stale release link in {self.current}: {ref}")
+                self.links.add(ref)
                 continue
             target = dest / (link.path or self.current)
             if link.scheme or link.netloc or target.parent != dest or not target.is_file():
@@ -94,9 +114,16 @@ class CheckLinks(HTMLParser):
                 sys.exit(f"Missing section in {ref}")
 for page in dest.glob("*.html"):
     parser = CheckLinks()
+    parser.links = set()
     parser.current = page.name
     parser.feed(page.read_text())
     parser.close()
+    if release["download"] not in parser.links:
+        sys.exit(f"Missing GitHub download in {page.name}")
+    if page.name == "guide.html" and not release_links.issubset(parser.links):
+        sys.exit("Check the GitHub release links in the Get Started guide.")
+    if page.name == "install.html" and release["checksum"] not in parser.links:
+        sys.exit("Missing GitHub checksum on the installation page.")
 PY
 
 target="$dist/beta/$(basename "$name" .zip)"

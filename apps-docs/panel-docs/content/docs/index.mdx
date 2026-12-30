@@ -9,8 +9,8 @@ Open **Apple menu → About This Mac**. Look for an Apple silicon chip and macOS
 
 ## Open Panel
 
-1. Download the beta ZIP. Double-click it in Finder if your browser hasn’t expanded it.
-2. Move **Panel.app** to Applications and open it there. Confirm the macOS download prompt only if it names the expected app. If macOS reports damage or can’t verify the developer, stop and check the original ZIP against the checksum in the installation guide.
+1. [Download the Panel beta ZIP](https://github.com/vezham-labs/vx-menubar/releases/download/panel/0.1.0-beta.1/Panel-0.1.0-d4dbda18-arm64.zip) from GitHub. Double-click it in Finder if your browser hasn’t expanded it.
+2. Move **Panel.app** to Applications and open it there. Confirm the macOS download prompt only if it names the expected app. If macOS reports damage or can’t verify the developer, stop and verify the original ZIP before opening it.
 3. Click the Panel symbol or speed readout in the menu bar. Try a brightness slider, then open **Pulse**. Choose **Back to Panel** to return.
 
 <img
@@ -19,6 +19,10 @@ Open **Apple menu → About This Mac**. Look for an Apple silicon chip and macOS
   height="1144"
   alt="Panel on a MacBook Air with sound, two displays and the Link, Media Keys, Pulse and Clean controls."
 />
+
+## Verify your download
+
+Save [SHA256SUMS.txt](https://github.com/vezham-labs/vx-menubar/releases/download/panel/0.1.0-beta.1/SHA256SUMS.txt) beside the original ZIP in Downloads. In Terminal, run `cd ~/Downloads && shasum -a 256 -c SHA256SUMS.txt`. Look for `OK` beside the ZIP filename. If verification fails, discard the ZIP and download it again from the [GitHub release page](https://github.com/vezham-labs/vx-menubar/releases/tag/panel/0.1.0-beta.1).
 
 ## Start at login
 

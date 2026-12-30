@@ -6,6 +6,8 @@ Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. 
 
 Use the [notarized candidate from `d4dbda18`](V1.md#direct-download-beta). Several test builds identify as 0.1.0 (2). Check the archive name and checksum when selecting a download. The [browser download and first-launch confirmation](V1.md#browser-download-and-first-launch) passed on the Air with `6afb2c94`. The [physical checks](V1.md#physical-checks-on-the-notarized-beta) and [fresh account test](V1.md#fresh-macos-account) used the previous ZIP from `52e00cef`.
 
+The website links to the [public GitHub prerelease](https://github.com/vezham-labs/vx-menubar/releases/tag/panel/0.1.0-beta.1), its ZIP and its checksum. Update [the shared release metadata](../../apps-docs/panel-docs/src/config/beta.json) and [the Get started links](../../apps-docs/panel-docs/content/docs/index.mdx) together when changing the download.
+
 To stage a local download page from the repository root, put the notarized ZIP and its sibling `.sha256` in `dist/panel/releases`. Use the standard `shasum -a 256` format with the ZIP's basename. Run on a Mac with Xcode and the workspace dependencies installed.
 
 ```sh

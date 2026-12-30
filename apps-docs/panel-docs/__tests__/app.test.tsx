@@ -3,6 +3,7 @@ import { render, waitFor } from '@testing-library/react'
 
 import { createRouter } from '@vezham/start/router/tanstack'
 
+import beta from '../src/config/beta.json'
 import { vxI18n } from '../src/generated/vx'
 import { routeTree } from '../src/routeTree.gen'
 
@@ -36,6 +37,15 @@ describe('App', () => {
         baseElement.querySelectorAll('nav[aria-label="Guides"] a')
       ).toHaveLength(6)
     )
+  })
+
+  it('links to the published beta and release notes from the guide home', async () => {
+    const { baseElement } = await renderApp()
+    const links = baseElement.querySelectorAll('.panel-downloads a')
+    expect(Array.from(links, link => link.getAttribute('href'))).toEqual([
+      beta.download,
+      beta.notes
+    ])
   })
 
   it('offers wide and portrait Air captures on the guide home page', async () => {

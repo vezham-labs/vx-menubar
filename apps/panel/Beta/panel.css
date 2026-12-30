@@ -452,7 +452,8 @@ h2 {
 }
 
 .release-links {
-  gap: 1.5rem;
+  flex-wrap: wrap;
+  gap: 0.625rem 1.25rem;
   font-size: 0.9375rem;
 }
 
@@ -608,6 +609,16 @@ pre,
 }
 
 @media (width <= 63.75rem) {
+  .requirements span:last-of-type {
+    display: none;
+  }
+
+  .requirements a {
+    display: block;
+    width: fit-content;
+    margin-top: 0.375rem;
+  }
+
   .hero h1 {
     --tablet-size: 6.95vw;
 
@@ -720,6 +731,10 @@ pre,
   .requirements {
     font-size: 0.8125rem;
     margin-top: 0.75rem;
+  }
+
+  .requirements a {
+    margin-inline: auto;
   }
 
   .product {

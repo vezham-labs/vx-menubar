@@ -8,6 +8,7 @@
     "rootDir": "."
   },
   "include": [
+    "src/config/beta.json",
     "__tests__/**/*.test.tsx",
     "vite.config.ts",
     "vite.config.mts",
