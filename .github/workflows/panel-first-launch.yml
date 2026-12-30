@@ -1,0 +1,45 @@
+name: Panel beta first launch
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: GitHub draft release ID
+        required: true
+        type: string
+      sha256:
+        description: Verified local SHA-256 of the signed ZIP
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  onboarding:
+    if: github.repository == 'vezham-labs/vx-menubar' && github.ref == 'refs/heads/timeline'
+    runs-on: macos-26
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/panel/Scripts
+      - name: Download the verified draft on the disposable runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          EXPECTED: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ && "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          api="repos/$GITHUB_REPOSITORY/releases"
+          asset=$(gh api "$api/$RELEASE_ID" | jq -er --arg digest "sha256:$EXPECTED" '
+            select(.draft and .prerelease and (.tag_name | startswith("panel/")))
+            | .assets[] | select(.digest == $digest and .state == "uploaded"
+              and (.name | startswith("Panel-")) and (.name | endswith("-arm64.zip"))) | .id')
+          [[ "$asset" =~ ^[0-9]+$ ]]
+          cd "$RUNNER_TEMP"
+          gh api -H 'Accept: application/octet-stream' "$api/assets/$asset" > Panel.zip
+          echo "$EXPECTED  Panel.zip" | shasum -a 256 -c -
+      - name: Check launch and Media Keys without Accessibility
+        run: bash apps/panel/Scripts/check-first-launch.sh "$RUNNER_TEMP/Panel.zip"
