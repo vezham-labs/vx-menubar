@@ -38,6 +38,17 @@ describe('App', () => {
     )
   })
 
+  it('offers wide and portrait Air captures on the guide home page', async () => {
+    const { baseElement } = await renderApp()
+    const picture = baseElement.querySelector('.panel-guides picture')
+    expect(picture?.querySelector('img')?.getAttribute('src')).toBe(
+      '/screenshots/hero.webp'
+    )
+    expect(picture?.querySelector('source')?.getAttribute('srcset')).toBe(
+      '/screenshots/controls.webp'
+    )
+  })
+
   it('should mount app shell container', async () => {
     const { baseElement } = await renderApp()
 

@@ -30,7 +30,8 @@ syspolicy_check distribution "$app"
 iconutil -c iconset "$app/Contents/Resources/AppIcon.icns" -o "$work/Panel.iconset"
 cp "$work/Panel.iconset/icon_128x128.png" "$out/panel.png"
 cp "$app/Contents/Resources/MenuBarTemplate.svg" "$out/mark.svg"
-cp "$archive" "$archive.sha256" Beta/{panel.css,desktop.svg,controls.png,link.png,pulse.png,clean.png} "$out/"
+cp "$archive" "$archive.sha256" Beta/panel.css "$out/"
+cp ../../apps-docs/panel-docs/public/screenshots/{hero,controls,displays,link,pulse,clean}.webp "$out/"
 node Beta/guide.mjs > "$work/guide.json"
 (cd "$out" && shasum -a 256 -c "$name.sha256")
 python3 - "$out" "$app/Contents/Info.plist" "$name" "$hash" <<'PY'
@@ -75,7 +76,7 @@ for page, label in pages.items():
 class CheckLinks(HTMLParser):
     def handle_starttag(self, tag, attrs):
         for key, ref in attrs:
-            if key not in ("href", "src"):
+            if key not in ("href", "src", "srcset"):
                 continue
             link = urlsplit(ref)
             if link.scheme == "https" and tag == "a":

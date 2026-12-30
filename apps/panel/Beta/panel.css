@@ -162,15 +162,9 @@ footer a {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  background: rgb(239, 248, 255);
-}
-
-.hero::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: url('desktop.svg') center center/100% 100% no-repeat;
-  z-index: -1;
+  background: rgb(247, 252, 255);
+  max-width: 104rem;
+  margin-inline: auto;
 }
 
 .hero .wrap {
@@ -181,7 +175,7 @@ footer a {
   --section-space-block: clamp(2rem, 3.8vw, 4rem);
 
   padding-block: var(--section-space-block);
-  min-height: clamp(37.8125rem, 49vw, 48.75rem);
+  min-height: clamp(36rem, 49vw, 51rem);
 }
 
 .intro {
@@ -266,12 +260,16 @@ h3 {
 }
 
 .product {
-  display: grid;
-  place-items: center;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
 }
 
 .product img {
-  width: clamp(19.0625rem, 25vw, 24.0625rem);
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 58% center;
 }
 
 .tour {
@@ -385,27 +383,12 @@ h2 {
 .visual {
   display: grid;
   place-items: center;
-  position: relative;
-  min-height: 26.25rem;
+  padding: 2rem 2rem 2rem 0;
 }
 
 .visual img {
-  width: min(82%, 23.625rem);
-}
-
-.screens .visual {
-  overflow: hidden;
-  align-self: stretch;
-  min-height: 20rem;
-}
-
-.screens img {
-  position: absolute;
-  width: min(92%, 30.3125rem);
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -53.5%);
-  clip-path: inset(30.7% 0 23.6%);
+  width: min(100%, 29rem);
+  border-radius: 1.5rem;
 }
 
 .pairing {
@@ -430,10 +413,6 @@ h2 {
     rgb(255, 245, 235) 10%,
     rgb(255, 205, 162)
   );
-}
-
-.vitals img {
-  width: min(90%, 27.5rem);
 }
 
 .trust {
@@ -554,6 +533,16 @@ footer .brand {
   margin-bottom: 1rem;
 }
 
+.reading img {
+  width: min(100%, 29rem);
+  margin: 1.75rem auto;
+  border-radius: 1.25rem;
+}
+
+.reading img[src='controls.webp'] {
+  max-width: 24rem;
+}
+
 .reading strong,
 dt {
   color: var(--ink);
@@ -610,6 +599,12 @@ pre,
 .spec {
   font-size: 0.9375rem;
   color: var(--body);
+}
+
+@media (49.375rem < width <= 75rem) {
+  .product {
+    mask-image: linear-gradient(to right, transparent 30%, black 57%);
+  }
 }
 
 @media (width <= 63.75rem) {
@@ -691,12 +686,6 @@ pre,
     padding: 2.875rem 0 2.1875rem;
   }
 
-  .hero::before {
-    background-size: 156% 65%;
-    background-position: 88% bottom;
-    mask-image: linear-gradient(transparent 35%, black 56%);
-  }
-
   .hero h1 {
     --mobile-size: clamp(3.0625rem, 12vw, 4.625rem);
 
@@ -734,11 +723,16 @@ pre,
   }
 
   .product {
-    padding-top: 1.6875rem;
+    display: block;
+    position: static;
+    width: min(100%, 25rem);
+    margin: 1.6875rem auto 0;
+    border-radius: 1.75rem;
+    overflow: hidden;
   }
 
   .product img {
-    width: min(86%, 19.375rem);
+    height: auto;
   }
 
   .tour label {
@@ -770,21 +764,11 @@ pre,
   }
 
   .visual {
-    min-height: 0;
-    padding: 1.5rem 0;
+    padding: 1.25rem;
   }
 
   .visual img {
-    width: min(90%, 21.875rem);
-  }
-
-  .screens .visual {
-    min-height: 0;
-    height: min(77vw, 20.9375rem);
-  }
-
-  .screens img {
-    width: min(92%, 24.6875rem);
+    border-radius: 1.125rem;
   }
 
   .trust {

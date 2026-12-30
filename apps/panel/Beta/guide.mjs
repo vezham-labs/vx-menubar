@@ -17,7 +17,10 @@ const guides = pages
     const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(source)
     if (!match) throw new Error('Missing guide metadata in ' + slug)
     const { title } = parse(match[1])
-    const body = marked.parse(match[2], { async: false })
+    // vx-bot/NOTE: Keep the guide usable from file URLs with no docs server.
+    const body = marked
+      .parse(match[2], { async: false })
+      .replaceAll('src="/screenshots/', 'src="')
     return { slug, title, body }
   })
 process.stdout.write(JSON.stringify(guides))

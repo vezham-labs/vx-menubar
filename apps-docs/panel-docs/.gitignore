@@ -3,3 +3,4 @@
 /content/docs/openapi/(generated)/
 /public/*
 !/public/panel.png
+!/public/screenshots/

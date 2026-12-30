@@ -9,30 +9,115 @@
 }
 
 .panel-guides header {
-  text-align: center;
-
-  --section-space: clamp(2rem, 6vw, 5rem) 0 3rem;
-
-  padding: var(--section-space);
+  position: relative;
+  isolation: isolate;
+  margin: 2rem 0 1.125rem;
+  border-radius: 2rem;
+  overflow: hidden;
+  color: rgb(23, 25, 29);
+  background: rgb(246, 251, 255);
+  display: grid;
+  align-items: center;
+  width: 100%;
+  min-height: 25rem;
+  aspect-ratio: 2;
 }
 
-.panel-guides header img {
-  margin: auto;
+.panel-guides header div {
+  width: 54%;
+
+  --inset: clamp(2rem, 6vw, 4.5rem);
+
+  padding: 2rem 0 2rem var(--inset);
+}
+
+.panel-guides picture {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+
+.panel-guides picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 72% center;
 }
 
 .panel-guides h1 {
-  --title-size: clamp(2.25rem, 5vw, 4.125rem);
+  --title-size: clamp(2.875rem, 6vw, 4.5rem);
 
   font-size: var(--title-size);
-  line-height: 1.1;
+  line-height: 1.02;
   letter-spacing: -0.115rem;
   font-weight: 650;
-  margin: 0.875rem auto;
+  text-wrap: balance;
+  margin: 1rem 0;
+}
+
+.panel-guides h1 span {
+  white-space: nowrap;
 }
 
 .panel-guides header p {
+  max-width: 18rem;
+  text-wrap: balance;
   font-size: 1.25rem;
-  opacity: 0.75;
+  line-height: 1.4;
+  color: rgb(61, 73, 90);
+}
+
+img[src^='/screenshots/']:not(picture img) {
+  display: block;
+  width: min(100%, 29rem);
+  height: auto;
+  margin: 1.75rem auto;
+  border-radius: 1.25rem;
+}
+
+img[src='/screenshots/controls.webp']:not(picture img) {
+  max-width: 24rem;
+}
+
+@media (width <= 42rem) {
+  .panel-guides header {
+    aspect-ratio: auto;
+    text-align: center;
+    border-radius: 1.625rem;
+  }
+
+  .panel-guides header div {
+    width: 100%;
+    padding: 2rem 1rem 1.5rem;
+  }
+
+  .panel-guides header div img {
+    margin: auto;
+    width: 3.5rem;
+  }
+
+  .panel-guides h1 {
+    font-size: 2.125rem;
+    letter-spacing: -0.075rem;
+    margin: 0.75rem 0;
+  }
+
+  .panel-guides header p {
+    margin-inline: auto;
+    font-size: 1.0625rem;
+  }
+
+  .panel-guides picture {
+    position: static;
+    width: min(100%, 23rem);
+    margin-inline: auto;
+    border-radius: 1.375rem;
+    overflow: hidden;
+  }
+
+  .panel-guides picture img {
+    height: auto;
+  }
 }
 
 .panel-guides nav {

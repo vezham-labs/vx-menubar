@@ -53,9 +53,28 @@ export const DocsHome = ({
     <HomeLayout {...baseOptions(locale)}>
       <main className="panel-guides">
         <header>
-          <img src="/panel.png" alt="" width={86} height={86} />
-          <h1>Panel User Guide</h1>
-          <p>Find your way around Panel for Mac.</p>
+          <div>
+            <img src="/panel.png" alt="" width={72} height={72} />
+            <h1>
+              Panel <span>User Guide</span>
+            </h1>
+            <p>Find your way around Panel for Mac.</p>
+          </div>
+          <picture>
+            <source
+              media="(max-width: 42rem)"
+              srcSet="/screenshots/controls.webp"
+              width={852}
+              height={1144}
+            />
+            <img
+              src="/screenshots/hero.webp"
+              alt="Panel on a MacBook Air with sound, display and device controls."
+              width={2400}
+              height={1280}
+              fetchPriority="high"
+            />
+          </picture>
         </header>
         <nav aria-label="Guides">
           {topics.map(([path, title, summary, symbol]) => (

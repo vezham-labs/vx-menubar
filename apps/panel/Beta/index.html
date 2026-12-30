@@ -28,13 +28,19 @@
         Apple silicon <span>·</span> macOS 26 or later <span>·</span> @@SIZE@@
       </p>
     </div>
-    <div class="product">
+    <picture class="product">
+      <source
+        media="(max-width: 49.375rem)"
+        srcset="controls.webp"
+        width="852"
+        height="1144" />
       <img
-        src="controls.png"
-        width="632"
-        height="1028"
+        src="hero.webp"
+        width="2400"
+        height="1280"
+        fetchpriority="high"
         alt="Panel on a MacBook Air, showing sound, the built-in Retina display, a Dell monitor, Link, Media Keys, Pulse and Clean." />
-    </div>
+    </picture>
   </div>
 </section>
 <section class="tour wrap" aria-labelledby="closer">
@@ -67,7 +73,10 @@
         </div>
         <div class="visual">
           <img
-            src="controls.png"
+            src="displays.webp"
+            width="928"
+            height="620"
+            loading="lazy"
             alt="Separate brightness sliders for the MacBook Air and Dell, with contrast, volume and mute on the Dell." />
         </div>
       </article>
@@ -83,7 +92,10 @@
         </div>
         <div class="visual">
           <img
-            src="link.png"
+            src="link.webp"
+            width="928"
+            height="862"
+            loading="lazy"
             alt="Link’s Receive here screen with a separate option to allow control and a Create pairing key button." />
         </div>
       </article>
@@ -98,7 +110,10 @@
         </div>
         <div class="visual">
           <img
-            src="pulse.png"
+            src="pulse.webp"
+            width="928"
+            height="648"
+            loading="lazy"
             alt="Six Pulse cards showing live CPU, GPU, memory, storage, network and temperature readings." />
         </div>
       </article>
@@ -114,7 +129,10 @@
         </div>
         <div class="visual">
           <img
-            src="clean.png"
+            src="clean.webp"
+            width="928"
+            height="662"
+            loading="lazy"
             alt="Clean with the Scan This Mac button and a collapsed list of recent Mole sessions." />
         </div>
       </article>
