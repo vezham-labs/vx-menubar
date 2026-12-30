@@ -172,7 +172,7 @@ import Testing
         window.displayIfNeeded()
         try await Task.sleep(for: .milliseconds(350))
         let content = try await SCShareableContent.currentProcess
-        let ids = [window, background].map { $0.windowNumber }
+        let ids = ([window, background] + (window.childWindows ?? [])).map { $0.windowNumber }
         let ownWindows = content.windows.filter { ids.contains(Int($0.windowID)) }
         try #require(ownWindows.count == ids.count)
         let displayID = try #require(screen.cgDirectDisplayID)
@@ -236,7 +236,14 @@ import Testing
       x: screen.frame.maxX - 32, y: screen.visibleFrame.maxY, width: 26, height: 24)
     let window = ControlWindow(model: model, anchor: anchor, screen: screen)
     defer { window.close() }
-    window.orderBack(nil)
+    window.present()
+    let fade = try #require(window.childWindows?.first)
+    let margin = PanelEdgeBackdrop.margin
+    #expect(fade.ignoresMouseEvents)
+    #expect(!fade.isOpaque)
+    #expect(!fade.hasShadow)
+    #expect(!fade.canBecomeKey)
+    #expect(fade.frame == window.frame.insetBy(dx: -margin, dy: -margin))
     // vx-bot/NOTE: External display discovery can add controls after the first layout.
     // Compare the same monitor configuration on both sides of the Link toggle.
     let deadline = ContinuousClock.now + .seconds(5)
@@ -253,6 +260,7 @@ import Testing
     #expect(window.panelFrame.maxX == screen.frame.maxX)
     #expect(window.panelFrame.height != original.height)
     #expect(window.frame != originalBackground)
+    #expect(fade.frame == window.frame.insetBy(dx: -margin, dy: -margin))
     #expect(window.frame.maxX == screen.frame.maxX)
     #expect(window.frame.maxY == anchor.minY)
     #expect(window.frame.contains(window.panelFrame))
@@ -261,6 +269,7 @@ import Testing
     #expect(window.panelFrame.maxY == original.maxY)
     #expect(window.panelFrame.maxX == original.maxX)
     #expect(window.frame == originalBackground)
+    #expect(fade.frame == window.frame.insetBy(dx: -margin, dy: -margin))
   }
 
   @Test func menuClosesAtLeftEdge() throws {
@@ -268,13 +277,17 @@ import Testing
     let screen = try #require(NSScreen.main)
     let anchor = NSRect(x: screen.frame.minX, y: screen.visibleFrame.maxY, width: 26, height: 24)
     let window = ControlWindow(model: PanelModel(), anchor: anchor, screen: screen)
-    window.orderBack(nil)
+    window.present()
+    let fade = try #require(window.childWindows?.first)
+    #expect(fade.isVisible)
     #expect(window.panelFrame.minX == screen.frame.minX)
     #expect(window.panelFrame.maxY == anchor.minY)
     #expect(window.frame.minX == screen.frame.minX)
     #expect(window.isVisible)
     window.cancelOperation(nil)
     #expect(!window.isVisible)
+    #expect(!fade.isVisible)
+    #expect(fade.parent == nil)
     #expect(window.childWindows?.isEmpty ?? true)
   }
 

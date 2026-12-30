@@ -264,6 +264,10 @@ final class StatusController: NSObject, NSApplicationDelegate, NSWindowDelegate 
 }
 
 final class ControlWindow: NSPanel {
+  private let surround = PanelSurround()
+  private let edgeWindow = NSPanel(
+    contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+    defer: false)
   private(set) var panelFrame = CGRect.zero
 
   override var canBecomeKey: Bool { true }
@@ -280,9 +284,24 @@ final class ControlWindow: NSPanel {
     hasShadow = false
     level = .popUpMenu
     collectionBehavior = [.transient, .fullScreenAuxiliary, .moveToActiveSpace]
+    // vx-bot/NOTE: The fade extends beyond the menu. It must never become key
+    // or intercept a click outside the controls.
+    edgeWindow.isReleasedWhenClosed = false
+    edgeWindow.hidesOnDeactivate = false
+    edgeWindow.isOpaque = false
+    edgeWindow.backgroundColor = .clear
+    edgeWindow.hasShadow = false
+    edgeWindow.ignoresMouseEvents = true
+    edgeWindow.level = level
+    edgeWindow.collectionBehavior = collectionBehavior
+    let fadeHost = NSHostingView(rootView: PanelEdgeBackdrop(surround: surround))
+    fadeHost.sizingOptions = []
+    edgeWindow.contentView = fadeHost
+    edgeWindow.setAccessibilityElement(false)
     let bounds = screen.frame
     let room = max(180, anchor.minY - bounds.minY - 76)
     let content = PanelView(model: model, availableHeight: room, startPulse: startPulse)
+      .environment(\.panelSurround, surround)
       .fixedSize()
       .onGeometryChange(for: CGSize.self) {
         $0.size
@@ -296,8 +315,17 @@ final class ControlWindow: NSPanel {
     position(size, anchor: anchor, bounds: bounds)
   }
 
+  override func close() {
+    if edgeWindow.parent === self { removeChildWindow(edgeWindow) }
+    edgeWindow.orderOut(nil)
+    super.close()
+  }
+
   func present() {
     makeKeyAndOrderFront(nil)
+    // AppKit can adjust the frame on presentation to keep it on the display.
+    alignBackdrop()
+    if edgeWindow.parent == nil { addChildWindow(edgeWindow, ordered: .below) }
     // vx-bot/NOTE: Keep sliders out of keyboard focus until the user navigates to them.
     makeFirstResponder(nil)
   }
@@ -310,5 +338,12 @@ final class ControlWindow: NSPanel {
     guard panelFrame != next else { return }
     panelFrame = next
     setFrame(next, display: false)
+    alignBackdrop()
+  }
+
+  private func alignBackdrop() {
+    let inset = -PanelEdgeBackdrop.margin
+    let target = frame.insetBy(dx: inset, dy: inset)
+    if edgeWindow.frame != target { edgeWindow.setFrame(target, display: false) }
   }
 }

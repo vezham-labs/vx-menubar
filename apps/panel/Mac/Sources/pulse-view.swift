@@ -65,6 +65,7 @@ struct PulseView: View {
     }
     .frame(height: min(height, availableHeight))
     .clipped()
+    .panelGlassViewport()
     .scrollBounceBehavior(.basedOnSize)
     .onAppear { pulse.start() }
     .onDisappear { pulse.stop() }

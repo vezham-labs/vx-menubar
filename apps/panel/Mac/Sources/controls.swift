@@ -13,17 +13,43 @@ struct PanelMaterial {
   }
 }
 
+// vx-bot/NOTE: Resolve the same shapes used by Liquid Glass into one backdrop
+// mask. This keeps the spaces between controls lighter without stacking materials.
+struct PanelGlassAreas: PreferenceKey {
+  struct Area {
+    let shape: AnyShape
+    let bounds: Anchor<CGRect>
+    var viewport: Anchor<CGRect>?
+  }
+
+  static var defaultValue: [Area] { [] }
+
+  static func reduce(value: inout [Area], nextValue: () -> [Area]) {
+    value.append(contentsOf: nextValue())
+  }
+}
+
 private struct PanelGlass<S: Shape>: ViewModifier {
   let shape: S
   let interactive: Bool
   @Environment(\.panelMaterial) private var material
 
   func body(content: Content) -> some View {
-    content.glassEffect(material.glass.interactive(interactive), in: shape)
+    content
+      .glassEffect(material.glass.interactive(interactive), in: shape)
+      .anchorPreference(key: PanelGlassAreas.self, value: .bounds) { bounds in
+        [PanelGlassAreas.Area(shape: AnyShape(shape), bounds: bounds)]
+      }
   }
 }
 
 extension View {
+  func panelGlassViewport() -> some View {
+    transformAnchorPreference(key: PanelGlassAreas.self, value: .bounds) { areas, viewport in
+      for index in areas.indices { areas[index].viewport = viewport }
+    }
+  }
+
   func panelGlass(in shape: some Shape, interactive: Bool = true) -> some View {
     modifier(PanelGlass(shape: shape, interactive: interactive))
   }

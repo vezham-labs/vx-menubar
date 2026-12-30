@@ -23,6 +23,7 @@ struct LinkView: View {
     }
     .frame(width: 292, height: min(contentHeight, availableHeight))
     .clipped()
+    .panelGlassViewport()
     .scrollBounceBehavior(.basedOnSize)
     .onChange(of: link.adding && !link.receiver, initial: true) { _, browsing in
       link.discover(browsing)

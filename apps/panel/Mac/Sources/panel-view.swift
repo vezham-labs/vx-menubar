@@ -1,3 +1,4 @@
+import Combine
 import DisplayKit
 import LinkKit
 import SwiftUI
@@ -27,75 +28,77 @@ struct PanelView: View {
   private var showsEdges: Bool { !link.peers.isEmpty }
 
   var body: some View {
-    GlassEffectContainer(spacing: 4) {
-      VStack(spacing: Self.spacing) {
-        if model.showLink {
-          LinkView(link: model.link, availableHeight: availableHeight)
-        } else if localView == .pulse {
-          PulseView(pulse: model.pulse, model: model, availableHeight: availableHeight) {
+    // vx-bot/NOTE: Keep each slider module on its own glass surface. A single
+    // container around the whole menu flattens the refraction at its edges.
+    VStack(spacing: Self.spacing) {
+      if model.showLink {
+        LinkView(link: model.link, availableHeight: availableHeight)
+      } else if localView == .pulse {
+        PulseView(pulse: model.pulse, model: model, availableHeight: availableHeight) {
+          localView = .clean
+        }
+      } else if localView == .clean {
+        CleanView(clean: model.clean, totals: model.totals)
+      } else {
+        QuickControls(link: link, showLink: $model.showLink)
+        if !connectedMacs.isEmpty {
+          MacPicker(macs: connectedMacs, attention: link.attention, selection: $link.targetMac)
+        }
+        if let peer = connectedMacs.first(where: { $0.id == link.targetMac }) {
+          ConnectedMacControls(link: link, peer: peer).id(peer.id)
+        } else {
+          if model.options.showSystemAudio
+            && (model.audio.volume != nil || model.audio.muted != nil)
+          {
+            AudioCard(model: model)
+          }
+          displayList
+          LocalControls(pulse: model.pulse, clean: model.clean) {
+            localView = .pulse
+          } openClean: {
             localView = .clean
           }
-        } else if localView == .clean {
-          CleanView(clean: model.clean, totals: model.totals)
-        } else {
-          QuickControls(link: link, showLink: $model.showLink)
-          if !connectedMacs.isEmpty {
-            MacPicker(macs: connectedMacs, attention: link.attention, selection: $link.targetMac)
-          }
-          if let peer = connectedMacs.first(where: { $0.id == link.targetMac }) {
-            ConnectedMacControls(link: link, peer: peer).id(peer.id)
-          } else {
-            if model.options.showSystemAudio
-              && (model.audio.volume != nil || model.audio.muted != nil)
-            {
-              AudioCard(model: model)
-            }
-            displayList
-            LocalControls(pulse: model.pulse, clean: model.clean) {
-              localView = .pulse
-            } openClean: {
-              localView = .clean
-            }
-          }
-          if let error = model.error {
-            HStack {
-              Text(error).font(.callout)
-              Spacer()
-              Button("Dismiss", systemImage: "xmark.circle.fill") { model.error = nil }
-                .labelStyle(.iconOnly).buttonStyle(.borderless)
-            }.panelCard()
-          }
         }
-        Group {
-          if model.showLink || localView != nil {
-            Button {
-              if model.showLink { model.link.dismissInvitation() }
-              model.showLink = false
-              localView = nil
-            } label: {
-              Label("Back to Panel", systemImage: "chevron.left")
-                .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
-            }
-            .buttonStyle(.plain).capsuleControl().keyboardShortcut("[")
-          } else if showsEdges || model.options.footer != .hidden {
-            HStack(spacing: 10) {
-              if showsEdges { SwitchEdgeMenu(link: link) }
-              if model.options.footer != .hidden {
-                footer
-              }
-            }.padding(.top, 4)
-          }
-        }
-        .onGeometryChange(for: CGSize.self) {
-          $0.size
-        } action: {
-          footerSize = $0
+        if let error = model.error {
+          HStack {
+            Text(error).font(.callout)
+            Spacer()
+            Button("Dismiss", systemImage: "xmark.circle.fill") { model.error = nil }
+              .labelStyle(.iconOnly).buttonStyle(.borderless)
+          }.panelCard()
         }
       }
-      .frame(width: localView == .pulse ? 340 : 292).padding(Self.inset)
+      Group {
+        if model.showLink || localView != nil {
+          Button {
+            if model.showLink { model.link.dismissInvitation() }
+            model.showLink = false
+            localView = nil
+          } label: {
+            Label("Back to Panel", systemImage: "chevron.left")
+              .padding(.horizontal, 10).frame(height: 24).contentShape(Capsule())
+          }
+          .buttonStyle(.plain).capsuleControl().keyboardShortcut("[")
+        } else if showsEdges || model.options.footer != .hidden {
+          HStack(spacing: 10) {
+            if showsEdges { SwitchEdgeMenu(link: link) }
+            if model.options.footer != .hidden {
+              footer
+            }
+          }.padding(.top, 4)
+        }
+      }
+      .onGeometryChange(for: CGSize.self) {
+        $0.size
+      } action: {
+        footerSize = $0
+      }
     }
+    .frame(width: localView == .pulse ? 340 : 292).padding(Self.inset)
     .environment(\.sliderOptions, model.options.sliders)
-    .background { PanelBackdrop(footerSize: footerSize) }
+    .backgroundPreferenceValue(PanelGlassAreas.self) { areas in
+      PanelBackdrop(footerSize: footerSize, areas: areas)
+    }
     .onChange(of: link.attention) { _, pending in
       if !pending.isEmpty { localView = nil }
     }
@@ -150,7 +153,7 @@ struct PanelView: View {
     } else {
       ViewThatFits(in: .vertical) {
         screenCards
-        ScrollView { screenCards }.frame(height: 300)
+        ScrollView { screenCards }.frame(height: 300).panelGlassViewport()
       }.frame(maxHeight: 325).fixedSize(horizontal: false, vertical: true)
     }
   }
@@ -178,29 +181,157 @@ struct PanelView: View {
 
 private struct PanelBackdrop: View {
   let footerSize: CGSize
+  let areas: [PanelGlassAreas.Area]
   @Environment(\.panelMaterial) private var material
 
-  var body: some View {
-    if let backdrop = material.backdrop {
-      let feather: CGFloat = 9
-      let margin = 4 * feather
-      // vx-bot/NOTE: Scale only the system material to reduce its blur footprint.
-      // Keep the mask and glass in panel coordinates so their edges stay sharp.
-      GeometryReader { proxy in
-        let scale: CGFloat = 1 / 30
-        Rectangle().fill(backdrop)
-          .frame(width: proxy.size.width / scale, height: proxy.size.height / scale)
-          .scaleEffect(scale, anchor: .topLeading)
+  @Environment(\.panelSurround) private var surround
+
+  private func cutout(in proxy: GeometryProxy) -> SurroundCutout {
+    guard material.backdrop != nil else { return SurroundCutout() }
+    var result = SurroundCutout(footerSize: footerSize, enabled: true)
+    for area in areas {
+      let bounds = proxy[area.bounds]
+      let viewport = area.viewport.map { proxy[$0] } ?? bounds
+      guard viewport.intersects(bounds) else { continue }
+      let tile = area.shape.path(in: bounds)
+      let visible = viewport.contains(bounds) ? tile : tile.intersection(Path(viewport))
+      result.tiles.addPath(visible)
+      // Small controls and the footer have no room for a clear center.
+      if bounds.width >= 112 && bounds.height >= 48 {
+        result.reflections.append(TileReflection(bounds: bounds, shape: tile))
       }
-      .mask {
-        PanelMaterialMask(footerSize: footerSize)
-          .padding([.horizontal, .bottom], margin)
-          .blur(radius: feather)
-      }
-      .padding([.horizontal, .bottom], -margin)
-      .allowsHitTesting(false)
-      .accessibilityHidden(true)
     }
+    return result
+  }
+
+  var body: some View {
+    GeometryReader { proxy in
+      let cutout = cutout(in: proxy)
+      Group {
+        if let backdrop = material.backdrop {
+          let scale: CGFloat = 1 / 12
+          Rectangle().fill(backdrop)
+            .frame(width: proxy.size.width / scale, height: proxy.size.height / scale)
+            .scaleEffect(scale, anchor: .topLeading)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            .mask { cutout.tiles }
+        } else {
+          Color.clear
+        }
+      }
+      .onChange(of: cutout, initial: true) { _, new in
+        if let surround, surround.cutout != new { surround.cutout = new }
+      }
+    }
+    .allowsHitTesting(false).accessibilityHidden(true)
+  }
+}
+
+struct SurroundCutout: Equatable {
+  var tiles = Path()
+  var reflections: [TileReflection] = []
+  var footerSize: CGSize = .zero
+  var enabled = false
+}
+
+final class PanelSurround: ObservableObject {
+  @Published var cutout = SurroundCutout()
+}
+
+extension EnvironmentValues {
+  @Entry var panelSurround: PanelSurround? = nil
+}
+
+// vx-bot/NOTE: Keep this glass passive and remove the tile interiors from its mask.
+// The rounded backdrop below is confined to the ends of wide controls.
+struct PanelEdgeBackdrop: View {
+  static let margin: CGFloat = 114
+  @ObservedObject var surround: PanelSurround
+  var body: some View {
+    let cutout = surround.cutout
+    if cutout.enabled {
+      // vx-bot/NOTE: Keep the outer fade broad and soften the regions near each tile.
+      // Cut out the tile interiors after the three mask shapes have been combined.
+      let outline = cutout.tiles.offsetBy(dx: Self.margin, dy: Self.margin)
+      let fade = PanelMaterialMask(footerSize: cutout.footerSize)
+      let outer =
+        fade
+        .padding(Self.margin - 4)
+        .blur(radius: 70)
+        .opacity(0.98)
+      let inner =
+        fade
+        .padding(Self.margin + 35)
+        .blur(radius: 14)
+      let rim =
+        outline
+        .blur(radius: 22)
+      plane(scale: 8)
+        .mask {
+          ZStack {
+            outer
+            inner
+            rim
+          }
+          .mask { Rectangle().padding(25).blur(radius: 11) }
+        }
+        .mask {
+          Rectangle()
+            .overlay { outline.blendMode(.destinationOut) }
+            .compositingGroup()
+        }
+        .background {
+          GeometryReader { _ in
+            ForEach(cutout.reflections.indices, id: \.self) { index in
+              let tile = cutout.reflections[index]
+              TileEnds(tile: tile)
+                .position(x: tile.bounds.midX + Self.margin, y: tile.bounds.midY + Self.margin)
+            }
+          }
+          .blendMode(.color)
+          .mask { cutout.tiles.offsetBy(dx: Self.margin, dy: Self.margin) }
+        }
+        .accessibilityHidden(true)
+    }
+  }
+
+  // Scale the native glass to control the softness of the text behind it.
+  private func plane(scale: CGFloat) -> some View {
+    GeometryReader { g in
+      Color.clear.frame(width: g.size.width * scale, height: g.size.height * scale)
+        .glassEffect(.clear, in: Rectangle())
+        .scaleEffect(1 / scale, anchor: .topLeading)
+    }
+  }
+}
+
+struct TileReflection: Equatable {
+  let bounds: CGRect
+  let shape: Path
+}
+
+// vx-bot/NOTE: Let macOS sample the whole rounded shape before fading its
+// ends into the single system material in the center. Only the mask blurs.
+private struct TileEnds: View {
+  let tile: TileReflection
+  var body: some View {
+    let bounds = tile.bounds
+    let scale: CGFloat = 0.45
+    let width = min(60, bounds.width / 2)
+    let local = tile.shape.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+    let lens = local.applying(CGAffineTransform(scaleX: scale, y: scale))
+    Color.clear
+      .frame(width: bounds.width * scale, height: bounds.height * scale)
+      .glassEffect(.regular, in: lens)
+      .scaleEffect(1 / scale)
+      .frame(width: bounds.width, height: bounds.height)
+      .mask {
+        HStack(spacing: 0) {
+          Rectangle().frame(width: width)
+          Spacer(minLength: 0)
+          Rectangle().frame(width: width)
+        }.blur(radius: min(12, width / 4))
+      }
   }
 }
 
@@ -214,7 +345,7 @@ struct PanelMaterialMask: View {
         Capsule().frame(width: footerSize.width, height: footerSize.height + 2 * PanelView.spacing)
       }
     }
-    .padding([.horizontal, .top], PanelView.inset / 2)
+    .padding([.horizontal, .top], PanelView.inset)
     .padding(.bottom, 8)
   }
 }
@@ -230,28 +361,30 @@ private struct QuickControls: View {
   @Binding var showLink: Bool
 
   var body: some View {
-    HStack(spacing: PanelView.spacing) {
-      QuickControl(
-        title: "Link", status: link.shortStatus, icon: "link", active: link.state != .idle
-      ) {
-        if let target = link.targetMac { link.selected = target }
-        showLink = true
+    GlassEffectContainer(spacing: 4) {
+      HStack(spacing: PanelView.spacing) {
+        QuickControl(
+          title: "Link", status: link.shortStatus, icon: "link", active: link.state != .idle
+        ) {
+          if let target = link.targetMac { link.selected = target }
+          showLink = true
+        }
+        .help("Manage linked Macs and keyboard and pointer access")
+        QuickControl(
+          title: "Media Keys", status: link.mediaKeys ? "On" : "Off",
+          icon: "keyboard.fill", active: link.mediaKeys
+        ) {
+          link.setMedia(!link.mediaKeys)
+        }
+        .accessibilityRepresentation {
+          Toggle(
+            "Use brightness and volume keys on this Mac",
+            isOn: Binding(get: { link.mediaKeys }, set: { link.setMedia($0) }))
+        }
+        .help(
+          "Use this Mac’s media keys locally. Choose targets in Preferences."
+        )
       }
-      .help("Manage linked Macs and keyboard and pointer access")
-      QuickControl(
-        title: "Media Keys", status: link.mediaKeys ? "On" : "Off",
-        icon: "keyboard.fill", active: link.mediaKeys
-      ) {
-        link.setMedia(!link.mediaKeys)
-      }
-      .accessibilityRepresentation {
-        Toggle(
-          "Use brightness and volume keys on this Mac",
-          isOn: Binding(get: { link.mediaKeys }, set: { link.setMedia($0) }))
-      }
-      .help(
-        "Use this Mac’s media keys locally. Choose targets in Preferences."
-      )
     }
     if !link.notice.isEmpty {
       VStack(alignment: .leading, spacing: 5) {
@@ -296,19 +429,21 @@ private struct LocalControls: View {
   @State private var sample = PulseMenuSample()
 
   var body: some View {
-    HStack(spacing: PanelView.spacing) {
-      QuickControl(
-        title: "Pulse",
-        status: pulse.recentHealth()
-          ?? (sample.memory == nil ? "Mac health" : sample.title(.memory)),
-        icon: "waveform.path.ecg", action: openPulse
-      )
-      .help("Show live status for this Mac")
-      QuickControl(
-        title: "Clean", status: clean.phase.tileStatus(free: sample.disk),
-        icon: "sparkles", active: clean.busy, action: openClean
-      )
-      .help("Review cleanup on this Mac with Mole CLI")
+    GlassEffectContainer(spacing: 4) {
+      HStack(spacing: PanelView.spacing) {
+        QuickControl(
+          title: "Pulse",
+          status: pulse.recentHealth()
+            ?? (sample.memory == nil ? "Mac health" : sample.title(.memory)),
+          icon: "waveform.path.ecg", action: openPulse
+        )
+        .help("Show live status for this Mac")
+        QuickControl(
+          title: "Clean", status: clean.phase.tileStatus(free: sample.disk),
+          icon: "sparkles", active: clean.busy, action: openClean
+        )
+        .help("Review cleanup on this Mac with Mole CLI")
+      }
     }
     .task {
       while !Task.isCancelled {
