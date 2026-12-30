@@ -2,6 +2,14 @@ name: Panel beta first launch
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: Apple silicon Mac image
+        required: true
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - xcode-27
       release_id:
         description: GitHub draft release ID
         required: true
@@ -17,7 +25,7 @@ permissions:
 jobs:
   onboarding:
     if: github.repository == 'vezham-labs/vx-menubar' && github.ref == 'refs/heads/timeline'
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'xcode-27' && 'xcode-27' || 'macos-26' }}
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
@@ -42,4 +50,6 @@ jobs:
           gh api -H 'Accept: application/octet-stream' "$api/assets/$asset" > Panel.zip
           echo "$EXPECTED  Panel.zip" | shasum -a 256 -c -
       - name: Check launch and Media Keys without Accessibility
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: bash apps/panel/Scripts/check-first-launch.sh "$RUNNER_TEMP/Panel.zip"

@@ -24,7 +24,7 @@ See the [interface review and beta limits](V1.md#direct-download-interface-revie
 
 ### Check Accessibility on a clean Mac
 
-Use **Actions → Panel beta first launch → Run workflow** on `timeline`. Supply the draft’s numeric release ID and the locally verified ZIP digest. The manual job uses a disposable macOS 26 runner and read-only repository access. It checks the signed beta with a temporary Media Keys startup preference, requires evidence that macOS did not grant Accessibility and verifies that Panel stays open without an active input tap. It does not click a consent dialog, grant access, publish files or reset permissions on a development Mac.
+Use **Actions → Panel beta first launch → Run workflow** on `timeline`. Supply the draft’s numeric release ID and the locally verified ZIP digest. The manual job uses a disposable Apple silicon runner and read-only repository access. The default image is `macos-26`. Choose `xcode-27` to check the newer macOS image. It checks the signed beta with a temporary Media Keys startup preference, requires evidence that macOS did not grant Accessibility and verifies that Panel stays open without an active input tap. It does not click a consent dialog, grant access, publish files or reset permissions on a development Mac.
 
 ### Isolated first launch
 
