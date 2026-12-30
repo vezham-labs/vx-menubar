@@ -4,15 +4,23 @@ Panel (`app.vezham.panel`) controls displays and audio from the macOS menu bar. 
 
 ## Direct-download beta
 
-Use the [verified candidate from `6afb2c94`](V1.md#direct-download-beta). Both this candidate and the previous internal ZIP identify as 0.1.0 (2). Check the archive name and checksum when selecting a download. The [browser download and first-launch confirmation](V1.md#browser-download-and-first-launch) passed on the Air with `6afb2c94`. The [physical checks](V1.md#physical-checks-on-the-notarized-beta) and [fresh account test](V1.md#fresh-macos-account) used the previous ZIP from `52e00cef`.
+Use the [notarized candidate from `d4dbda18`](V1.md#direct-download-beta). Several test builds identify as 0.1.0 (2). Check the archive name and checksum when selecting a download. The [browser download and first-launch confirmation](V1.md#browser-download-and-first-launch) passed on the Air with `6afb2c94`. The [physical checks](V1.md#physical-checks-on-the-notarized-beta) and [fresh account test](V1.md#fresh-macos-account) used the previous ZIP from `52e00cef`.
 
 To stage a local download page from the repository root, put the notarized ZIP and its sibling `.sha256` in `dist/panel/releases`. Use the standard `shasum -a 256` format with the ZIP's basename. Run on a Mac with Xcode and the workspace dependencies installed.
 
 ```sh
-bash apps/panel/Scripts/prepare-beta.sh Panel-0.1.0-6afb2c94-arm64.zip
+bash apps/panel/Scripts/prepare-beta.sh Panel-0.1.0-d4dbda18-arm64.zip
 ```
 
-Open `dist/panel/beta/Panel-0.1.0-6afb2c94-arm64/index.html`. The script verifies the archive checksum, signing team, notarization, architecture and minimum OS. It builds the download page, installation guide and privacy policy from [Beta](Beta), reads icons and version data from the signed app, and checks local links. It also compiles the [Panel Docs](../../apps-docs/panel-docs/README.md) chapters into an offline user guide. The site and both guides use the same [MacBook Air screenshots](../../apps-docs/panel-docs/public/screenshots). Capture the composited menu and its backdrop together with isolated preferences so Liquid Glass keeps its reflections. Keep pairing keys, device names and other personal data out of replacement captures. It never uploads or replaces an existing site with different contents. Keep the whole generated folder together. The HTML templates contain tokens until this step runs.
+Open `dist/panel/beta/Panel-0.1.0-d4dbda18-arm64/index.html`. The script verifies the archive checksum, signing team, notarization, architecture and minimum OS. It builds the download page, installation guide and privacy policy from [Beta](Beta), reads icons and version data from the signed app, and checks local links. It also compiles the [Panel Docs](../../apps-docs/panel-docs/README.md) chapters into an offline user guide. The site and both guides use the same [MacBook Air screenshots](../../apps-docs/panel-docs/public/screenshots). Capture the composited menu and its backdrop together with isolated preferences so Liquid Glass keeps its reflections. Keep pairing keys, device names and other personal data out of replacement captures. It never uploads or replaces an existing site with different contents. Keep the whole generated folder together. The HTML templates contain tokens until this step runs.
+
+### GitHub beta draft
+
+Keep Panel tags under `panel/` so releases of other menu bar apps can use their own versions. For this beta, target the full commit for `d4dbda18` and use `panel/0.1.0-beta.1` with the title **Panel for Mac 0.1.0**. This follows [Ark’s draft review](https://github.com/vezham/vx-ark/blob/timeline/apps-docs/docs/content/docs/ark/mac-releases.mdx#publishing-to-github) for a ZIP-only beta. Attach the verified ZIP and a `SHA256SUMS.txt` copy of its checksum file. Keep the offline site, signing archives and validation logs local.
+
+Set both **Draft** and **Pre-release**. Download the draft assets to an empty directory, run `shasum -a 256 -c SHA256SUMS.txt` there and compare the digest with the [verification record](V1.md#direct-download-beta). Check the target commit and both flags before handoff. Publishing the release and deploying the website are separate steps.
+
+### Isolated first launch
 
 To exercise a first launch with isolated preferences and simulated display events, run only this suite from the repository root. It reads detected hardware and discards its test preferences. It does not change the login, unplug a display or put the Mac to sleep.
 
