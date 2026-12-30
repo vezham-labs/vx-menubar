@@ -14,6 +14,12 @@
       ],
       "outputs": ["{projectRoot}/.output"]
     },
+    "test": {
+      "dependsOn": ["metadata:generate", "^build"]
+    },
+    "typecheck": {
+      "dependsOn": ["metadata:generate", "^typecheck"]
+    },
     "dev": {
       "dependsOn": ["metadata:watch", "og:generate"]
     },

@@ -49,6 +49,15 @@ describe('App', () => {
     )
   })
 
+  it('opens support and feedback drafts with only a subject', async () => {
+    const { baseElement } = await renderApp()
+    const links = baseElement.querySelectorAll('.panel-contact a')
+    expect(Array.from(links, link => link.getAttribute('href'))).toEqual([
+      'mailto:developers@vezham.com?subject=Panel%20support',
+      'mailto:developers@vezham.com?subject=Panel%20beta%20feedback'
+    ])
+  })
+
   it('should mount app shell container', async () => {
     const { baseElement } = await renderApp()
 

@@ -4,7 +4,9 @@
       <a href="#first-install">First install</a
       ><a href="#verify">Verify your download</a
       ><a href="#features">Choose what you use</a
-      ><a href="#limits">Beta limits</a><a href="#remove">Update or remove</a>
+      ><a href="#limits">Beta limits</a>
+      <a href="#support">Support and feedback</a
+      ><a href="#remove">Update or remove</a>
     </nav>
   </aside>
   <article>
@@ -67,11 +69,9 @@
       </dd>
       <dt>Media Keys</dt>
       <dd>
-        Enable this control to route brightness or volume keys. If it stays off,
-        choose Accessibility settings. Under Privacy &amp; Security, open
-        Accessibility or Device Control and Data Access. If Panel is missing,
-        use <strong>+</strong> to add the copy you run. Enable Panel and try
-        Media Keys again.
+        Turn on Media Keys to control brightness and volume from the keyboard.
+        If the switch stays off, follow the
+        <a href="#access">input permission steps</a> and try again.
       </dd>
       <dt>Link</dt>
       <dd>
@@ -87,10 +87,10 @@
         In Link → Saved Macs, enable
         <strong>Control the other Mac</strong> on the sender and
         <strong>Allow control of this Mac</strong> on the receiver. Pick a
-        Switch Edge. Approve Accessibility and Input Monitoring on both Macs if
-        requested. Avoid sharing the same edge with Universal Control. Return
-        through the opposite edge. Press
-        <kbd>Control–Option–Command–Delete</kbd> to return and pause all links.
+        Switch Edge. Check <a href="#access">input permissions</a> on both Macs.
+        Avoid sharing the same edge with Universal Control. Return through the
+        opposite edge. Press <kbd>Control–Option–Command–Delete</kbd> to return
+        and pause all links.
       </dd>
       <dt>Pulse and Clean</dt>
       <dd>
@@ -106,12 +106,43 @@
       Deletion can empty Trash and cannot be undone. You can skip Clean
       entirely.
     </aside>
+    <h2 id="access">If Media Keys stays off or Link says Input paused</h2>
+    <p>
+      Panel checks Accessibility silently. You can see a connected Mac before
+      you can control it. Only grant access if you trust Panel to control your
+      Mac and access data in other apps.
+    </p>
+    <ol>
+      <li>
+        Choose <strong>Accessibility settings</strong> in Panel, or open System
+        Settings → Privacy &amp; Security → Accessibility. On some versions the
+        pane is named <strong>Device Control and Data Access</strong>.
+      </li>
+      <li>
+        Turn on Panel. If it’s missing, click <strong>+</strong> and choose the
+        copy of Panel.app you installed. Approve locally if macOS asks.
+      </li>
+      <li>
+        For Media Keys, turn the switch on again. For Link, repeat on the other
+        Mac. Allow Input Monitoring if requested. Choose
+        <strong>Retry input</strong>
+        if shown. If input stays paused, quit and reopen Panel.
+      </li>
+    </ol>
+    <p>
+      You can leave these permissions off and still use the display sliders.
+    </p>
     <h2 id="limits">Beta limits</h2>
     <ul>
       <li>
         Link needs two reachable Macs with unlocked desktops for input. Keep a
         local keyboard or another way to sign in. Locking or sleeping ends
         control. Use Retry if a Mac is slow to reconnect.
+      </li>
+      <li>
+        Desktop swipes, Mission Control and App Exposé are experimental. Some
+        gestures, display controls and sensor readings rely on undocumented
+        macOS interfaces and can change after a system update.
       </li>
       <li>
         Network conditions can affect gestures and file drops. Keep the original
@@ -127,6 +158,23 @@
         sleep override are unavailable for new sessions.
       </li>
     </ul>
+    <h2 id="support">Support and feedback</h2>
+    <p>
+      <a href="mailto:developers@vezham.com?subject=Panel%20support"
+        >Get help</a
+      >
+      or
+      <a href="mailto:developers@vezham.com?subject=Panel%20beta%20feedback"
+        >send beta feedback</a
+      >
+      to <strong>developers@vezham.com</strong>. Include your macOS version,
+      Panel version and what you expected to happen. For display issues, add the
+      monitor model and connection type.
+    </p>
+    <p>
+      Leave out passwords, pairing keys and personal files. The links open a
+      draft in your email app. You decide what to send.
+    </p>
     <h2 id="remove">Update or remove</h2>
     <p>
       Finish transfers and cleanup first. Quit Panel, replace the app in its

@@ -20,6 +20,12 @@ Keep Panel tags under `panel/` so releases of other menu bar apps can use their 
 
 Set both **Draft** and **Pre-release**. Download the draft assets to an empty directory, run `shasum -a 256 -c SHA256SUMS.txt` there and compare the digest with the [verification record](V1.md#direct-download-beta). Check the target commit and both flags before handoff. Publishing the release and deploying the website are separate steps.
 
+See the [interface review and beta limits](V1.md#direct-download-interface-review). Direct support and beta feedback to [developers@vezham.com](mailto:developers@vezham.com?subject=Panel%20support). Keep reports free of credentials and personal files.
+
+### Check Accessibility on a clean Mac
+
+Use **Actions → Panel beta first launch → Run workflow** on `timeline`. Supply the draft’s numeric release ID and the locally verified ZIP digest. The manual job uses a disposable macOS 26 runner and read-only repository access. It checks the signed beta with a temporary Media Keys startup preference, requires evidence that macOS did not grant Accessibility and verifies that Panel stays open without an active input tap. It does not click a consent dialog, grant access, publish files or reset permissions on a development Mac.
+
 ### Isolated first launch
 
 To exercise a first launch with isolated preferences and simulated display events, run only this suite from the repository root. It reads detected hardware and discards its test preferences. It does not change the login, unplug a display or put the Mac to sleep.

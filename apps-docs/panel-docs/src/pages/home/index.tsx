@@ -96,6 +96,14 @@ export const DocsHome = ({
             </a>
           ))}
         </nav>
+        <p className="panel-contact">
+          <a href="mailto:developers@vezham.com?subject=Panel%20support">
+            Get help
+          </a>
+          <a href="mailto:developers@vezham.com?subject=Panel%20beta%20feedback">
+            Send beta feedback
+          </a>
+        </p>
       </main>
     </HomeLayout>
   )

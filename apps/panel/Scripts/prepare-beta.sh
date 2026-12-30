@@ -79,6 +79,12 @@ class CheckLinks(HTMLParser):
             if key not in ("href", "src", "srcset"):
                 continue
             link = urlsplit(ref)
+            if tag == "a" and key == "href" and ref in {
+                "mailto:developers@vezham.com?subject=Panel%20support",
+                "mailto:developers@vezham.com?subject=Panel%20beta%20feedback",
+                "mailto:developers@vezham.com?subject=Panel%20privacy",
+            }:
+                continue
             if link.scheme == "https" and tag == "a":
                 continue
             target = dest / (link.path or self.current)

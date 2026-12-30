@@ -8,11 +8,16 @@ const dir = new URL(
   import.meta.url
 )
 const read = file => readFileSync(new URL(file, dir), 'utf8')
-const { pages } = JSON.parse(read('meta.json'))
-const guides = pages
+const metadata = JSON.parse(read('meta.json'))
+if (!Array.isArray(metadata?.pages) || !metadata.pages.length) {
+  throw new Error('Panel guide metadata must list the chapters in pages')
+}
+const guides = metadata.pages
   .filter(slug => slug !== 'openapi')
   .map(slug => {
-    if (!/^[a-z-]+$/.test(slug)) throw new Error('Expected a guide slug')
+    if (typeof slug !== 'string' || !/^[a-z-]+$/.test(slug)) {
+      throw new Error('Expected a guide slug')
+    }
     const source = read(slug + '.mdx')
     const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(source)
     if (!match) throw new Error('Missing guide metadata in ' + slug)
